@@ -1,0 +1,128 @@
+// Spec: 09_CHAT_AND_ACTIONS and 11_API_AND_EVENTS. Persisted project chat sessions and idempotent local turns.
+namespace DevPrism.Api.Ai;
+
+using System.Text.Json;
+using DevPrism.Api.Projects;
+using DevPrism.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+internal static partial class ProjectChatEndpoints
+{
+    private const int MaxSessions = 30;
+    private const int MaxTurns = 50;
+
+    /// <summary>Manages a bounded log in PostgreSQL through the existing local-app boundary.</summary>
+    private static void MapSessions(RouteGroupBuilder chat)
+    {
+        var sessions = chat.MapGroup("/sessions");
+        sessions.MapGet("", ListSessions).Produces<Sessions>().Produces(404).ProducesProblem(503);
+        sessions.MapPost("", CreateSession).Produces<Session>(201).Produces(404).ProducesProblem(409).ProducesProblem(503);
+        sessions.MapGet("/{sessionId:guid}", GetSession).Produces<History>().Produces(404).ProducesProblem(503);
+        sessions.MapDelete("/{sessionId:guid}", DeleteSession).Produces(204).Produces(404).ProducesProblem(503);
+        sessions.MapPost("/{sessionId:guid}/messages", SaveTurn).Produces<Turn>().Produces(404)
+            .ProducesValidationProblem().ProducesProblem(409).ProducesProblem(503);
+    }
+
+    /// <summary>Lists session metadata, newest activity first, without loading transcripts or contacting a provider.</summary>
+    private static Task<IResult> ListSessions(Guid projectId, DevPrismDbContext db, IConfiguration configuration, CancellationToken ct) =>
+        InProject(projectId, db, configuration, ct, async () => Results.Ok(new Sessions(
+            await db.ChatSessions.AsNoTracking().Where(row => row.ProjectId == projectId)
+                .OrderByDescending(row => row.UpdatedAt).ThenBy(row => row.Id)
+                .Select(row => new Session(row.Id, row.CreatedAt, row.UpdatedAt, row.TurnCount)).Take(MaxSessions).ToArrayAsync(ct))));
+
+    /// <summary>Starts a new independent thread, leaving earlier sessions intact.</summary>
+    private static Task<IResult> CreateSession(Guid projectId, DevPrismDbContext db, IConfiguration configuration, TimeProvider clock, CancellationToken ct) =>
+        InProject(projectId, db, configuration, ct, async () =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            // Lock a single project row while applying the project-wide limit.
+            if (await db.Database.SqlQuery<Guid>($"SELECT id FROM projects WHERE id = {projectId} FOR UPDATE").ToArrayAsync(ct) is not [_])
+                return Results.NotFound();
+            if (await db.ChatSessions.CountAsync(row => row.ProjectId == projectId, ct) >= MaxSessions)
+                return Conflict("This project has 30 chat sessions. Delete an old session before starting a new one.");
+            var now = DatabaseTime(clock);
+            var session = new ProjectChatSessionRecord { Id = Guid.NewGuid(), ProjectId = projectId, CreatedAt = now, UpdatedAt = now };
+            db.ChatSessions.Add(session);
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            return Results.Created($"/api/v1/projects/{projectId:D}/chat/sessions/{session.Id:D}", Summary(session));
+        });
+
+    /// <summary>Returns a single consistent scoped transcript, in turn order.</summary>
+    private static Task<IResult> GetSession(Guid projectId, Guid sessionId, DevPrismDbContext db, IConfiguration configuration, CancellationToken ct) =>
+        InProject(projectId, db, configuration, ct, async () =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+            var session = await db.ChatSessions.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId && row.Id == sessionId, ct);
+            if (session is null) return Results.NotFound();
+            var rows = await db.ChatTurns.AsNoTracking().Where(row => row.ProjectId == projectId && row.SessionId == sessionId)
+                .OrderBy(row => row.Position).Take(MaxTurns).ToArrayAsync(ct);
+            return Results.Ok(new History(Summary(session), rows.Select(ToTurn).ToArray()));
+        });
+
+    /// <summary>Deletes exactly one scoped transcript. Does not undo any separately saved feature.</summary>
+    private static Task<IResult> DeleteSession(Guid projectId, Guid sessionId, DevPrismDbContext db, IConfiguration configuration, CancellationToken ct) =>
+        InProject(projectId, db, configuration, ct, async () =>
+            await db.ChatSessions.Where(row => row.ProjectId == projectId && row.Id == sessionId).ExecuteDeleteAsync(ct) == 0
+                ? Results.NotFound() : Results.NoContent());
+
+    /// <summary>Records one bounded, deterministic exchange. Repeating an ID with the same input returns the saved response.</summary>
+    private static Task<IResult> SaveTurn(Guid projectId, Guid sessionId, PostTurn input, DevPrismDbContext db, IConfiguration configuration,
+        TimeProvider clock, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
+    {
+        var text = input.Text?.Trim();
+        if (input.RequestId == Guid.Empty) return Invalid("requestId", "Supply a message ID.");
+        if (text is not { Length: > 0 and <= 2200 } || text.Contains('\0')) return Invalid("text", "Enter a message of at most 2200 characters.");
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        // Serialize only turns in this session; different projects or sessions do not block each other.
+        var sessions = await db.ChatSessions.FromSql($"SELECT * FROM project_chat_sessions WHERE project_id = {projectId} AND id = {sessionId} FOR UPDATE").ToArrayAsync(ct);
+        if (sessions is not [var session]) return Results.NotFound();
+        var prior = await db.ChatTurns.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId
+            && row.SessionId == sessionId && row.Id == input.RequestId, ct);
+        if (prior is not null) return prior.Text == text && prior.Intent == input.Intent ? Results.Ok(ToTurn(prior)) : Conflict("The message ID was already used with different text or action.");
+        if (session.TurnCount >= MaxTurns) return Conflict("This session reached 50 exchanges. Start a new session to continue.");
+        var result = await Evaluate(projectId, input.Intent, text, db, ct);
+        if (result.Error is not null) return result.Error;
+        var row = new ProjectChatTurnRecord
+        {
+            ProjectId = projectId, SessionId = sessionId, Id = input.RequestId, Position = ++session.TurnCount,
+            Intent = input.Intent!, Text = text, ReplyJson = JsonSerializer.Serialize(result.Reply), CreatedAt = DatabaseTime(clock),
+        };
+        db.ChatTurns.Add(row);
+        session.UpdatedAt = row.CreatedAt;
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return Results.Ok(ToTurn(row));
+    });
+
+    /// <summary>Checks project scope and maps local database failures without exposing stored conversation data.</summary>
+    private static async Task<IResult> InProject(Guid projectId, DevPrismDbContext db, IConfiguration configuration,
+        CancellationToken ct, Func<Task<IResult>> operation)
+    {
+        if (string.IsNullOrWhiteSpace(configuration.GetConnectionString("DevPrism"))) return Unavailable();
+        try
+        {
+            return await SourceSelectionEndpoints.OwnsProject(db, projectId, ct) ? await operation() : Results.NotFound();
+        }
+        catch (Exception error) when (error is NpgsqlException or TimeoutException or JsonException or DbUpdateException { InnerException: NpgsqlException })
+        { return Unavailable(); }
+    }
+
+    /// <summary>Normalizes .NET ticks to PostgreSQL microseconds so a retry returns the same timestamp as the initial response.</summary>
+    private static DateTimeOffset DatabaseTime(TimeProvider clock)
+    {
+        var now = clock.GetUtcNow();
+        return now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
+    }
+
+    private static Session Summary(ProjectChatSessionRecord row) => new(row.Id, row.CreatedAt, row.UpdatedAt, row.TurnCount);
+    private static Turn ToTurn(ProjectChatTurnRecord row) => new(row.Id, row.Text, row.CreatedAt, JsonSerializer.Deserialize<Reply>(row.ReplyJson)!);
+    private static IResult Conflict(string title) => Results.Problem(statusCode: 409, title: title);
+
+    internal sealed record PostTurn(Guid RequestId, string? Intent, string? Text);
+    internal sealed record Session(Guid Id, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int TurnCount);
+    internal sealed record Sessions(Session[] Items);
+    internal sealed record Turn(Guid Id, string Text, DateTimeOffset CreatedAt, Reply Reply);
+    internal sealed record History(Session Session, Turn[] Turns);
+}

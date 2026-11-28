@@ -29,6 +29,10 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
     /// <summary>Returns observed tracker item links, always constrained by callers to a project.</summary>
     public DbSet<FeatureBoardLinkRecord> FeatureBoardLinks => Set<FeatureBoardLinkRecord>();
 
+    /// <summary>Returns durable sessions and their turns; API callers must check project ownership.</summary>
+    public DbSet<ProjectChatSessionRecord> ChatSessions => Set<ProjectChatSessionRecord>();
+    public DbSet<ProjectChatTurnRecord> ChatTurns => Set<ProjectChatTurnRecord>();
+
     /// <summary>Defines stable IDs, provider scope keys, and optimistic concurrency.</summary>
     /// <param name="modelBuilder">The EF Core schema builder.</param>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -88,6 +92,35 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         ConfigureFeatures(modelBuilder);
         ConfigureFeatureBoardLinks(modelBuilder);
         ConfigureDecisions(modelBuilder);
+        ConfigureChat(modelBuilder);
+    }
+
+    /// <summary>Scopes turns by project and session, with deterministic order and cascading deletion of a session's history.</summary>
+    private static void ConfigureChat(ModelBuilder modelBuilder)
+    {
+        var session = modelBuilder.Entity<ProjectChatSessionRecord>();
+        session.ToTable("project_chat_sessions");
+        session.HasKey(row => new { row.ProjectId, row.Id });
+        session.Property(row => row.ProjectId).HasColumnName("project_id");
+        session.Property(row => row.Id).HasColumnName("id");
+        session.Property(row => row.CreatedAt).HasColumnName("created_at");
+        session.Property(row => row.UpdatedAt).HasColumnName("updated_at");
+        session.Property(row => row.TurnCount).HasColumnName("turn_count");
+        session.HasOne<ProjectRecord>().WithMany().HasForeignKey(row => row.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        var turn = modelBuilder.Entity<ProjectChatTurnRecord>();
+        turn.ToTable("project_chat_turns");
+        turn.HasKey(row => new { row.ProjectId, row.SessionId, row.Id });
+        turn.Property(row => row.ProjectId).HasColumnName("project_id");
+        turn.Property(row => row.SessionId).HasColumnName("session_id");
+        turn.Property(row => row.Id).HasColumnName("id");
+        turn.Property(row => row.Position).HasColumnName("position");
+        turn.Property(row => row.Intent).HasColumnName("intent").HasMaxLength(16);
+        turn.Property(row => row.Text).HasColumnName("text").HasMaxLength(2200);
+        turn.Property(row => row.ReplyJson).HasColumnName("reply").HasColumnType("jsonb");
+        turn.Property(row => row.CreatedAt).HasColumnName("created_at");
+        turn.HasIndex(row => new { row.ProjectId, row.SessionId, row.Position }).IsUnique();
+        turn.HasOne<ProjectChatSessionRecord>().WithMany().HasForeignKey(row => new { row.ProjectId, Id = row.SessionId })
+            .OnDelete(DeleteBehavior.Cascade);
     }
 
     /// <summary>Keeps one feature per external card within the same configured source, with scoped references on both ends.</summary>

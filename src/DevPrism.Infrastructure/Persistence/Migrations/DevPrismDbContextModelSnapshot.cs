@@ -291,6 +291,80 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ProjectChatSessionRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<int>("TurnCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("turn_count");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("ProjectId", "Id");
+
+                    b.ToTable("project_chat_sessions", (string)null);
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ProjectChatTurnRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<Guid>("SessionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("session_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Intent")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("intent");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer")
+                        .HasColumnName("position");
+
+                    b.Property<string>("ReplyJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("reply");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(2200)
+                        .HasColumnType("character varying(2200)")
+                        .HasColumnName("text");
+
+                    b.HasKey("ProjectId", "SessionId", "Id");
+
+                    b.HasIndex("ProjectId", "SessionId", "Position")
+                        .IsUnique();
+
+                    b.ToTable("project_chat_turns", (string)null);
+                });
+
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ProjectRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -483,6 +557,24 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Cascade);
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ProjectChatSessionRecord", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ProjectChatTurnRecord", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.ProjectChatSessionRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "SessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ProjectTrackerRecord", b =>

@@ -205,6 +205,26 @@ form { min-width: 0; }
 .chat-history { display: grid; gap: 10px; max-height: 55vh; overflow: auto; }
 .explorer-views { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .chat-history strong { overflow-wrap: anywhere; }
+.chat-launcher { position: fixed; z-index: 12; inset-inline-start: max(14px, env(safe-area-inset-left)); inset-block-end: max(14px, env(safe-area-inset-bottom)); }
+.chat-modal { box-sizing: border-box; width: min(46rem, 100% - 1.5rem); max-height: calc(100dvh - 1.5rem); overflow: auto; color: var(--text); }
+.chat-modal::backdrop { background: rgb(8 10 19 / 65%); }
+.chat-modal-header, .chat-session-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.chat-modal-header { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.chat-modal-header h2, .chat-modal-header p { margin: 0; }
+.chat-modal-header p { color: var(--muted); overflow-wrap: anywhere; }
+.chat-modal .conversation { padding: 0; background: transparent; box-shadow: none; border: 0; }
+.chat-modal :is(.conversation .panel-heading, .chat-project) { margin-bottom: 10px; }
+.chat-modal .chat-history { max-height: 32dvh; }
+.chat-session-actions { margin-bottom: 10px; }
+.chat-session-actions .form-field { margin: 0; flex: 1 1 16rem; min-width: 0; }
+.chat-session-actions select { width: 100%; }
+.chat-composer textarea { resize: vertical; }
+.workspace-shell { padding-bottom: 65px; }
+.sidebar-footer { margin-bottom: 46px; }
+@media (max-width: 640px) {
+  .chat-launcher { inset-inline-start: max(10px, env(safe-area-inset-left)); inset-block-end: max(10px, env(safe-area-inset-bottom)); }
+  .chat-modal { width: calc(100% - 1rem); max-height: calc(100dvh - 1rem); }
+}
 .decision-item, .review-panel, .compact-list li { padding: 10px; border: 1px solid #34394f; border-radius: 10px; background: #111625; }
 .saved-source-links { margin-top: 14px; }
 .saved-source-links li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }

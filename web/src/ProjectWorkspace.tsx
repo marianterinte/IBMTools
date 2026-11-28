@@ -1,9 +1,9 @@
 // Spec: Documentation/dev-prism-ai-specs/03_UI_UX_SPEC.md and 11_API_AND_EVENTS.md.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
-import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router'
+import { Link, Navigate, Route, Routes, useLocation, useMatch, useNavigate, useParams } from 'react-router'
 import { AiSettings } from './AiSettings'
-import { ProjectChat } from './ProjectChat'
+import { ProjectChat, ProjectChatLauncher } from './ProjectChat'
 import { SyncHistory } from './SyncHistory'
 import { FeatureWorkspace } from './FeatureWorkspace'
 import { McpProfilesPanel } from './McpSettings'
@@ -26,7 +26,11 @@ async function readJson<T>(path: string, init?: RequestInit): Promise<T> {
 export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
   const projects = useQuery({ queryKey: projectsKey, queryFn: ({ signal }) => readJson<ProjectList>(api, { signal }) })
   const frame = { health, projects: projects.data?.items, projectsLoading: projects.isPending }
-  return (
+  const projectId = useMatch('/projects/:projectId/*')?.params.projectId
+  const location = useLocation()
+  const project = useQuery({ queryKey: ['project', projectId], enabled: !!projectId,
+    queryFn: ({ signal }) => readJson<Project>(`${api}/${encodeURIComponent(projectId ?? '')}`, { signal }) })
+  return <>
     <Routes>
       <Route path="/" element={<Navigate to="/projects" replace />} />
       <Route path="/projects" element={<WorkspaceFrame {...frame}><ProjectPicker projects={projects} /></WorkspaceFrame>} />
@@ -43,7 +47,8 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
         <PageIntro eyebrow="Local workspace" title="Page unavailable" description="Return to the project directory to continue." action={<Link className="button button-secondary" to="/projects"><Icon name="back" /> All projects</Link>} />
       </WorkspaceFrame>} />
     </Routes>
-  )
+    <ProjectChatLauncher key={location.key} project={projectId ? project.data : undefined} projects={frame.projects ?? []} />
+  </>
 }
 
 function ProjectPicker({ projects }: { projects: { data?: ProjectList; isSuccess: boolean; isPending: boolean; error: Error | null } }) {

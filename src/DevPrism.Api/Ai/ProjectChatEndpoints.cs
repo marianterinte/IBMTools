@@ -13,9 +13,12 @@ internal static partial class ProjectChatEndpoints
     private const int MaxMatches = 8;
 
     /// <summary>Scopes each request to an explicitly selected project.</summary>
-    internal static void MapProjectChat(this RouteGroupBuilder api) =>
-        api.MapPost("/projects/{projectId:guid}/chat/messages", Send).Produces<Reply>()
-            .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+    internal static void MapProjectChat(this RouteGroupBuilder api)
+    {
+        var chat = api.MapGroup("/projects/{projectId:guid}/chat");
+        chat.MapPost("/messages", Send).Produces<Reply>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        MapSessions(chat);
+    }
 
     /// <summary>Runs an explicit local feature search or prepares editable fields without changing project data.</summary>
     private static async Task<IResult> Send(Guid projectId, Message input, DevPrismDbContext db, IConfiguration configuration, CancellationToken ct)
@@ -28,17 +31,22 @@ internal static partial class ProjectChatEndpoints
         {
             if (!await db.Projects.AnyAsync(row => row.Id == projectId && row.OwnerId == LocalWorkspace.OperatorId, ct))
                 return Results.NotFound();
-            return input.Intent switch
-            {
-                "search" when text.Length <= 120 => Results.Ok(await Search(projectId, text, db, ct)),
-                "search" => Invalid("text", "Enter a name or key of at most 120 characters."),
-                "draft-feature" => Draft(text),
-                "model" => Results.Problem(statusCode: 409, title: "AI inference is unavailable until an approved provider is verified"),
-                _ => Invalid("intent", "Choose a supported chat action."),
-            };
+            var result = await Evaluate(projectId, input.Intent, text, db, ct);
+            return result.Error ?? Results.Ok(result.Reply);
         }
         catch (Exception error) when (error is NpgsqlException or TimeoutException) { return Unavailable(); }
     }
+
+    /// <summary>Evaluates one explicit local action with no inferred approval or external request.</summary>
+    private static async Task<(Reply? Reply, IResult? Error)> Evaluate(Guid projectId, string? intent, string text,
+        DevPrismDbContext db, CancellationToken ct) => intent switch
+    {
+        "search" when text.Length <= 120 => (await Search(projectId, text, db, ct), null),
+        "search" => (null, Invalid("text", "Enter a name or key of at most 120 characters.")),
+        "draft-feature" => Draft(text),
+        "model" => (null, Results.Problem(statusCode: 409, title: "AI inference is unavailable until an approved provider is verified")),
+        _ => (null, Invalid("intent", "Choose a supported chat action.")),
+    };
 
     /// <summary>Returns existing references from only this project; only name and key are searched.</summary>
     private static async Task<Reply> Search(Guid projectId, string query, DevPrismDbContext db, CancellationToken ct)
@@ -51,16 +59,16 @@ internal static partial class ProjectChatEndpoints
     }
 
     /// <summary>Turns explicit title/details into a draft. It adds neither acceptance criteria nor external actions.</summary>
-    private static IResult Draft(string text)
+    private static (Reply? Reply, IResult? Error) Draft(string text)
     {
         var separator = text.IndexOf('\n');
         var name = (separator < 0 ? text : text[..separator]).Trim();
         var details = separator < 0 ? string.Empty : text[(separator + 1)..].Trim();
         if (name.Length is 0 or > 160 || name.Any(char.IsControl) || details.Length > 2000)
-            return Invalid("text", "Use a title of 1–160 characters on the first line and up to 2000 characters of details.");
+            return (null, Invalid("text", "Use a title of 1–160 characters on the first line and up to 2000 characters of details."));
         var key = KeySeparators().Replace(name.ToLowerInvariant(), "-");
         key = key[..Math.Min(key.Length, 80)].Trim('-');
-        return Results.Ok(new Reply("LocalDraft", [], false, new FeatureDraft(key, name, details)));
+        return (new Reply("LocalDraft", [], false, new FeatureDraft(key, name, details)), null);
     }
 
     [GeneratedRegex("[^a-z0-9]+", RegexOptions.NonBacktracking)]
