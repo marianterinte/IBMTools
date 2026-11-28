@@ -2,9 +2,10 @@
 // Uses local artifacts only. Provider content appears here only after an actual import.
 import { useQuery } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { DecisionHighlights, DecisionMemory } from './DecisionMemory'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
+import { ProjectBoard } from './ProjectBoard'
 import { Badge, ContextCard, EmptyState, Icon, PageIntro, SourceContext, WorkspaceColumns } from './WorkspaceUi'
 
 type Feature = { id: string; key: string; name: string; description: string; version: number }
@@ -25,9 +26,22 @@ export function FeatureWorkspace({ projectId, featureId }: {
 }) {
   const page = `/projects/${projectId}/features`
   const api = `/api/v1${page}`
-  return featureId
-    ? <FeatureDetail projectId={projectId} featureId={featureId} page={page} api={api} />
-    : <FeatureListView key={projectId} projectId={projectId} page={page} api={api} />
+  const [params] = useSearchParams()
+  if (featureId) return <FeatureDetail projectId={projectId} featureId={featureId} page={page} api={api} />
+  if (params.get('view') === 'board') return <>
+    <PageIntro eyebrow="Project / Features" title="Feature" accent="explorer" description="View the active tracker alongside your local features." hero />
+    <ExplorerViews page={page} board />
+    <ProjectBoard key={projectId} projectId={projectId} />
+  </>
+  return <FeatureListView key={projectId} projectId={projectId} page={page} api={api} />
+}
+
+/** Links between views; only the Board view mounts a provider read. */
+function ExplorerViews({ page, board = false }: { page: string; board?: boolean }) {
+  return <nav aria-label="Feature Explorer views" className="explorer-views">
+    <Link className={`button ${board ? 'button-secondary' : 'button-primary'}`} aria-current={board ? undefined : 'page'} to={page}><Icon name="layers" /> Features</Link>
+    <Link className={`button ${board ? 'button-primary' : 'button-secondary'}`} aria-current={board ? 'page' : undefined} to={`${page}?view=board`}><Icon name="boards" /> Board</Link>
+  </nav>
 }
 
 /** Lists the requested page of features and accepts an explicit local create request. */
@@ -58,6 +72,7 @@ function FeatureListView({ projectId, page, api }: {
           event.currentTarget.focus()
           setCreating(true)
         }}><Icon name="plus" /> New feature</button>} />
+      <ExplorerViews page={page} />
       <WorkspaceColumns context={<>
         <SourceContext connectionPath={`${base}/connections`} />
         <ContextCard title="Decision memory" icon="book"><p>Open a feature to draft an operator decision, review its exact wording, and approve it locally.</p></ContextCard>

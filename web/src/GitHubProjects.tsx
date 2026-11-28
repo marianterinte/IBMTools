@@ -186,7 +186,8 @@ function GitHubProjectPicker({ projects, loading }: { projects?: ProjectOption[]
   </section>
 }
 
-function GitHubBoard({ board }: { board: Board }) {
+/** Renders a read-only Projects snapshot in Connections or Feature Explorer. */
+export function GitHubBoard({ board }: { board: Board }) {
   const heading = useId()
   const columns = new Map<string | null, Card[]>(board.statuses.map((status) => [status, []]))
   for (const card of board.items) {

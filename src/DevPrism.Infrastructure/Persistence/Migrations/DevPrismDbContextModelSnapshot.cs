@@ -280,6 +280,28 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                     b.ToTable("projects", (string)null);
                 });
 
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ProjectTrackerRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<Guid>("SelectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("selection_id");
+
+                    b.Property<Guid>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid")
+                        .HasColumnName("version");
+
+                    b.HasKey("ProjectId");
+
+                    b.HasIndex("ProjectId", "SelectionId");
+
+                    b.ToTable("project_trackers", (string)null);
+                });
+
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.SyncRunRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -392,6 +414,17 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Cascade);
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ProjectTrackerRecord", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.ConnectionRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "SelectionId")
+                        .HasPrincipalKey("ProjectId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_project_trackers_scoped_connection");
                 });
 
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.SyncRunRecord", b =>

@@ -27,7 +27,10 @@ async function request(path: string, init?: RequestInit) {
   const response = await fetch(path, { cache: 'no-store', ...init })
   if (response.status === 400) throw new Error('Enter a supported HTTPS link for this provider.')
   if (response.status === 404) throw new Error('This project or source link is no longer available. Refresh the page to see the latest list.')
-  if (response.status === 409) throw new Error('This link conflicts with existing connection data.')
+  if (response.status === 409) {
+    const problem = await response.json().catch(() => null) as { title?: string } | null
+    throw new Error(problem?.title || 'This link conflicts with existing connection data.')
+  }
   if (!response.ok) throw new Error('Unable to access saved source links. Try again.')
   return response
 }

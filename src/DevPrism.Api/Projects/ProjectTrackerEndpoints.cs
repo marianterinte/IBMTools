@@ -1,0 +1,133 @@
+// Spec: 05_DATA_MODEL, 06_CONNECTORS_AND_SYNC and 11_API_AND_EVENTS. Project tracker settings and a bounded board read.
+namespace DevPrism.Api.Projects;
+
+using DevPrism.Api.Mcp;
+using DevPrism.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+/// <summary>Chooses one tracker from saved links without modifying the provider or promoting a read permission.</summary>
+internal static class ProjectTrackerEndpoints
+{
+    /// <summary>Registers local active settings and an explicit, read-only board request.</summary>
+    internal static void MapProjectTrackers(this RouteGroupBuilder api)
+    {
+        var tracker = api.MapGroup("/projects/{projectId:guid}/tracker");
+        tracker.MapGet("", Get).Produces<Settings>().Produces(404).ProducesProblem(503);
+        tracker.MapPut("", Save).Produces<Settings>().ProducesValidationProblem().Produces(404)
+            .ProducesProblem(409).ProducesProblem(503);
+        tracker.MapPost("/{version:guid}/board/read", Read).Produces<GitHubProjectsRemote.Observation>()
+            .Produces<GitHubProjectsRemote.Observation>(401).Produces<GitHubProjectsRemote.Observation>(403)
+            .Produces<GitHubProjectsRemote.Observation>(404).ProducesProblem(409).Produces<GitHubProjectsRemote.Observation>(429)
+            .Produces<GitHubProjectsRemote.Observation>(500).ProducesProblem(501).Produces<GitHubProjectsRemote.Observation>(502)
+            .ProducesProblem(503).Produces<GitHubProjectsRemote.Observation>(504);
+    }
+
+    /// <summary>Reports the one active source, or no selection, without contacting any provider.</summary>
+    private static async Task<IResult> Get(Guid projectId, DevPrismDbContext db, IConfiguration configuration, CancellationToken ct)
+    {
+        if (!Configured(configuration)) return Unavailable();
+        try
+        {
+            if (!await SourceSelectionEndpoints.OwnsProject(db, projectId, ct)) return Results.NotFound();
+            var active = await LoadActive(projectId, db, ct);
+            if (active is null) return Results.Ok(new Settings(null));
+            return Summary(active.Id, active.Version, active.Provider, active.ScopeKey) is { } selection
+                ? Results.Ok(new Settings(selection)) : Unavailable();
+        }
+        catch (Exception error) when (DatabaseError(error)) { return Unavailable(); }
+    }
+
+    /// <summary>Replaces or clears the choice only if it still matches the operator's reviewed settings version.</summary>
+    private static async Task<IResult> Save(Guid projectId, Change input, DevPrismDbContext db,
+        IConfiguration configuration, CancellationToken ct)
+    {
+        if (!Configured(configuration)) return Unavailable();
+        try
+        {
+            if (!await SourceSelectionEndpoints.OwnsProject(db, projectId, ct)) return Results.NotFound();
+            var current = await db.ProjectTrackers.SingleOrDefaultAsync(row => row.ProjectId == projectId, ct);
+            if (current?.Version != input.ExpectedVersion) return Stale();
+            if (input.SelectionId is not Guid selectionId)
+            {
+                if (current is not null)
+                {
+                    db.ProjectTrackers.Remove(current);
+                    await db.SaveChangesAsync(ct);
+                }
+                return Results.Ok(new Settings(null));
+            }
+
+            var link = await SourceSelectionEndpoints.SavedSelections(db, projectId).AsNoTracking()
+                .SingleOrDefaultAsync(row => row.Id == selectionId, ct);
+            var version = current?.SelectionId == selectionId ? current.Version : Guid.NewGuid();
+            if (link is null || Summary(link.Id, version, link.Provider, link.ScopeKey) is not { } active)
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["selectionId"] = ["Select a saved GitHub project or an Azure DevOps project link in this Prism project."],
+                });
+            if (current is null) db.ProjectTrackers.Add(new() { ProjectId = projectId, SelectionId = selectionId, Version = version });
+            else if (current.Version != version)
+            {
+                current.SelectionId = selectionId;
+                current.Version = version;
+            }
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new Settings(active));
+        }
+        catch (DbUpdateConcurrencyException) { return Stale(); }
+        catch (DbUpdateException error) when (error.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation or PostgresErrorCodes.ForeignKeyViolation,
+        }) { return Stale(); }
+        catch (Exception error) when (DatabaseError(error)) { return Unavailable(); }
+    }
+
+    /// <summary>Reads only the currently active GitHub source; Azure board listing is not enabled.</summary>
+    private static async Task<IResult> Read(Guid projectId, Guid version, DevPrismDbContext db, IConfiguration configuration,
+        GitHubAuthorization auth, ILoggerFactory logs, CancellationToken ct)
+    {
+        if (!Configured(configuration)) return Unavailable();
+        try
+        {
+            if (!await SourceSelectionEndpoints.OwnsProject(db, projectId, ct)) return Results.NotFound();
+            var active = await LoadActive(projectId, db, ct);
+            if (active?.Version != version) return Stale();
+            if (Summary(active.Id, active.Version, active.Provider, active.ScopeKey) is not { } source) return Unavailable();
+            if (!source.BoardReadSupported)
+                return Results.Problem(statusCode: 501, title: "Azure DevOps board listing is not enabled");
+            return await GitHubProjectsEndpoints.ReadBoard(projectId, active.Id, auth, db, logs, ct);
+        }
+        catch (Exception error) when (DatabaseError(error)) { return Unavailable(); }
+    }
+
+    /// <summary>Read settings and link metadata together so a cleared choice is never shown with an old link.</summary>
+    private static Task<ActiveRow?> LoadActive(Guid projectId, DevPrismDbContext db, CancellationToken ct) => (
+        from tracker in db.ProjectTrackers.AsNoTracking()
+        join link in db.Connections.AsNoTracking() on new { tracker.ProjectId, Id = tracker.SelectionId } equals new { link.ProjectId, link.Id }
+        where tracker.ProjectId == projectId
+        select new ActiveRow(link.Id, tracker.Version, link.Provider, link.ScopeKey)).SingleOrDefaultAsync(ct);
+
+    /// <summary>Excludes Figma and individual Azure work items from the tracker choices.</summary>
+    private static Active? Summary(Guid id, Guid version, string provider, string scopeKey)
+    {
+        if (!SourceSelection.TryRead(provider, scopeKey, out var link)) return null;
+        return provider switch
+        {
+            SourceSelection.GitHub => new(id, version, provider, link.SourceUrl, true),
+            SourceSelection.Boards when !scopeKey.Contains("/_workitems/", StringComparison.Ordinal) =>
+                new(id, version, provider, link.SourceUrl, false),
+            _ => null,
+        };
+    }
+
+    private static bool Configured(IConfiguration config) => !string.IsNullOrWhiteSpace(config.GetConnectionString("DevPrism"));
+    private static bool DatabaseError(Exception error) => error is NpgsqlException or TimeoutException or DbUpdateException { InnerException: NpgsqlException };
+    private static IResult Unavailable() => Results.Problem(statusCode: 503, title: "Project tracker data is unavailable");
+    private static IResult Stale() => Results.Problem(statusCode: 409, title: "The active tracker changed. Reload the project tracker settings.");
+
+    internal sealed record Change(Guid? SelectionId, Guid? ExpectedVersion);
+    internal sealed record Active(Guid SelectionId, Guid Version, string Provider, string SourceUrl, bool BoardReadSupported);
+    internal sealed record Settings(Active? Active);
+    private sealed record ActiveRow(Guid Id, Guid Version, string Provider, string ScopeKey);
+}

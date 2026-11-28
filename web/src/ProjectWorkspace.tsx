@@ -125,7 +125,7 @@ function ProjectView({ frame }: { frame: { health: WorkspaceHealth; projects?: P
       </> : null}
       {current === 'connections' ? <>
         <PageIntro eyebrow="Project / Sources" title="MCP" accent="connections" description="Select a provider to manage its connection or see this project’s saved source links." />
-        <WorkspaceColumns context={<ContextCard title="Links and provider access" icon="info"><p>Connecting to MCP does not verify access to every resource. Open Azure DevOps or Figma Remote to save a source link and use Check source without importing content.</p><Link className="text-link" to="/settings/mcp">Global MCP settings <Icon name="arrow" /></Link></ContextCard>}>
+        <WorkspaceColumns context={<ContextCard title="Links and provider access" icon="info"><p>Connecting to MCP does not verify access to every resource. Save the project’s tracker link here, then activate it in Feature Explorer.</p><div className="button-row"><Link className="text-link" to={`${base}/features?view=board`}>Open project board <Icon name="arrow" /></Link><Link className="text-link" to="/settings/mcp">Global MCP settings <Icon name="arrow" /></Link></div></ContextCard>}>
           <McpProfilesPanel key={project.data.id} projectId={project.data.id} />
         </WorkspaceColumns>
       </> : null}

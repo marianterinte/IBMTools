@@ -23,6 +23,9 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
 
     public DbSet<McpProfileRecord> McpProfiles => Set<McpProfileRecord>();
 
+    /// <summary>Returns active tracker selections, at most one per local project.</summary>
+    public DbSet<ProjectTrackerRecord> ProjectTrackers => Set<ProjectTrackerRecord>();
+
     /// <summary>Defines stable IDs, provider scope keys, and optimistic concurrency.</summary>
     /// <param name="modelBuilder">The EF Core schema builder.</param>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -66,6 +69,17 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         profile.HasIndex(row => row.Provider).HasFilter("project_id IS NULL").IsUnique();
         profile.HasIndex(row => new { row.ProjectId, row.Provider }).HasFilter("project_id IS NOT NULL").IsUnique();
         profile.HasOne<ProjectRecord>().WithMany().HasForeignKey(row => row.ProjectId).OnDelete(DeleteBehavior.Cascade);
+
+        var tracker = modelBuilder.Entity<ProjectTrackerRecord>();
+        tracker.ToTable("project_trackers");
+        tracker.HasKey(row => row.ProjectId);
+        tracker.Property(row => row.ProjectId).HasColumnName("project_id").ValueGeneratedNever();
+        tracker.Property(row => row.SelectionId).HasColumnName("selection_id");
+        tracker.Property(row => row.Version).HasColumnName("version").IsConcurrencyToken();
+        tracker.HasOne<ConnectionRecord>().WithMany()
+            .HasForeignKey(row => new { row.ProjectId, row.SelectionId })
+            .HasPrincipalKey(row => new { row.ProjectId, row.Id }).OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("fk_project_trackers_scoped_connection");
 
         ConfigureSyncRuns(modelBuilder);
         ConfigureFeatures(modelBuilder);

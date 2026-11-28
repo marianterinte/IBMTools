@@ -122,7 +122,7 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
   const callback = Object.hasOwn(callbackLabels, callbackKey) ? callbackLabels[callbackKey] : undefined
   const githubCallback = Object.hasOwn(githubAuthMessages, githubCallbackKey) ? githubAuthMessages[githubCallbackKey] : undefined
   const [expanded, setExpanded] = useState<McpCardId | null>(() => githubCallback || params.get('provider') === 'github'
-    ? 'GitHubProjects' : callback ? 'Figma' : null)
+    ? 'GitHubProjects' : callback ? 'Figma' : params.get('provider') === 'azure' ? 'AzureDevOpsBoards' : null)
   const cards = providerCards.map((card) => {
     const profile = profiles.data?.find((entry) => entry.provider === card.id)
     const status: CardStatus = card.id === 'FigmaDesktop' ? desktopCardStatus(desktop)

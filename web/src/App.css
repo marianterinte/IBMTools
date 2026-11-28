@@ -203,6 +203,7 @@ form { min-width: 0; }
 .record-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ai-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .chat-history { display: grid; gap: 10px; max-height: 55vh; overflow: auto; }
+.explorer-views { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .chat-history strong { overflow-wrap: anywhere; }
 .decision-item, .review-panel, .compact-list li { padding: 10px; border: 1px solid #34394f; border-radius: 10px; background: #111625; }
 .saved-source-links { margin-top: 14px; }

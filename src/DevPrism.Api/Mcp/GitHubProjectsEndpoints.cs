@@ -117,7 +117,8 @@ internal static class GitHubProjectsEndpoints
         finally { auth.Gate.Release(); }
     }
 
-    private static async Task<IResult> ReadBoard(Guid projectId, Guid selectionId, GitHubAuthorization auth,
+    /// <summary>Reads a saved, project-scoped GitHub selection. Also used for the active tracker board.</summary>
+    internal static async Task<IResult> ReadBoard(Guid projectId, Guid selectionId, GitHubAuthorization auth,
         DevPrismDbContext db, ILoggerFactory logs, CancellationToken ct)
     {
         if (!auth.Gate.Wait(0)) return McpOperations.Busy();

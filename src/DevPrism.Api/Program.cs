@@ -39,6 +39,7 @@ app.UseStaticFiles();
 var api = app.MapGroup("/api/v1");
 api.MapProjects();
 api.MapSourceSelections();
+api.MapProjectTrackers();
 api.MapMcp();
 api.MapFigmaCredentials();
 api.MapGitHubProjects(app);
