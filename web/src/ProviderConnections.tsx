@@ -1,29 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState, type FormEvent } from 'react'
-import { Icon } from './WorkspaceUi'
-import { McpReadCheck } from './McpSettings'
+import { useId, useState, type FormEvent, type ReactNode } from 'react'
 
-const providers = [
-  {
-    id: 'AzureDevOpsBoards',
+const providers = {
+  AzureDevOpsBoards: {
     title: 'Azure DevOps',
-    area: 'Boards work items',
-    icon: 'boards',
     hint: 'Paste a project or a specific Boards work item link.',
     placeholder: 'https://dev.azure.com/organization/project/_workitems/edit/123',
   },
-  {
-    id: 'Figma',
+  Figma: {
     title: 'Figma',
-    area: 'Design file or frame',
-    icon: 'design',
     hint: 'Paste a design file link, or copy a link to a specific frame to select that frame.',
     placeholder: 'https://www.figma.com/design/ExampleFileKey/Design?node-id=1-2',
   },
-] as const
+  GitHubProjects: {
+    title: 'GitHub Project',
+    hint: 'Paste a GitHub Projects link from a personal account or an organization. A board view link also works.',
+    placeholder: 'https://github.com/users/example/projects/1',
+  },
+} as const
 
-type Provider = (typeof providers)[number]
-type Selection = { id: string; provider: Provider['id']; sourceUrl: string }
+type Provider = keyof typeof providers
+type Selection = { id: string; provider: Provider; sourceUrl: string }
 type SelectionList = { items: Selection[]; truncated: boolean }
 
 async function request(path: string, init?: RequestInit) {
@@ -35,33 +32,23 @@ async function request(path: string, init?: RequestInit) {
   return response
 }
 
-export function ProviderConnections({ projectId }: { projectId: string }) {
+export function ProviderSourceLinks({ projectId, provider, active, renderReadCheck, onRemoved }: {
+  projectId: string; provider: Provider; active: boolean; renderReadCheck: (selectionId: string) => ReactNode
+  onRemoved?: (selectionId: string) => void
+}) {
   const api = `/api/v1/projects/${encodeURIComponent(projectId)}/source-selections`
   const queryKey = ['project', projectId, 'source-selections'] as const
   const client = useQueryClient()
-  const selections = useQuery({
-    queryKey,
-    queryFn: async ({ signal }): Promise<SelectionList> => (await request(api, { signal })).json(),
-  })
-  const refresh = () => client.invalidateQueries({ queryKey })
-
-  return <>
-    {selections.isPending ? <p role="status">Loading saved links…</p> : null}
-    {selections.isError ? <p className="notice error" role="alert">{selections.error.message}</p> : null}
-    {selections.data?.truncated ? <p className="notice">Showing the first 100 saved links for this project.</p> : null}
-    {providers.map((provider) => (
-      <ProviderLinkForm key={`${projectId}:${provider.id}`} provider={provider} projectId={projectId} api={api} refresh={refresh}
-        links={selections.data?.items.filter((item) => item.provider === provider.id) ?? []} loaded={selections.isSuccess} />
-    ))}
-  </>
-}
-
-function ProviderLinkForm({ provider, projectId, api, refresh, links, loaded }: {
-  provider: Provider; projectId: string; api: string; refresh: () => Promise<void>; links: Selection[]; loaded: boolean
-}) {
   const fieldId = useId()
   const [status, setStatus] = useState('')
   const [url, setUrl] = useState('')
+  const { title, hint, placeholder } = providers[provider]
+  const selections = useQuery({
+    queryKey,
+    enabled: active,
+    queryFn: async ({ signal }): Promise<SelectionList> => (await request(api, { signal })).json(),
+  })
+  const links = selections.data?.items.filter((item) => item.provider === provider) ?? []
   const change = useMutation({
     mutationFn: async (operation: { url: string } | { remove: string }) => {
       if ('remove' in operation) {
@@ -71,12 +58,13 @@ function ProviderLinkForm({ provider, projectId, api, refresh, links, loaded }: 
       await request(api, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: provider.id, sourceUrl: operation.url }),
+        body: JSON.stringify({ provider, sourceUrl: operation.url }),
       })
     },
     onSuccess: async (_, operation) => {
       if ('url' in operation) setUrl('')
-      await refresh()
+      else onRemoved?.(operation.remove)
+      await client.invalidateQueries({ queryKey })
       setStatus('remove' in operation ? 'Link removed.' : 'Link saved.')
     },
   })
@@ -88,17 +76,14 @@ function ProviderLinkForm({ provider, projectId, api, refresh, links, loaded }: 
     change.mutate({ url: url.trim() })
   }
 
-  return <section className="panel" aria-labelledby={`${fieldId}-title`}>
-    <div className="panel-heading">
-      <span className="icon-tile"><Icon name={provider.icon} /></span>
-      <div><h2 id={`${fieldId}-title`}>{provider.title}</h2><p>{provider.area}</p></div>
-    </div>
+  return <section className="form-divider" aria-labelledby={`${fieldId}-title`}>
+    <h3 id={`${fieldId}-title`}>Project source links</h3>
     <form onSubmit={save}>
       <div className="form-field">
-        <label htmlFor={fieldId}>{provider.title} URL</label>
+        <label htmlFor={fieldId}>{title} URL</label>
         <input id={fieldId} type="url" value={url} onChange={(event) => setUrl(event.target.value)} required maxLength={2048}
-          placeholder={provider.placeholder} aria-describedby={`${fieldId}-hint`} disabled={change.isPending} autoComplete="off" spellCheck={false} />
-        <small id={`${fieldId}-hint`} className="secondary">{provider.hint}</small>
+          placeholder={placeholder} aria-describedby={`${fieldId}-hint`} disabled={change.isPending} autoComplete="off" spellCheck={false} />
+        <small id={`${fieldId}-hint`} className="secondary">{hint}</small>
       </div>
       <button className="button button-primary" type="submit" disabled={change.isPending}>
         {change.isPending && change.variables && 'url' in change.variables ? 'Saving link…' : 'Save link'}
@@ -106,15 +91,18 @@ function ProviderLinkForm({ provider, projectId, api, refresh, links, loaded }: 
     </form>
     {change.isError ? <p className="notice error" role="alert">{change.error.message}</p> : null}
     {status ? <p className="notice" role="status">{status}</p> : null}
-    {links.length ? <ul className="compact-list saved-source-links" aria-label={`Saved ${provider.title} links`}>
+    {selections.isPending ? <p className="notice" role="status">Loading saved links…</p> : null}
+    {selections.isError ? <p className="notice error" role="alert">{selections.error.message}</p> : null}
+    {selections.data?.truncated ? <p className="notice">Showing results from the first 100 saved links for this project.</p> : null}
+    {links.length ? <ul className="compact-list saved-source-links" aria-label={`Saved ${title} links`}>
       {links.map(({ id, sourceUrl }) => <li key={id}>
         <a className="text-link" href={sourceUrl} target="_blank" rel="noopener noreferrer">{sourceUrl}</a>
-        <McpReadCheck projectId={projectId} provider={provider.id} selectionId={id} />
+        {renderReadCheck(id)}
         <button className="button button-secondary" type="button" disabled={change.isPending}
           aria-label={`Remove link ${sourceUrl}`} onClick={() => { setStatus(''); change.mutate({ remove: id }) }}>
           {change.isPending && change.variables && 'remove' in change.variables && change.variables.remove === id ? 'Removing…' : 'Remove'}
         </button>
       </li>)}
-    </ul> : loaded ? <p className="notice">No links saved for this provider yet.</p> : null}
+    </ul> : selections.isSuccess ? <p className="notice">No links saved for this provider yet.</p> : null}
   </section>
 }

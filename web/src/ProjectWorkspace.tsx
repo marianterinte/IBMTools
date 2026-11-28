@@ -4,7 +4,6 @@ import { type FormEvent, useState } from 'react'
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router'
 import { SyncHistory } from './SyncHistory'
 import { FeatureWorkspace } from './FeatureWorkspace'
-import { ProviderConnections } from './ProviderConnections'
 import { McpProfilesPanel } from './McpSettings'
 import { ContextCard, CreateDialog, EmptyState, Icon, PageIntro, SourceContext, WorkspaceColumns, WorkspaceFrame, type ProjectOption, type WorkspaceHealth } from './WorkspaceUi'
 
@@ -30,9 +29,9 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
       <Route path="/" element={<Navigate to="/projects" replace />} />
       <Route path="/projects" element={<WorkspaceFrame {...frame}><ProjectPicker projects={projects} /></WorkspaceFrame>} />
       <Route path="/settings/mcp" element={<WorkspaceFrame {...frame}>
-        <PageIntro eyebrow="Settings / Integrations" title="MCP" accent="profiles" description="Manage the default MCP server for each provider." hero />
+        <PageIntro eyebrow="Settings / Integrations" title="MCP" accent="connections" description="See connection status at a glance. Select a provider to open its settings or check the connection." hero />
         <WorkspaceColumns context={<ContextCard title="Local sign-in" icon="info"><p>Profiles are shared through the configured database. Sign-in and connection status belong to this running app on this PC. Remote provider writes and imports are not enabled.</p></ContextCard>}>
-          <McpProfilesPanel />
+          <McpProfilesPanel projects={frame.projects} projectsLoading={frame.projectsLoading} />
         </WorkspaceColumns>
       </WorkspaceFrame>} />
       <Route path="/projects/:projectId/features/:featureId" element={<ProjectView frame={frame} />} />
@@ -121,11 +120,9 @@ function ProjectView({ frame }: { frame: { health: WorkspaceHealth; projects?: P
         </WorkspaceColumns>
       </> : null}
       {current === 'connections' ? <>
-        <PageIntro eyebrow="Project / Sources" title="MCP" accent="connections" description="Use the global MCP profiles or override them for this project. Save resource links separately." />
-        <WorkspaceColumns context={<ContextCard title="Links and provider access" icon="info"><p>Connecting to MCP does not verify access to every resource. Save a work item or frame link and use Check source to verify it without importing content.</p><Link className="text-link" to="/settings/mcp">Global MCP settings <Icon name="arrow" /></Link></ContextCard>}>
-          <McpProfilesPanel projectId={project.data.id} />
-          <h2>Project source links</h2>
-          <ProviderConnections projectId={project.data.id} />
+        <PageIntro eyebrow="Project / Sources" title="MCP" accent="connections" description="Select a provider to manage its connection or see this project’s saved source links." />
+        <WorkspaceColumns context={<ContextCard title="Links and provider access" icon="info"><p>Connecting to MCP does not verify access to every resource. Open Azure DevOps or Figma Remote to save a source link and use Check source without importing content.</p><Link className="text-link" to="/settings/mcp">Global MCP settings <Icon name="arrow" /></Link></ContextCard>}>
+          <McpProfilesPanel key={project.data.id} projectId={project.data.id} />
         </WorkspaceColumns>
       </> : null}
       {!['features', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}

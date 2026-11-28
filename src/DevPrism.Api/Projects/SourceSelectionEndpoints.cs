@@ -49,7 +49,7 @@ internal static class SourceSelectionEndpoints
             if (!SourceSelection.TryParse(input.Provider, input.SourceUrl, out var selection))
                 return Results.ValidationProblem(new Dictionary<string, string[]>
                 {
-                    ["sourceUrl"] = ["Enter an HTTPS Azure DevOps project or Boards work item URL, or a Figma design file or frame URL, for the selected provider."],
+                    ["sourceUrl"] = ["Enter an official HTTPS link for the selected provider: Azure DevOps Boards, Figma Design, or GitHub Projects."],
                 });
 
             var existing = SavedSelections(db, projectId).AsNoTracking().Where(row =>
@@ -97,12 +97,12 @@ internal static class SourceSelectionEndpoints
         catch (Exception error) when (error is NpgsqlException or TimeoutException) { return Unavailable(); }
     }
 
-    private static IQueryable<ConnectionRecord> SavedSelections(DevPrismDbContext db, Guid projectId) =>
+    internal static IQueryable<ConnectionRecord> SavedSelections(DevPrismDbContext db, Guid projectId) =>
         db.Connections.Where(row => row.ProjectId == projectId && !row.Enabled && row.SecretReference == null
-            && (row.Provider == SourceSelection.Boards || row.Provider == SourceSelection.Figma)
+            && (row.Provider == SourceSelection.Boards || row.Provider == SourceSelection.Figma || row.Provider == SourceSelection.GitHub)
             && row.ScopeKey.StartsWith(SourceSelection.Prefix));
 
-    private static Task<bool> OwnsProject(DevPrismDbContext db, Guid projectId, CancellationToken ct) =>
+    internal static Task<bool> OwnsProject(DevPrismDbContext db, Guid projectId, CancellationToken ct) =>
         db.Projects.AnyAsync(row => row.Id == projectId && row.OwnerId == LocalWorkspace.OperatorId, ct);
 
     private static bool Configured(IConfiguration config) => !string.IsNullOrWhiteSpace(config.GetConnectionString("DevPrism"));

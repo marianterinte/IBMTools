@@ -5,20 +5,24 @@ using System.Security.Cryptography;
 using System.Text.Json;
 
 /// <summary>One OAuth client per workstation user. Only status is exposed by the API.</summary>
-internal sealed class FigmaCredentials
+internal sealed class FigmaCredentials(IConfiguration configuration)
+    : LocalOAuthCredentials(configuration, "Figma", "figma-mcp-client.dpapi");
+
+internal sealed class GitHubCredentials(IConfiguration configuration)
+    : LocalOAuthCredentials(configuration, "GitHub", "github-mcp-client.dpapi");
+
+internal abstract class LocalOAuthCredentials
 {
     private const int MaxFileBytes = 16 * 1024;
     private readonly string? path;
     private readonly bool externallyManaged;
     private Snapshot snapshot = new(null, false);
 
-    public FigmaCredentials(IConfiguration configuration)
-        : this(configuration, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)) { }
-
-    internal FigmaCredentials(IConfiguration configuration, string localApplicationData)
+    protected LocalOAuthCredentials(IConfiguration configuration, string provider, string file)
     {
-        var id = configuration["Mcp:Figma:ClientId"];
-        var secret = configuration["Mcp:Figma:ClientSecret"];
+        var localApplicationData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var id = configuration[$"Mcp:{provider}:ClientId"];
+        var secret = configuration[$"Mcp:{provider}:ClientSecret"];
         externallyManaged = !string.IsNullOrEmpty(id) || !string.IsNullOrEmpty(secret);
         if (externallyManaged)
         {
@@ -26,7 +30,7 @@ internal sealed class FigmaCredentials
             return;
         }
         if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(localApplicationData)) return;
-        path = Path.Combine(localApplicationData, "DevPrismAi", "figma-mcp-client.dpapi");
+        path = Path.Combine(localApplicationData, "DevPrismAi", file);
         snapshot = Load(path);
     }
 

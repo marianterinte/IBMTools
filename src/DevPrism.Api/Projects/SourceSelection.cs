@@ -10,6 +10,7 @@ internal sealed partial record SourceSelection(string Provider, string ScopeKey,
 {
     internal const string Boards = "AzureDevOpsBoards";
     internal const string Figma = "Figma";
+    internal const string GitHub = "GitHubProjects";
     internal const string Prefix = "selection-v1:";
     internal const int MaxUrlLength = 2048;
 
@@ -27,6 +28,7 @@ internal sealed partial record SourceSelection(string Provider, string ScopeKey,
         {
             Boards => BoardsPath(uri),
             Figma => FigmaPath(uri),
+            GitHub => GitHubProjectRef.TryParse(uri, out var project) ? project.Path : null,
             _ => null,
         };
         if (path is null || provider is null || Prefix.Length + path.Length > 400) return false;
@@ -42,7 +44,12 @@ internal sealed partial record SourceSelection(string Provider, string ScopeKey,
             && selection.ScopeKey == scopeKey;
     }
 
-    private static string Origin(string provider) => provider == Boards ? "https://dev.azure.com" : "https://www.figma.com";
+    private static string Origin(string provider) => provider switch
+    {
+        Boards => "https://dev.azure.com",
+        GitHub => GitHubProjectRef.Origin,
+        _ => "https://www.figma.com",
+    };
 
     private static string? BoardsPath(Uri uri)
     {

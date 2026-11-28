@@ -25,6 +25,8 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<McpSessionState>();
 builder.Services.AddSingleton<FigmaCredentials>();
 builder.Services.AddSingleton<McpAuthorization>();
+builder.Services.AddSingleton<GitHubCredentials>();
+builder.Services.AddSingleton<GitHubAuthorization>();
 
 var app = builder.Build();
 app.UseExceptionHandler();
@@ -37,6 +39,7 @@ api.MapProjects();
 api.MapSourceSelections();
 api.MapMcp();
 api.MapFigmaCredentials();
+api.MapGitHubProjects(app);
 api.MapPost("/mcp/figma-desktop/check", FigmaDesktopCheck.Run)
     .Produces<FigmaDesktopCheck.Observation>().ProducesProblem(409);
 McpOperations.MapCallbacks(app);

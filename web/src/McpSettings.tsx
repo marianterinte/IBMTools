@@ -1,7 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { Badge, Icon } from './WorkspaceUi'
+import { GitHubProjectsPanel } from './GitHubProjects'
+import { githubAuthMessages, githubCardStatus, useGitHubStatus } from './githubProjectsApi'
+import { McpProviderIcon, type McpCardId } from './McpProviderIcon'
+import { ProviderSourceLinks } from './ProviderConnections'
+import { Badge, Icon, type ProjectOption } from './WorkspaceUi'
 
 export type McpProvider = 'AzureDevOpsBoards' | 'Figma'
 type Profile = {
@@ -72,37 +76,103 @@ function useProfiles(projectId?: string) {
     queryFn: ({ signal }) => read<Profile[]>(base(projectId), { signal }) })
 }
 
-export function McpProfilesPanel({ projectId }: { projectId?: string }) {
-  const profiles = useProfiles(projectId)
-  const [params] = useSearchParams()
-  const callbackKey = params.get('mcpAuth') ?? ''
-  const callback = Object.hasOwn(callbackLabels, callbackKey) ? callbackLabels[callbackKey] : undefined
-  return <>
-    {callback ? <p className="notice" role="status">{callback}</p> : null}
-    {!projectId ? <FigmaDesktopPanel /> : null}
-    {profiles.isPending ? <p role="status">Loading MCP profiles…</p> : null}
-    {profiles.error ? <p className="notice error" role="alert">{profiles.error.message}</p> : null}
-    {profiles.data?.map((profile) => <McpProfileForm key={`${projectId ?? 'global'}:${profile.provider}:${profile.ownVersion}:${profile.effectiveVersion}`}
-      profile={profile} projectId={projectId} />)}
-  </>
+const providerCards = [
+  { id: 'AzureDevOpsBoards', title: 'Azure DevOps', description: 'Boards · Remote' },
+  { id: 'Figma', title: 'Figma Remote', description: 'Design · OAuth' },
+  { id: 'FigmaDesktop', title: 'Figma Desktop', description: 'Local · This PC' },
+  { id: 'GitHubProjects', title: 'GitHub Projects', description: 'Boards · GitHub' },
+] as const satisfies ReadonlyArray<{ id: McpCardId; title: string; description: string }>
+
+type CardStatus = { label: string; tone: 'good' | 'neutral' | 'warning' }
+
+function remoteCardStatus(profile: Profile | undefined, loading: boolean): CardStatus {
+  if (!profile) return loading ? { label: 'Loading…', tone: 'neutral' } : { label: 'Status unavailable', tone: 'warning' }
+  if (!profile.enabled) return { label: 'Disabled', tone: 'neutral' }
+  if (profile.status === 'Connected') return { label: 'Connected', tone: 'good' }
+  if ((profile.provider === 'Figma' || profile.status === 'NotChecked') && !profile.authorizationConfigured
+    || profile.status === 'ClientSetupRequired') return { label: 'Setup required', tone: 'warning' }
+  if (profile.status === 'NotChecked') return { label: 'Not connected', tone: 'neutral' }
+  return { label: statusLabels[profile.status] ?? 'Unknown status', tone: 'warning' }
 }
 
-function FigmaDesktopPanel() {
-  const titleId = useId()
-  const check = useMutation({
+function useDesktopCheck() {
+  return useMutation({
     mutationFn: () => read<DesktopObservation>('/api/v1/mcp/figma-desktop/check', { method: 'POST' }),
   })
+}
+
+function desktopCardStatus(check: ReturnType<typeof useDesktopCheck>): CardStatus {
+  if (check.isPending) return { label: 'Checking…', tone: 'neutral' }
+  if (check.data?.status === 'Connected') return { label: 'Connected', tone: 'good' }
+  if (check.data?.status === 'ToolNotFound') return { label: 'Tool not found', tone: 'warning' }
+  if (check.data?.status === 'Unavailable') return { label: 'Not connected', tone: 'warning' }
+  return check.isError ? { label: 'Check failed', tone: 'warning' } : { label: 'Not checked', tone: 'neutral' }
+}
+
+export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
+  projectId?: string; projects?: ProjectOption[]; projectsLoading?: boolean
+}) {
+  const profiles = useProfiles(projectId)
+  const desktop = useDesktopCheck()
+  const github = useGitHubStatus()
+  const id = useId()
+  const [params] = useSearchParams()
+  const callbackKey = params.get('mcpAuth') ?? ''
+  const githubCallbackKey = params.get('githubAuth') ?? ''
+  const callback = Object.hasOwn(callbackLabels, callbackKey) ? callbackLabels[callbackKey] : undefined
+  const githubCallback = Object.hasOwn(githubAuthMessages, githubCallbackKey) ? githubAuthMessages[githubCallbackKey] : undefined
+  const [expanded, setExpanded] = useState<McpCardId | null>(() => githubCallback || params.get('provider') === 'github'
+    ? 'GitHubProjects' : callback ? 'Figma' : null)
+  const cards = providerCards.map((card) => {
+    const profile = profiles.data?.find((entry) => entry.provider === card.id)
+    const status: CardStatus = card.id === 'FigmaDesktop' ? desktopCardStatus(desktop)
+      : card.id === 'GitHubProjects' ? githubCardStatus(github)
+      : remoteCardStatus(profile, profiles.isPending)
+    return { ...card, profile, status, detailId: `${id}-${card.id}` }
+  })
+  return <div className="mcp-providers">
+    {callback ? <p className="notice" role="status">{callback}</p> : null}
+    {githubCallback ? <p className="notice" role="status">{githubCallback}</p> : null}
+    {profiles.error ? <p className="notice error" role="alert">{profiles.error.message}</p> : null}
+    <div className="mcp-provider-grid" role="group" aria-label="MCP providers">
+      {cards.map((card) => <button key={card.id} className="mcp-provider-card" type="button"
+        aria-expanded={expanded === card.id} aria-controls={card.detailId} aria-labelledby={`${card.detailId}-label`}
+        aria-describedby={`${card.detailId}-status`}
+        onClick={() => setExpanded((current) => current === card.id ? null : card.id)}>
+        <span className="mcp-provider-card-top">
+          <McpProviderIcon provider={card.id} />
+          <span className="mcp-provider-chevron"><Icon name="chevron" /></span>
+        </span>
+        <strong id={`${card.detailId}-label`}>{card.title}</strong>
+        <span className="mcp-provider-caption">{card.description}</span>
+        <span id={`${card.detailId}-status`} className="mcp-provider-status"><Badge tone={card.status.tone}>{card.status.label}</Badge></span>
+      </button>)}
+    </div>
+    {cards.map((card) => <section key={card.id} className="panel mcp-provider-detail" id={card.detailId}
+      hidden={expanded !== card.id} aria-labelledby={`${card.detailId}-heading`}>
+      <div className="panel-heading">
+        <McpProviderIcon provider={card.id} />
+        <div><h2 id={`${card.detailId}-heading`}>{card.title}</h2><p>{card.description}</p></div>
+        <Badge tone={card.status.tone}>{card.status.label}</Badge>
+      </div>
+      {card.id === 'FigmaDesktop' ? <FigmaDesktopPanel check={desktop} />
+        : card.id === 'GitHubProjects' ? <GitHubProjectsPanel status={github} projectId={projectId}
+          projects={projects} projectsLoading={projectsLoading} expanded={expanded === card.id} />
+        : <>
+          {card.profile ? <McpProfileForm key={`${projectId ?? 'global'}:${card.profile.ownVersion}:${card.profile.effectiveVersion}`}
+            profile={card.profile} projectId={projectId} expanded={expanded === card.id} />
+            : <p role="status">{profiles.isPending ? 'Loading MCP profile…' : 'This profile is currently unavailable.'}</p>}
+          {projectId ? <ProviderSourceLinks projectId={projectId} provider={card.id} active={expanded === card.id}
+            renderReadCheck={(selectionId) => <McpReadCheck projectId={projectId} provider={card.id} profile={card.profile} selectionId={selectionId} />} /> : null}
+        </>}
+    </section>)}
+  </div>
+}
+
+function FigmaDesktopPanel({ check }: { check: ReturnType<typeof useDesktopCheck> }) {
   const result = check.data
   const connected = result?.status === 'Connected'
-  const label = check.isPending ? 'Checking…' : connected ? 'Connected to Figma Desktop'
-    : result?.status === 'ToolNotFound' ? 'Design tool not found'
-    : result?.status === 'Unavailable' ? 'Could not connect' : check.isError ? 'Check failed' : 'Not checked'
-  return <section className="panel" aria-labelledby={titleId}>
-    <div className="panel-heading">
-      <span className="icon-tile"><Icon name="design" /></span>
-      <div><h2 id={titleId}>Figma Desktop MCP</h2><p>This PC only · No OAuth setup</p></div>
-      <Badge tone={connected ? 'good' : result || check.isError ? 'warning' : 'neutral'}>{label}</Badge>
-    </div>
+  return <>
     <p>In Figma Desktop, open a design, switch to <strong>Dev Mode</strong> and enable the desktop MCP server. Leave Figma Desktop open on this PC.</p>
     <div className="button-row">
       <button type="button" className="button button-primary" disabled={check.isPending} onClick={() => check.mutate()}>
@@ -112,13 +182,13 @@ function FigmaDesktopPanel() {
     </div>
     <p className="secondary">This checks the local connection only. It does not change the Remote profile or enable project source reads through Desktop.</p>
     {result ? <p className="notice" role="status">
-      {connected ? 'Figma Desktop responded and listed its design tool. No file was read or imported.'
+        {connected ? 'Connected to Figma Desktop. It listed its design tool; no file was read or imported.'
         : result.status === 'ToolNotFound' ? 'The local MCP server responded without listing the Figma design tool.'
         : 'The local MCP check did not complete. Check that Figma Desktop is open and its MCP server is enabled, then try again.'}
     </p> : null}
     {result ? <p className="secondary">Last checked on this PC: {new Date(result.checkedAt).toLocaleString()}</p> : null}
     {check.error ? <p className="notice error" role="alert">{check.error.message}</p> : null}
-  </section>
+  </>
 }
 
 function FigmaCredentialSetup({ working, setWorking, onUpdated }: {
@@ -200,7 +270,7 @@ function FigmaCredentialSetup({ working, setWorking, onUpdated }: {
   </>
 }
 
-function McpProfileForm({ profile, projectId }: { profile: Profile; projectId?: string }) {
+function McpProfileForm({ profile, projectId, expanded }: { profile: Profile; projectId?: string; expanded: boolean }) {
   const client = useQueryClient()
   const id = useId()
   const [endpoint, setEndpoint] = useState(profile.endpoint ?? '')
@@ -210,7 +280,6 @@ function McpProfileForm({ profile, projectId }: { profile: Profile; projectId?: 
   const [credentialBusy, setCredentialBusy] = useState(false)
   const figma = profile.provider === 'Figma'
   const needsFigmaSetup = figma && !profile.authorizationConfigured && profile.status !== 'Connected'
-  const title = figma ? 'Figma MCP' : 'Azure DevOps MCP'
   const profilePath = `${base(projectId)}/${profile.provider}`
   const invalidate = () => client.invalidateQueries({ queryKey: ['mcp-profiles'] })
   const pendingAuthorization = message === statusLabels.AuthorizationPending
@@ -242,14 +311,8 @@ function McpProfileForm({ profile, projectId }: { profile: Profile; projectId?: 
     if (!busy) { setMessage(''); change.mutate(false) }
   }
 
-  return <section className="panel" aria-labelledby={`${id}-title`}>
-    <div className="panel-heading">
-      <span className="icon-tile"><Icon name={figma ? 'design' : 'boards'} /></span>
-      <div><h2 id={`${id}-title`}>{title}</h2><p>{figma ? 'Remote · ' : ''}Streamable HTTP · {profile.scope === 'project' ? 'Project override' : profile.scope === 'global' ? 'Global profile' : 'Built-in default'}</p></div>
-      <Badge tone={needsFigmaSetup && profile.enabled ? 'warning' : profile.status === 'Connected' ? 'good' : 'neutral'}>
-        {needsFigmaSetup && profile.enabled ? 'OAuth setup required' : statusLabels[profile.status] ?? 'Unknown status'}
-      </Badge>
-    </div>
+  return <>
+    <p className="secondary mcp-profile-scope">Streamable HTTP · {profile.scope === 'project' ? 'Project override' : profile.scope === 'global' ? 'Global profile' : 'Built-in default'}</p>
     <form onSubmit={save}>
       <div className="form-field">
         <label htmlFor={id}>MCP server URL</label>
@@ -278,27 +341,25 @@ function McpProfileForm({ profile, projectId }: { profile: Profile; projectId?: 
     </div>
     {unsaved ? <p className="secondary">Save the profile before testing these settings.</p> : null}
     {needsFigmaSetup ? <p className="notice">Signing in to figma.com does not authorize DEV PRISM AI. Set up this app’s Remote OAuth client, then select Connect to authorize in the browser.</p> : null}
-    {figma && !projectId ? <div id={`${id}-oauth-setup`} className="notice mcp-setup" hidden={!showFigmaSetup}>
-      {showFigmaSetup ? <FigmaCredentialSetup working={busy} setWorking={setCredentialBusy} onUpdated={() => setMessage('')} /> : null}
+    {figma && !projectId ? <div id={`${id}-oauth-setup`} className="notice mcp-setup" hidden={!showFigmaSetup || !expanded}>
+      {showFigmaSetup && expanded ? <FigmaCredentialSetup working={busy} setWorking={setCredentialBusy} onUpdated={() => setMessage('')} /> : null}
     </div> : null}
     {!figma && !profile.authorizationConfigured ? <p className="notice">Configure an approved Microsoft Entra tenant and public client on this PC before signing in.</p> : null}
     {projectId && profile.scope !== 'project' ? <p className="secondary">Sign-in and local disconnect also apply to other projects that inherit this profile.</p> : null}
     {profile.checkedAt ? <p className="secondary">Last checked on this PC: {new Date(profile.checkedAt).toLocaleString()}</p> : null}
     {message ? <p className="notice" role="status">{message}</p> : null}
     {change.error || action.error ? <p className="notice error" role="alert">{(change.error ?? action.error)?.message}</p> : null}
-  </section>
+  </>
 }
 
 function reference(profile: Profile) {
   return { effectiveVersion: profile.effectiveVersion, scope: profile.scope }
 }
 
-export function McpReadCheck({ projectId, provider, selectionId }: {
-  projectId: string; provider: McpProvider; selectionId: string
+function McpReadCheck({ projectId, provider, profile, selectionId }: {
+  projectId: string; provider: McpProvider; profile: Profile | undefined; selectionId: string
 }) {
   const client = useQueryClient()
-  const { data } = useProfiles(projectId)
-  const profile = data?.find((entry) => entry.provider === provider)
   const check = useMutation({
     mutationFn: (active: Profile) => send<Check>(`${base(projectId)}/${provider}/sources/${encodeURIComponent(selectionId)}/check`, 'POST', reference(active)),
     onSettled: () => client.invalidateQueries({ queryKey: ['mcp-profiles'] }),

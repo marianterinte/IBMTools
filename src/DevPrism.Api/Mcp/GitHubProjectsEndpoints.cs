@@ -1,0 +1,168 @@
+namespace DevPrism.Api.Mcp;
+
+using System.Security.Cryptography;
+using System.Text.Json;
+using DevPrism.Api.Projects;
+using DevPrism.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+internal static class GitHubProjectsEndpoints
+{
+    internal static void MapGitHubProjects(this RouteGroupBuilder api, WebApplication app)
+    {
+        var github = api.MapGroup("/mcp/github");
+        github.MapGet("/status", (GitHubCredentials credentials, GitHubAuthorization auth) => Describe(credentials, auth));
+        github.MapPut("/credentials", SaveCredentials).Produces<Status>().ProducesValidationProblem();
+        github.MapDelete("/credentials", RemoveCredentials).Produces<Status>();
+        github.MapPost("/connect", Connect).Produces<AuthorizationStart>();
+        github.MapPost("/disconnect", Disconnect).Produces<Status>();
+        api.MapPost("/projects/{projectId:guid}/mcp/github/boards/{selectionId:guid}/read", ReadBoard)
+            .Produces<GitHubProjectsRemote.Observation>()
+            .Produces<GitHubProjectsRemote.Observation>(401).Produces<GitHubProjectsRemote.Observation>(403)
+            .Produces<GitHubProjectsRemote.Observation>(404).Produces<GitHubProjectsRemote.Observation>(429)
+            .Produces<GitHubProjectsRemote.Observation>(500).Produces<GitHubProjectsRemote.Observation>(502)
+            .Produces<GitHubProjectsRemote.Observation>(504).ProducesProblem(409).ProducesProblem(503);
+        app.MapGet(GitHubAuthorization.Callback, Complete).ExcludeFromDescription();
+    }
+
+    private static Status Describe(GitHubCredentials credentials, GitHubAuthorization auth)
+    {
+        var configuration = credentials.Describe();
+        return new(configuration.Configured, configuration.CanEdit, configuration.Source, auth.Token is not null);
+    }
+
+    private static async Task<IResult> SaveCredentials(HttpRequest request, GitHubCredentials credentials,
+        GitHubAuthorization auth, CancellationToken ct)
+    {
+        CredentialInput? input;
+        try { input = request.HasJsonContentType() ? await request.ReadFromJsonAsync<CredentialInput>(ct) : null; }
+        catch (JsonException) { input = null; }
+        var id = input?.ClientId?.Trim();
+        var secret = input?.ClientSecret;
+        if (!LocalOAuthCredentials.Valid(id) || !LocalOAuthCredentials.Valid(secret))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["credentials"] = ["Enter a Client ID and Client Secret without spaces or control characters."] });
+        return ChangeCredentials(credentials, auth, () => credentials.Save(new(id!, secret!)));
+    }
+
+    private static IResult RemoveCredentials(GitHubCredentials credentials, GitHubAuthorization auth) =>
+        ChangeCredentials(credentials, auth, credentials.Remove);
+
+    private static IResult ChangeCredentials(GitHubCredentials credentials, GitHubAuthorization auth, Action change)
+    {
+        if (!credentials.CanEdit) return Results.Problem(statusCode: 409, title: "GitHub credentials cannot be managed on this PC");
+        if (!auth.Gate.Wait(0)) return McpOperations.Busy();
+        try
+        {
+            change();
+            auth.Clear();
+            return Results.Ok(Describe(credentials, auth));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
+        { return Results.Problem(statusCode: 503, title: "Protected GitHub credential storage is unavailable"); }
+        finally { auth.Gate.Release(); }
+    }
+
+    private static async Task<IResult> Connect(StartInput input, HttpContext context, GitHubCredentials credentials,
+        GitHubAuthorization auth, DevPrismDbContext db, CancellationToken ct)
+    {
+        if (!auth.Gate.Wait(0)) return McpOperations.Busy();
+        try
+        {
+            if (credentials.Current is null) return Results.Problem(statusCode: 409, title: "Set up a GitHub OAuth app on this PC first");
+            if (input.ProjectId is Guid project && !await SourceSelectionEndpoints.OwnsProject(db, project, ct)) return Results.NotFound();
+            var (url, state) = auth.Start(input.ProjectId);
+            context.Response.Cookies.Append(GitHubAuthorization.Cookie, state, CallbackCookie());
+            return Results.Ok(new AuthorizationStart(url));
+        }
+        catch (Exception error) when (error is NpgsqlException or TimeoutException) { return DatabaseUnavailable(); }
+        finally { auth.Gate.Release(); }
+    }
+
+    private static async Task<IResult> Complete(HttpContext context, GitHubAuthorization auth,
+        ILoggerFactory logs, CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        if (!auth.Gate.Wait(0)) return Return(null, "busy");
+        try
+        {
+            var query = context.Request.Query;
+            var state = query["state"];
+            var attempt = state.Count == 1 ? auth.Take(state[0], context.Request.Cookies[GitHubAuthorization.Cookie]) : null;
+            if (attempt is null) return Return(null, "expired");
+            context.Response.Cookies.Delete(GitHubAuthorization.Cookie, CallbackCookie());
+            if (query.ContainsKey("error")) return Return(attempt.ProjectId, "cancelled");
+            if (query["code"] is not { Count: 1 } codes || codes[0] is not { } code) return Return(attempt.ProjectId, "failed");
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(35));
+            try
+            {
+                var token = await auth.Exchange(code, attempt, deadline.Token);
+                if (token is null) return Return(attempt.ProjectId, "failed");
+                var verification = await GitHubProjectsRemote.Read(token, null, logs.CreateLogger("DevPrism.GitHubProjects"), deadline.Token);
+                if (verification.Status != "Connected") return Return(attempt.ProjectId, "unverified");
+                auth.Accept(token);
+                return Return(attempt.ProjectId, "connected");
+            }
+            catch (Exception) when (!ct.IsCancellationRequested) { return Return(attempt.ProjectId, "failed"); }
+        }
+        finally { auth.Gate.Release(); }
+    }
+
+    private static IResult Disconnect(GitHubCredentials credentials, GitHubAuthorization auth)
+    {
+        if (!auth.Gate.Wait(0)) return McpOperations.Busy();
+        try { auth.Clear(); return Results.Ok(Describe(credentials, auth)); }
+        finally { auth.Gate.Release(); }
+    }
+
+    private static async Task<IResult> ReadBoard(Guid projectId, Guid selectionId, GitHubAuthorization auth,
+        DevPrismDbContext db, ILoggerFactory logs, CancellationToken ct)
+    {
+        if (!auth.Gate.Wait(0)) return McpOperations.Busy();
+        try
+        {
+            if (!await SourceSelectionEndpoints.OwnsProject(db, projectId, ct)) return Results.NotFound();
+            var scoped = await SourceSelectionEndpoints.SavedSelections(db, projectId).AsNoTracking()
+                .Where(row => row.Id == selectionId && row.Provider == SourceSelection.GitHub)
+                .Select(row => row.ScopeKey).SingleOrDefaultAsync(ct);
+            if (scoped is null || !SourceSelection.TryRead(SourceSelection.GitHub, scoped, out var selection)
+                || !GitHubProjectRef.TryParse(new Uri(selection.SourceUrl), out var project)) return Results.NotFound();
+            if (auth.Token is not { } token) return BoardResponse(new("SignInRequired"));
+            var result = await GitHubProjectsRemote.Read(token, project, logs.CreateLogger("DevPrism.GitHubProjects"), ct);
+            if (result.Status == "SignInRequired") auth.ForgetToken();
+            return BoardResponse(result);
+        }
+        catch (Exception error) when (error is NpgsqlException or TimeoutException) { return DatabaseUnavailable(); }
+        finally { auth.Gate.Release(); }
+    }
+
+    private static IResult BoardResponse(GitHubProjectsRemote.Observation observation) => Results.Json(observation,
+        statusCode: observation.Status switch
+        {
+            "Connected" when observation.Board is not null => StatusCodes.Status200OK,
+            "SignInRequired" => StatusCodes.Status401Unauthorized,
+            "AccessDenied" => StatusCodes.Status403Forbidden,
+            "BoardNotAccessible" => StatusCodes.Status404NotFound,
+            "RateLimited" => StatusCodes.Status429TooManyRequests,
+            "ReadTimedOut" => StatusCodes.Status504GatewayTimeout,
+            "ReadFailed" => StatusCodes.Status500InternalServerError,
+            _ => StatusCodes.Status502BadGateway,
+        });
+
+    private static IResult Return(Guid? projectId, string status) => Results.Redirect(
+        (projectId is Guid id ? $"/projects/{id:D}/connections" : "/settings/mcp") + "?githubAuth=" + status);
+
+    private static CookieOptions CallbackCookie() => new()
+    {
+        Path = GitHubAuthorization.Callback, Secure = true, HttpOnly = true,
+        SameSite = SameSiteMode.Lax, MaxAge = TimeSpan.FromMinutes(10),
+    };
+
+    private static IResult DatabaseUnavailable() => Results.Problem(statusCode: 503, title: "The local project database is unavailable");
+    internal sealed record Status(bool Configured, bool CanEdit, string Source, bool Connected);
+    private sealed record CredentialInput(string? ClientId, string? ClientSecret);
+    private sealed record StartInput(Guid? ProjectId);
+    private sealed record AuthorizationStart(string AuthorizationUrl);
+}
