@@ -201,6 +201,9 @@ form { min-width: 0; }
 .record-fields dt { color: var(--muted); }
 .record-fields dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .record-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.chat-history { display: grid; gap: 10px; max-height: 55vh; overflow: auto; }
+.chat-history strong { overflow-wrap: anywhere; }
 .decision-item, .review-panel, .compact-list li { padding: 10px; border: 1px solid #34394f; border-radius: 10px; background: #111625; }
 .saved-source-links { margin-top: 14px; }
 .saved-source-links li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }

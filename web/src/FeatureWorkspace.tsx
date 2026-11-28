@@ -1,10 +1,11 @@
 // Spec: Documentation/dev-prism-ai-specs/03_UI_UX_SPEC.md (local Feature Explorer).
 // Uses local artifacts only. Provider content appears here only after an actual import.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { Link } from 'react-router'
 import { DecisionHighlights, DecisionMemory } from './DecisionMemory'
-import { Badge, ContextCard, CreateDialog, EmptyState, Icon, PageIntro, SourceContext, WorkspaceColumns } from './WorkspaceUi'
+import { FeatureCreateDialog } from './FeatureCreateDialog'
+import { Badge, ContextCard, EmptyState, Icon, PageIntro, SourceContext, WorkspaceColumns } from './WorkspaceUi'
 
 type Feature = { id: string; key: string; name: string; description: string; version: number }
 type FeatureList = { items: Feature[]; truncated: boolean }
@@ -13,8 +14,7 @@ type FeatureList = { items: Feature[]; truncated: boolean }
 async function requestFeature<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { cache: 'no-store', ...init })
   if (response.status === 404) throw new Error('Feature unavailable.')
-  if (response.status === 409) throw new Error('A feature already uses that key.')
-  if (response.status === 400) throw new Error('Check the feature key, name and description.')
+  if (response.status === 400) throw new Error('Enter a search term of at most 120 characters.')
   if (!response.ok) throw new Error('Local feature data is unavailable.')
   return response.json()
 }
@@ -34,8 +34,6 @@ export function FeatureWorkspace({ projectId, featureId }: {
 function FeatureListView({ projectId, page, api }: {
   projectId: string; page: string; api: string
 }) {
-  const navigate = useNavigate()
-  const client = useQueryClient()
   const [search, setSearch] = useState('')
   const [creating, setCreating] = useState(false)
   const key = ['project', projectId, 'features'] as const
@@ -43,33 +41,11 @@ function FeatureListView({ projectId, page, api }: {
     queryKey: [...key, search],
     queryFn: ({ signal }) => requestFeature<FeatureList>(`${api}?${new URLSearchParams({ search })}`, { signal }),
   })
-  const create = useMutation({
-    mutationFn: (data: { key: string; name: string; description: string }) => requestFeature<Feature>(api, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    }),
-    onSuccess: async (feature) => {
-      await client.invalidateQueries({ queryKey: key })
-      void navigate(`${page}/${feature.id}`)
-    },
-  })
 
   /** Searches only on form submission, avoiding requests for incomplete input. */
   function find(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setSearch(String(new FormData(event.currentTarget).get('search') ?? '').trim())
-  }
-
-  /** Submits the explicit feature fields within the current project. */
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const data = new FormData(event.currentTarget)
-    create.mutate({
-      key: String(data.get('key') ?? ''),
-      name: String(data.get('name') ?? ''),
-      description: String(data.get('description') ?? ''),
-    })
   }
 
   const base = `/projects/${projectId}`
@@ -80,7 +56,6 @@ function FeatureListView({ projectId, page, api }: {
       <PageIntro eyebrow="Project / Features" title="Feature" accent="explorer" description="Keep local features and the decisions behind them in one place." hero
         action={<button type="button" className="button button-primary" aria-haspopup="dialog" onClick={(event) => {
           event.currentTarget.focus()
-          create.reset()
           setCreating(true)
         }}><Icon name="plus" /> New feature</button>} />
       <WorkspaceColumns context={<>
@@ -107,15 +82,7 @@ function FeatureListView({ projectId, page, api }: {
           {features.data?.truncated ? <p className="notice">Showing the first 100 matches. Narrow your search for more specific results.</p> : null}
         </section>
       </WorkspaceColumns>
-      {creating ? <CreateDialog title="Create a feature" description="A local record; no provider operation is triggered."
-        submitLabel="Create feature" pendingLabel="Creating feature…" pending={create.isPending} error={create.error}
-        onSubmit={submit} onDismiss={() => setCreating(false)}>
-        <div className="field-grid">
-          <div className="form-field"><label htmlFor="feature-name">Name</label><input id="feature-name" name="name" required maxLength={160} /></div>
-          <div className="form-field"><label htmlFor="feature-key">Key</label><input id="feature-key" name="key" required maxLength={80} placeholder="e.g. dish-rating" /></div>
-        </div>
-        <div className="form-field"><label htmlFor="feature-description">Description <span>(optional)</span></label><textarea id="feature-description" name="description" maxLength={2000} rows={3} /></div>
-      </CreateDialog> : null}
+      {creating ? <FeatureCreateDialog projectId={projectId} onDismiss={() => setCreating(false)} /> : null}
     </>
   )
 }

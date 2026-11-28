@@ -2,6 +2,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router'
+import { AiSettings } from './AiSettings'
+import { ProjectChat } from './ProjectChat'
 import { SyncHistory } from './SyncHistory'
 import { FeatureWorkspace } from './FeatureWorkspace'
 import { McpProfilesPanel } from './McpSettings'
@@ -34,6 +36,7 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
           <McpProfilesPanel projects={frame.projects} projectsLoading={frame.projectsLoading} />
         </WorkspaceColumns>
       </WorkspaceFrame>} />
+      <Route path="/settings/ai" element={<WorkspaceFrame {...frame}><AiSettings /></WorkspaceFrame>} />
       <Route path="/projects/:projectId/features/:featureId" element={<ProjectView frame={frame} />} />
       <Route path="/projects/:projectId/:section?" element={<ProjectView frame={frame} />} />
       <Route path="*" element={<WorkspaceFrame {...frame}>
@@ -113,6 +116,7 @@ function ProjectView({ frame }: { frame: { health: WorkspaceHealth; projects?: P
   return (
     <WorkspaceFrame {...frame} project={project.data}>
       {current === 'features' ? <FeatureWorkspace projectId={project.data.id} featureId={featureId} /> : null}
+      {current === 'chat' ? <ProjectChat key={project.data.id} projectId={project.data.id} /> : null}
       {current === 'sync' ? <>
         <PageIntro eyebrow="Project / Activity" title="Sync" accent="history" description="Review synchronization attempts recorded for this project." />
         <WorkspaceColumns context={<><SourceContext connectionPath={`${base}/connections`} /><ContextCard title="About this history" icon="history"><p>This view reads the local attempt journal. Opening it does not start a provider operation.</p></ContextCard></>}>
@@ -125,7 +129,7 @@ function ProjectView({ frame }: { frame: { health: WorkspaceHealth; projects?: P
           <McpProfilesPanel key={project.data.id} projectId={project.data.id} />
         </WorkspaceColumns>
       </> : null}
-      {!['features', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}
+      {!['features', 'chat', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}
     </WorkspaceFrame>
   )
 }

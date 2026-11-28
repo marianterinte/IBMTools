@@ -1,5 +1,6 @@
 // Spec: Documentation/dev-prism-ai-specs/04_ARCHITECTURE.md and 11_API_AND_EVENTS.md.
 // Composition root for the loopback API and packaged React application.
+using DevPrism.Api.Ai;
 using DevPrism.Api.Features;
 using DevPrism.Api.Local;
 using DevPrism.Api.Mcp;
@@ -27,6 +28,7 @@ builder.Services.AddSingleton<FigmaCredentials>();
 builder.Services.AddSingleton<McpAuthorization>();
 builder.Services.AddSingleton<GitHubCredentials>();
 builder.Services.AddSingleton<GitHubAuthorization>();
+builder.Services.AddSingleton<IbmProfiles>();
 
 var app = builder.Build();
 app.UseExceptionHandler();
@@ -40,6 +42,8 @@ api.MapSourceSelections();
 api.MapMcp();
 api.MapFigmaCredentials();
 api.MapGitHubProjects(app);
+api.MapIbmProfiles();
+api.MapProjectChat();
 api.MapPost("/mcp/figma-desktop/check", FigmaDesktopCheck.Run)
     .Produces<FigmaDesktopCheck.Observation>().ProducesProblem(409);
 McpOperations.MapCallbacks(app);

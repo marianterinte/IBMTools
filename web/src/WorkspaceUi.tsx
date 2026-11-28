@@ -18,6 +18,7 @@ const icons = {
   design: 'M12 3H8a3 3 0 0 0 0 6h4m0-6h4a3 3 0 0 1 0 6h-4m0-6v12m0-6H8a3 3 0 0 0 0 6h4m0-3a3 3 0 1 1 6 0 3 3 0 0 1-6 0Zm0 3v3a3 3 0 1 1-3-3h3Z',
   info: 'M12 11v5m0-8h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
   refresh: 'M20 7v5h-5M4 17v-5h5m-4-3a8 8 0 0 1 13-3l2 6M4 12l2 6a8 8 0 0 0 13-3',
+  chat: 'M4 4h16v13H9l-5 4V4Zm4 5h8m-8 4h6',
   chevron: 'm9 18 6-6-6-6',
 } as const
 
@@ -31,6 +32,7 @@ export type WorkspaceHealth = { label: string; tone: 'good' | 'warning' | 'neutr
 
 const sections = [
   ['features', 'Features', 'layers'],
+  ['chat', 'Project chat', 'chat'],
   ['connections', 'Connections', 'plug'],
   ['sync', 'Sync history', 'history'],
 ] as const
@@ -67,6 +69,7 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
             <NavLink key={section} to={`/projects/${project.id}/${section}`}><Icon name={icon} />{label}</NavLink>
           )) : null}
           <NavLink to="/settings/mcp"><Icon name="plug" /> MCP settings</NavLink>
+          <NavLink to="/settings/ai"><Icon name="prism" /> AI settings</NavLink>
         </nav>
         <div className="sidebar-footer"><span className="marker" aria-hidden="true" /> <span>Local workspace<small>Single operator</small></span></div>
       </aside>
