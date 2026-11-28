@@ -1,8 +1,10 @@
 // Spec: 03_UI_UX_SPEC and 06_CONNECTORS_AND_SYNC. One explicit tracker, read on Board tab entry only.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type FormEvent, useId } from 'react'
+import { type FormEvent, useId, useState } from 'react'
 import { Link } from 'react-router'
 import { GitHubBoard } from './GitHubProjects'
+import { FeatureCreateDialog } from './FeatureCreateDialog'
+import { LinkExistingFeatureDialog } from './FeatureBoardLinks'
 import { Badge, EmptyState, Icon } from './WorkspaceUi'
 
 type Source = { id: string; provider: 'GitHubProjects' | 'AzureDevOpsBoards' | 'Figma'; sourceUrl: string }
@@ -104,6 +106,7 @@ export function ProjectBoard({ projectId }: { projectId: string }) {
 
 /** Loads only while the tab is mounted. No background polling, automatic retries, imports or writes. */
 function ConnectedBoard({ projectId, version, api }: { projectId: string; version: string; api: string }) {
+  const [review, setReview] = useState<{ action: 'create' | 'link'; id: string; title: string; proof: string }>()
   const board = useQuery({ queryKey: ['project', projectId, 'board', version],
     queryFn: ({ signal }) => readBoard(`${api}/tracker/${version}/board/read`, signal),
     retry: false, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false })
@@ -113,6 +116,17 @@ function ConnectedBoard({ projectId, version, api }: { projectId: string; versio
     </button></div>
     {board.isPending ? <p role="status">Loading the active GitHub board…</p> : null}
     {board.isError ? <p role="alert" className="notice error">{board.error.message}</p> : null}
-    {!board.isError && board.data ? <><p className="secondary">Read at {new Date(board.dataUpdatedAt).toLocaleTimeString()}. Prism does not import these cards or publish changes.</p><GitHubBoard board={board.data.board} /></> : null}
+    {!board.isError && board.data ? <>
+      <p className="secondary">Read at {new Date(board.dataUpdatedAt).toLocaleTimeString()}. Card links are saved only in Prism.</p>
+      <GitHubBoard board={board.data.board} renderCardActions={(card) => card.linkedFeatureId
+        ? <div className="button-row"><Link className="text-link" to={`/projects/${projectId}/features/${card.linkedFeatureId}`}>Open linked feature <Icon name="arrow" /></Link></div>
+        : card.linkProof && !board.isFetching ? <div className="button-row board-card-actions">
+          <button className="button button-secondary" type="button" aria-haspopup="dialog" onClick={() => setReview({ action: 'link', id: card.id, title: card.title, proof: card.linkProof! })}>Link to feature</button>
+          <button className="button button-secondary" type="button" aria-haspopup="dialog" onClick={() => setReview({ action: 'create', id: card.id, title: card.title, proof: card.linkProof! })}>Create feature</button>
+        </div> : null} />
+    </> : null}
+    {review?.action === 'link' ? <LinkExistingFeatureDialog projectId={projectId} title={review.title} proof={review.proof} onDismiss={() => setReview(undefined)} /> : null}
+    {review?.action === 'create' ? <FeatureCreateDialog projectId={projectId} boardProof={review.proof}
+      draft={{ key: `github-card-${review.id}`, name: review.title.slice(0, 160), description: '' }} onDismiss={() => setReview(undefined)} /> : null}
   </div>
 }

@@ -146,6 +146,57 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureBoardLinkRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("FeatureId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("feature_id");
+
+                    b.Property<string>("ItemId")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)")
+                        .HasColumnName("item_id");
+
+                    b.Property<DateTimeOffset>("ObservedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("observed_at");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<Guid>("SelectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("selection_id");
+
+                    b.Property<string>("SourceUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)")
+                        .HasColumnName("source_url");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(350)
+                        .HasColumnType("character varying(350)")
+                        .HasColumnName("title");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId", "FeatureId");
+
+                    b.HasIndex("ProjectId", "SelectionId", "ItemId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_feature_board_links_item");
+
+                    b.ToTable("feature_board_links", (string)null);
+                });
+
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -397,6 +448,24 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .HasPrincipalKey("ProjectId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureBoardLinkRecord", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.FeatureRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "FeatureId")
+                        .HasPrincipalKey("ProjectId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DevPrism.Infrastructure.Persistence.ConnectionRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "SelectionId")
+                        .HasPrincipalKey("ProjectId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_feature_board_links_scoped_connection");
                 });
 
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureRecord", b =>

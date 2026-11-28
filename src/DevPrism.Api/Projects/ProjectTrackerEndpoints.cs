@@ -1,6 +1,7 @@
 // Spec: 05_DATA_MODEL, 06_CONNECTORS_AND_SYNC and 11_API_AND_EVENTS. Project tracker settings and a bounded board read.
 namespace DevPrism.Api.Projects;
 
+using DevPrism.Api.Features;
 using DevPrism.Api.Mcp;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -85,7 +86,7 @@ internal static class ProjectTrackerEndpoints
 
     /// <summary>Reads only the currently active GitHub source; Azure board listing is not enabled.</summary>
     private static async Task<IResult> Read(Guid projectId, Guid version, DevPrismDbContext db, IConfiguration configuration,
-        GitHubAuthorization auth, ILoggerFactory logs, CancellationToken ct)
+        GitHubAuthorization auth, ILoggerFactory logs, BoardItemProofs proofs, TimeProvider time, CancellationToken ct)
     {
         if (!Configured(configuration)) return Unavailable();
         try
@@ -96,7 +97,19 @@ internal static class ProjectTrackerEndpoints
             if (Summary(active.Id, active.Version, active.Provider, active.ScopeKey) is not { } source) return Unavailable();
             if (!source.BoardReadSupported)
                 return Results.Problem(statusCode: 501, title: "Azure DevOps board listing is not enabled");
-            return await GitHubProjectsEndpoints.ReadBoard(projectId, active.Id, auth, db, logs, ct);
+            return await GitHubProjectsEndpoints.ReadSelection(projectId, active.Id, auth, db, logs, ct, async board =>
+            {
+                var items = board.Items.Select(item => item.Id).ToArray();
+                var linked = await db.FeatureBoardLinks.AsNoTracking().Where(row => row.ProjectId == projectId
+                    && row.SelectionId == active.Id && items.Contains(row.ItemId)).ToDictionaryAsync(row => row.ItemId, row => row.FeatureId, ct);
+                var observed = time.GetUtcNow();
+                return board with
+                {
+                    Items = board.Items.Select(item => linked.TryGetValue(item.Id, out var id) ? item with { LinkedFeatureId = id }
+                        : item.DetailsUnavailable || item.Title.Contains('\0') ? item
+                        : item with { LinkProof = proofs.Issue(projectId, active.Id, version, item, observed) }).ToArray(),
+                };
+            });
         }
         catch (Exception error) when (DatabaseError(error)) { return Unavailable(); }
     }

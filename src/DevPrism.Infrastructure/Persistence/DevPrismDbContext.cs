@@ -26,6 +26,9 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
     /// <summary>Returns active tracker selections, at most one per local project.</summary>
     public DbSet<ProjectTrackerRecord> ProjectTrackers => Set<ProjectTrackerRecord>();
 
+    /// <summary>Returns observed tracker item links, always constrained by callers to a project.</summary>
+    public DbSet<FeatureBoardLinkRecord> FeatureBoardLinks => Set<FeatureBoardLinkRecord>();
+
     /// <summary>Defines stable IDs, provider scope keys, and optimistic concurrency.</summary>
     /// <param name="modelBuilder">The EF Core schema builder.</param>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -83,7 +86,30 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
 
         ConfigureSyncRuns(modelBuilder);
         ConfigureFeatures(modelBuilder);
+        ConfigureFeatureBoardLinks(modelBuilder);
         ConfigureDecisions(modelBuilder);
+    }
+
+    /// <summary>Keeps one feature per external card within the same configured source, with scoped references on both ends.</summary>
+    private static void ConfigureFeatureBoardLinks(ModelBuilder modelBuilder)
+    {
+        var link = modelBuilder.Entity<FeatureBoardLinkRecord>();
+        link.ToTable("feature_board_links");
+        link.HasKey(row => row.Id);
+        link.Property(row => row.Id).HasColumnName("id");
+        link.Property(row => row.ProjectId).HasColumnName("project_id");
+        link.Property(row => row.FeatureId).HasColumnName("feature_id");
+        link.Property(row => row.SelectionId).HasColumnName("selection_id");
+        link.Property(row => row.ItemId).HasColumnName("item_id").HasMaxLength(24);
+        link.Property(row => row.Title).HasColumnName("title").HasMaxLength(350);
+        link.Property(row => row.SourceUrl).HasColumnName("source_url").HasMaxLength(2048);
+        link.Property(row => row.ObservedAt).HasColumnName("observed_at");
+        link.HasIndex(row => new { row.ProjectId, row.SelectionId, row.ItemId }).IsUnique().HasDatabaseName("ux_feature_board_links_item");
+        link.HasOne<FeatureRecord>().WithMany().HasForeignKey(row => new { row.ProjectId, row.FeatureId })
+            .HasPrincipalKey(row => new { row.ProjectId, row.Id }).OnDelete(DeleteBehavior.Restrict);
+        link.HasOne<ConnectionRecord>().WithMany().HasForeignKey(row => new { row.ProjectId, row.SelectionId })
+            .HasPrincipalKey(row => new { row.ProjectId, row.Id }).OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("fk_feature_board_links_scoped_connection");
     }
 
     /// <summary>Constrains decision versions and keeps the approved version unique per project key.</summary>

@@ -118,8 +118,13 @@ internal static class GitHubProjectsEndpoints
     }
 
     /// <summary>Reads a saved, project-scoped GitHub selection. Also used for the active tracker board.</summary>
-    internal static async Task<IResult> ReadBoard(Guid projectId, Guid selectionId, GitHubAuthorization auth,
-        DevPrismDbContext db, ILoggerFactory logs, CancellationToken ct)
+    private static Task<IResult> ReadBoard(Guid projectId, Guid selectionId, GitHubAuthorization auth,
+        DevPrismDbContext db, ILoggerFactory logs, CancellationToken ct) => ReadSelection(projectId, selectionId, auth, db, logs, ct);
+
+    /// <summary>Optionally decorates a verified active-board observation with local metadata before returning it.</summary>
+    internal static async Task<IResult> ReadSelection(Guid projectId, Guid selectionId, GitHubAuthorization auth,
+        DevPrismDbContext db, ILoggerFactory logs, CancellationToken ct,
+        Func<GitHubProjectsRemote.Board, Task<GitHubProjectsRemote.Board>>? decorate = null)
     {
         if (!auth.Gate.Wait(0)) return McpOperations.Busy();
         try
@@ -133,6 +138,8 @@ internal static class GitHubProjectsEndpoints
             if (auth.Token is not { } token) return BoardResponse(new("SignInRequired"));
             var result = await GitHubProjectsRemote.Read(token, project, logs.CreateLogger("DevPrism.GitHubProjects"), ct);
             if (result.Status == "SignInRequired") auth.ForgetToken();
+            if (decorate is not null && result is { Status: "Connected", Board: { } board })
+                result = result with { Board = await decorate(board) };
             return BoardResponse(result);
         }
         catch (Exception error) when (error is NpgsqlException or TimeoutException) { return DatabaseUnavailable(); }

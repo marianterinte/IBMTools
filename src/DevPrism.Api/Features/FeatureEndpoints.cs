@@ -67,19 +67,8 @@ internal static partial class FeatureEndpoints
         try
         {
             if (!await OwnsProject(db, projectId, ct)) return Results.NotFound();
-            var name = request.Name?.Trim();
-            var key = request.Key?.Trim().ToLowerInvariant();
-            var description = request.Description?.Trim() ?? string.Empty;
-            if (name is not { Length: > 0 and <= 160 }) return Invalid("name", "Enter a feature name with 1–160 characters.");
-            if (key is not { Length: > 0 and <= 80 } || !KeyPattern().IsMatch(key))
-                return Invalid("key", "Use up to 80 letters, numbers and single hyphens.");
-            if (description.Length > 2000) return Invalid("description", "Enter at most 2000 characters.");
-
-            var feature = new FeatureRecord
-            {
-                Id = Guid.NewGuid(), ProjectId = projectId, Name = name, Key = key,
-                Description = description, CreatedAt = time.GetUtcNow(),
-            };
+            if (Validate(projectId, request, time, out var feature) is { } error) return error;
+            if (feature is null) throw new InvalidOperationException();
             db.Features.Add(feature);
             await db.SaveChangesAsync(ct);
             return Results.CreatedAtRoute("GetFeature", new { projectId, featureId = feature.Id }, ToSummary(feature));
@@ -97,6 +86,25 @@ internal static partial class FeatureEndpoints
     {
         var owner = LocalWorkspace.OperatorId;
         return db.Projects.AnyAsync(row => row.Id == projectId && row.OwnerId == owner, ct);
+    }
+
+    /// <summary>Builds validated local fields identically for manual, chat, and board-derived creation.</summary>
+    internal static IResult? Validate(Guid projectId, FeatureRequest request, TimeProvider time, out FeatureRecord? feature)
+    {
+        feature = null;
+        var name = request.Name?.Trim();
+        var key = request.Key?.Trim().ToLowerInvariant();
+        var description = request.Description?.Trim() ?? string.Empty;
+        if (name is not { Length: > 0 and <= 160 } || name.Contains('\0')) return Invalid("name", "Enter a feature name with 1–160 characters.");
+        if (key is not { Length: > 0 and <= 80 } || !KeyPattern().IsMatch(key))
+            return Invalid("key", "Use up to 80 letters, numbers and single hyphens.");
+        if (description.Length > 2000 || description.Contains('\0')) return Invalid("description", "Enter at most 2000 characters without null characters.");
+        feature = new FeatureRecord
+        {
+            Id = Guid.NewGuid(), ProjectId = projectId, Name = name, Key = key,
+            Description = description, CreatedAt = time.GetUtcNow(),
+        };
+        return null;
     }
 
     /// <summary>Accepts ASCII lowercase slug segments with single hyphen separators.</summary>

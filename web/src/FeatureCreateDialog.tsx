@@ -3,12 +3,13 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useId } from 'react'
 import { useNavigate } from 'react-router'
 import { CreateDialog } from './WorkspaceUi'
+import { saveBoardLink } from './boardLinkApi'
 
 type Fields = { key: string; name: string; description: string }
 
 /** Reviews editable fields before using the same project-scoped create endpoint as the Explorer. */
-export function FeatureCreateDialog({ projectId, draft, onDismiss }: {
-  projectId: string; draft?: Fields; onDismiss: () => void
+export function FeatureCreateDialog({ projectId, draft, boardProof, onDismiss }: {
+  projectId: string; draft?: Fields; boardProof?: string; onDismiss: () => void
 }) {
   const id = useId()
   const navigate = useNavigate()
@@ -16,6 +17,7 @@ export function FeatureCreateDialog({ projectId, draft, onDismiss }: {
   const page = `/projects/${projectId}/features`
   const create = useMutation({
     mutationFn: async (data: Fields): Promise<{ id: string }> => {
+      if (boardProof) return { id: (await saveBoardLink(projectId, boardProof, { newFeature: data })).featureId }
       const response = await fetch(`/api/v1${page}`, {
         method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
       })
@@ -38,7 +40,8 @@ export function FeatureCreateDialog({ projectId, draft, onDismiss }: {
     create.mutate({ key: String(data.get('key')), name: String(data.get('name')), description: String(data.get('description')) })
   }
 
-  return <CreateDialog title={draft ? 'Review feature draft' : 'Create a feature'} description="Save a local record. This does not change the tracker or repository."
+  return <CreateDialog title={boardProof ? 'Create feature from card' : draft ? 'Review feature draft' : 'Create a feature'}
+    description={boardProof ? 'Review the local feature and link it to this card. Nothing is published to the tracker.' : 'Save a local record. This does not change the tracker or repository.'}
     submitLabel={draft ? 'Save locally' : 'Create feature'} pendingLabel="Saving feature…" pending={create.isPending} error={create.error}
     onSubmit={submit} onDismiss={onDismiss}>
     <div className="field-grid">

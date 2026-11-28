@@ -1,12 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { githubApi, githubRequest as request, githubStatusKey as statusKey, type GitHubStatus, type useGitHubStatus } from './githubProjectsApi'
 import { ProviderSourceLinks } from './ProviderConnections'
 import { Badge, Icon, type ProjectOption } from './WorkspaceUi'
 
 const callbackUrl = 'https://localhost:5081/oauth/mcp/github'
-type Card = { id: string; title: string; status: string | null; kind: string; url: string | null; detailsUnavailable: boolean }
+type Card = { id: string; title: string; status: string | null; kind: string; url: string | null; detailsUnavailable: boolean; linkProof?: string | null; linkedFeatureId?: string | null }
 type Board = { title: string; url: string; statuses: string[]; items: Card[]; truncated: boolean }
 type BoardRead = { status: string; board: Board | null; phase?: string | null }
 
@@ -187,7 +187,7 @@ function GitHubProjectPicker({ projects, loading }: { projects?: ProjectOption[]
 }
 
 /** Renders a read-only Projects snapshot in Connections or Feature Explorer. */
-export function GitHubBoard({ board }: { board: Board }) {
+export function GitHubBoard({ board, renderCardActions }: { board: Board; renderCardActions?: (card: Card) => ReactNode }) {
   const heading = useId()
   const columns = new Map<string | null, Card[]>(board.statuses.map((status) => [status, []]))
   for (const card of board.items) {
@@ -210,6 +210,7 @@ export function GitHubBoard({ board }: { board: Board }) {
             {items.map((item) => <li key={item.id}>
               {item.url ? <a className="text-link" href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a> : <strong>{item.title}</strong>}
               {item.detailsUnavailable ? <small>GitHub did not expose item details.</small> : null}
+              {renderCardActions?.(item)}
             </li>)}
           </ul> : <p className="secondary">No items</p>}
         </section>)}

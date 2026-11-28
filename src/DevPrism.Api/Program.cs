@@ -29,6 +29,7 @@ builder.Services.AddSingleton<McpAuthorization>();
 builder.Services.AddSingleton<GitHubCredentials>();
 builder.Services.AddSingleton<GitHubAuthorization>();
 builder.Services.AddSingleton<IbmProfiles>();
+builder.Services.AddSingleton<BoardItemProofs>();
 
 var app = builder.Build();
 app.UseExceptionHandler();
@@ -49,6 +50,7 @@ api.MapPost("/mcp/figma-desktop/check", FigmaDesktopCheck.Run)
     .Produces<FigmaDesktopCheck.Observation>().ProducesProblem(409);
 McpOperations.MapCallbacks(app);
 api.MapFeatures();
+api.MapFeatureBoardLinks();
 api.MapDecisions();
 api.MapSyncRuns();
 app.MapOpenApi("/api/openapi/{documentName}.json");

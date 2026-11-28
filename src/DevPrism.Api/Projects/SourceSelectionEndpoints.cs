@@ -95,6 +95,11 @@ internal static class SourceSelectionEndpoints
         {
             return Results.Problem(statusCode: 409, title: "Change or clear the active tracker in Feature Explorer before removing this source");
         }
+        catch (PostgresException error) when (error is { SqlState: PostgresErrorCodes.ForeignKeyViolation,
+            ConstraintName: "fk_feature_board_links_scoped_connection" })
+        {
+            return Results.Problem(statusCode: 409, title: "This source has linked features. Remove those links before deleting it");
+        }
         catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.ForeignKeyViolation)
         {
             return Results.Problem(statusCode: 409, title: "This selection is referenced by sync history and cannot be removed");

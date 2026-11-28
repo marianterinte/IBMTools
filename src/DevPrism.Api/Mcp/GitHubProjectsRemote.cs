@@ -247,5 +247,6 @@ internal static class GitHubProjectsRemote
     private sealed record Field(long Id, Dictionary<string, string> Options);
     internal sealed record Observation(string Status, Board? Board = null, string? Phase = null);
     internal sealed record Board(string Title, string Url, IReadOnlyList<string> Statuses, IReadOnlyList<Card> Items, bool Truncated);
-    internal sealed record Card(string Id, string Title, string? Status, string Kind, string? Url, bool DetailsUnavailable);
+    internal sealed record Card(string Id, string Title, string? Status, string Kind, string? Url, bool DetailsUnavailable,
+        string? LinkProof = null, Guid? LinkedFeatureId = null);
 }

@@ -269,6 +269,7 @@ form { min-width: 0; }
 .github-board-column :is(h4 span, li small) { color: var(--muted); font-size: .75rem; }
 .github-board-column li { background: var(--surface); border-color: var(--line); }
 .github-board-column li small { display: block; margin-top: 3px; }
+.board-card-actions { margin-top: 8px; }
 @container (min-width: 750px) {
   .mcp-provider-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
