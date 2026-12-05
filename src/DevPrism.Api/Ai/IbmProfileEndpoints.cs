@@ -3,8 +3,9 @@ namespace DevPrism.Api.Ai;
 
 using System.Security.Cryptography;
 using System.Text.Json;
+using TestState = OpenCodeModelProbe.TestState;
 
-/// <summary>Manages write-only key settings; no route can send a key while the provider contract is unverified.</summary>
+/// <summary>Manages write-only key settings and the separate, explicit OpenCode model test.</summary>
 internal static class IbmProfileEndpoints
 {
     /// <summary>Registers settings and the fail-closed test endpoint.</summary>
@@ -15,7 +16,9 @@ internal static class IbmProfileEndpoints
         routes.MapPut("/{id}", Save).Accepts<IbmProfiles.Edit>("application/json").Produces<IbmProfiles.Status>()
             .Produces(404).ProducesValidationProblem().ProducesProblem(409).ProducesProblem(503);
         routes.MapDelete("/{id}/key", Remove).Produces<IbmProfiles.Status>().Produces(404).ProducesProblem(409).ProducesProblem(503);
-        routes.MapPost("/{id}/test", Test).Produces(404).ProducesProblem(409);
+        routes.MapPost("/{id}/test", Test).Produces<TestResult>().Produces(404)
+            .Produces<TestResult>(401).Produces<TestResult>(403).ProducesProblem(409)
+            .Produces<TestResult>(422).Produces<TestResult>(429).Produces<TestResult>(502).Produces<TestResult>(504);
     }
 
     /// <summary>Validates bounded input and applies metadata and key changes as one update.</summary>
@@ -55,11 +58,38 @@ internal static class IbmProfileEndpoints
         catch (Exception error) when (StorageError(error)) { return StorageUnavailable(); }
     }
 
-    /// <summary>Fails closed until a dedicated adapter is validated for this exact credential type and client.</summary>
-    private static IResult Test(string id, IbmProfiles profiles) => profiles.Find(id) is null
-        ? Results.NotFound()
-        : Results.Problem(statusCode: 409, title: "IBM inference contract is not verified",
-            extensions: new Dictionary<string, object?> { ["code"] = "ContractUnverified" });
+    /// <summary>Tests the saved profile only. Returns classified outcomes, never an upstream body or key.</summary>
+    private static async Task<IResult> Test(string id, IbmProfiles profiles, OpenCodeModelProbe probe, CancellationToken ct)
+    {
+        if (profiles.Find(id) is not { } profile) return Results.NotFound();
+        var observation = await probe.Run(profile, ct);
+        if (observation.ElapsedMs is not long elapsed)
+        {
+            var title = observation.State switch
+            {
+                TestState.Busy => "An IBM test is already running",
+                TestState.KeyRequired => "Save the OpenCode API key first",
+                TestState.ModelRequired => "Save the approved OpenCode model ID first",
+                TestState.StorageUnreadable => "The saved IBM profile could not be opened",
+                _ => "IBM inference contract is not verified for this client",
+            };
+            return Results.Problem(statusCode: 409, title: title,
+                extensions: new Dictionary<string, object?> { ["code"] = observation.State.ToString() });
+        }
+        var status = observation.State switch
+        {
+            TestState.Succeeded or TestState.MarkerMismatch => 200,
+            TestState.AuthenticationRejected => 401,
+            TestState.AccessDenied => 403,
+            TestState.RequestRejected => 422,
+            TestState.RateLimited => 429,
+            TestState.TimedOut => 504,
+            _ => 502,
+        };
+        return Results.Json(new TestResult(observation.State.ToString(), elapsed, observation.InputTokens, observation.OutputTokens), statusCode: status);
+    }
+
+    internal sealed record TestResult(string Status, long ElapsedMs, int? InputTokens, int? OutputTokens);
 
     private static bool StorageError(Exception error) => error is IOException or UnauthorizedAccessException or CryptographicException;
     private static IResult NotEditable() => Results.Problem(statusCode: 409, title: "Key management requires Windows current-user storage");

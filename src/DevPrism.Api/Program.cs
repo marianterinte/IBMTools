@@ -29,6 +29,7 @@ builder.Services.AddSingleton<McpAuthorization>();
 builder.Services.AddSingleton<GitHubCredentials>();
 builder.Services.AddSingleton<GitHubAuthorization>();
 builder.Services.AddSingleton<IbmProfiles>();
+builder.Services.AddSingleton<OpenCodeModelProbe>();
 builder.Services.AddSingleton<BoardItemProofs>();
 
 var app = builder.Build();

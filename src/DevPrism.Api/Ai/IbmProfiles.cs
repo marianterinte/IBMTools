@@ -1,4 +1,4 @@
-// Spec: 09_CHAT_AND_ACTIONS and 12_SECURITY_AND_OPERATIONS. Independent local IBM profiles; no provider transport.
+// Spec: 09_CHAT_AND_ACTIONS and 12_SECURITY_AND_OPERATIONS. Independent local IBM profiles and redacted status.
 namespace DevPrism.Api.Ai;
 
 using System.Runtime.Versioning;
@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using TestState = OpenCodeModelProbe.TestState;
 
 /// <summary>Stores only the two portal credential types, without treating either as IBM Cloud IAM.</summary>
 internal sealed partial class IbmProfiles
@@ -57,7 +58,26 @@ internal sealed partial class IbmProfiles
         {
             var current = Volatile.Read(ref snapshot);
             return new(id, current.Value?.Client, current.Value?.ModelId, current.Value?.ApiKey is not null,
-                CanEdit, current.Unreadable, "ContractUnverified");
+                CanEdit, current.Unreadable, TestAvailability(current).ToString());
+        }
+
+        /// <summary>Returns one immutable saved OpenCode snapshot for a test; credentials never enter a response DTO.</summary>
+        internal TestState PrepareTest(out ProbeCredential? credential)
+        {
+            var current = Volatile.Read(ref snapshot);
+            var status = TestAvailability(current);
+            credential = status == TestState.Ready ? new(current.Value!.ModelId!, current.Value.ApiKey!) : null;
+            return status;
+        }
+
+        /// <summary>Only the OpenCode registration has evidence for this bearer-token text contract.</summary>
+        private TestState TestAvailability(Snapshot current)
+        {
+            if (id != CodingAgents) return TestState.ContractUnverified;
+            if (current.Unreadable) return TestState.StorageUnreadable;
+            if (current.Value?.Client != "opencode") return TestState.ContractUnverified;
+            if (current.Value.ApiKey is null) return TestState.KeyRequired;
+            return current.Value.ModelId is null ? TestState.ModelRequired : TestState.Ready;
         }
 
         /// <summary>Updates metadata and optionally replaces the key. A new client cannot inherit another client's key.</summary>
@@ -156,7 +176,8 @@ internal sealed partial class IbmProfiles
     private static bool ValidClient(string? value) => value is "cline" or "opencode" or "codex" or "ica-edge" or "claude-code";
 
     /// <summary>Bounds a model label without accepting URLs or embedding transport settings.</summary>
-    private static bool ValidModel(string value) => value.Length <= 160 && ModelPattern().IsMatch(value);
+    private static bool ValidModel(string value) => value.Length <= 160 && !value.StartsWith("sk-", StringComparison.OrdinalIgnoreCase)
+        && ModelPattern().IsMatch(value);
 
     /// <summary>Accepts bounded printable, non-space API key material without assuming a vendor prefix.</summary>
     private static bool ValidKey(string value) => value is { Length: >= 16 and <= 512 } && value.All(ch => ch is >= '!' and <= '~');
@@ -170,6 +191,11 @@ internal sealed partial class IbmProfiles
         public string? Client { get; init; }
         public string? ModelId { get; init; }
         public string? ApiKey { get; init; }
+    }
+    internal sealed class ProbeCredential(string modelId, string apiKey)
+    {
+        internal string ModelId { get; } = modelId;
+        internal string ApiKey { get; } = apiKey;
     }
     private sealed class Stored(string? client, string? modelId, string? apiKey)
     {

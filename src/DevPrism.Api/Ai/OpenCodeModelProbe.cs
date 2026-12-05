@@ -1,0 +1,115 @@
+// Spec: 09_CHAT_AND_ACTIONS, 12_SECURITY_AND_OPERATIONS and SP-01 in 16_TECH_VALIDATION_AND_REFERENCES.
+// Runs only the observed IBM Coding Agents OpenCode text contract. No project context or agent capability.
+namespace DevPrism.Api.Ai;
+
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+/// <summary>Runs one explicit, bounded synthetic request against the fixed IBM OpenCode gateway.</summary>
+internal sealed class OpenCodeModelProbe : IDisposable
+{
+    internal const string Marker = "PRISM_IBM_TEST_OK";
+    private const int MaxResponseBytes = 128 * 1024;
+    private static readonly Uri Endpoint = new("https://api.servicesessentials.ibm.com/v1/chat/completions");
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(20);
+    private readonly HttpClient http;
+    private int running;
+
+    public OpenCodeModelProbe() : this(new HttpClientHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        UseProxy = false,
+    }) { }
+
+    internal OpenCodeModelProbe(HttpMessageHandler handler) => http = new HttpClient(handler)
+    {
+        MaxResponseContentBufferSize = MaxResponseBytes,
+        Timeout = Timeout.InfiniteTimeSpan,
+    };
+
+    /// <summary>Sends only the saved model ID and a fixed prompt. Never returns or logs provider text or reasoning.</summary>
+    internal async Task<Observation> Run(IbmProfiles.Profile profile, CancellationToken ct)
+    {
+        if (Interlocked.Exchange(ref running, 1) != 0) return new(TestState.Busy);
+        var started = Stopwatch.GetTimestamp();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(Deadline);
+        Observation Outcome(TestState state, int? input = null, int? output = null) =>
+            new(state, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds, input, output);
+        try
+        {
+            var state = profile.PrepareTest(out var credential);
+            if (credential is null) return new(state);
+            using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint)
+            {
+                Content = JsonContent.Create(new
+                {
+                    model = credential.ModelId,
+                    messages = new[] { new { role = "user", content = "Reply with only this exact text: " + Marker } },
+                    stream = false,
+                    max_tokens = 32,
+                }),
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential.ApiKey);
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeout.Token);
+            if (response.StatusCode != HttpStatusCode.OK)
+            {
+                return Outcome(response.StatusCode switch
+                {
+                    HttpStatusCode.Unauthorized => TestState.AuthenticationRejected,
+                    HttpStatusCode.Forbidden => TestState.AccessDenied,
+                    HttpStatusCode.TooManyRequests => TestState.RateLimited,
+                    HttpStatusCode.BadRequest or HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity => TestState.RequestRejected,
+                    _ => TestState.ProviderUnavailable,
+                });
+            }
+            if (response.Content.Headers.ContentType?.MediaType is not { } mediaType
+                || !string.Equals(mediaType, "application/json", StringComparison.OrdinalIgnoreCase))
+                return Outcome(TestState.InvalidResponse);
+            await using var body = await response.Content.ReadAsStreamAsync(timeout.Token);
+            using var document = await JsonDocument.ParseAsync(body, new JsonDocumentOptions { MaxDepth = 24 }, timeout.Token);
+            var root = document.RootElement;
+            if (!Property(root, "choices", out var choices) || choices.ValueKind != JsonValueKind.Array)
+                return Outcome(TestState.InvalidResponse);
+            if (choices.GetArrayLength() == 0 || !Property(choices[0], "message", out var message)
+                || !Property(message, "content", out var content) || content.ValueKind != JsonValueKind.String
+                || content.GetString() is not { } text || string.IsNullOrWhiteSpace(text))
+                return Outcome(TestState.NoAssistantText);
+            Property(root, "usage", out var usage);
+            return Outcome(text.Trim() == Marker ? TestState.Succeeded : TestState.MarkerMismatch,
+                Tokens(usage, "prompt_tokens"), Tokens(usage, "completion_tokens"));
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return Outcome(TestState.TimedOut); }
+        catch (JsonException) { return Outcome(TestState.InvalidResponse); }
+        catch (Exception error) when (error is HttpRequestException or IOException)
+        { return Outcome(TestState.TransportFailed); }
+        finally { Volatile.Write(ref running, 0); }
+    }
+
+    /// <summary>Reads a property without assuming a provider-controlled JSON value is an object.</summary>
+    private static bool Property(JsonElement source, string name, out JsonElement result)
+    {
+        result = default;
+        return source.ValueKind == JsonValueKind.Object && source.TryGetProperty(name, out result);
+    }
+
+    /// <summary>Reports usage only when the provider supplies a nonnegative integer.</summary>
+    private static int? Tokens(JsonElement source, string name) => Property(source, name, out var value)
+        && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var count) && count >= 0 ? count : null;
+
+    public void Dispose() => http.Dispose();
+
+    internal enum TestState
+    {
+        ContractUnverified, StorageUnreadable, KeyRequired, ModelRequired, Ready, Busy,
+        Succeeded, MarkerMismatch, AuthenticationRejected, AccessDenied, RateLimited, RequestRejected,
+        ProviderUnavailable, InvalidResponse, NoAssistantText, TransportFailed, TimedOut,
+    }
+
+    internal sealed record Observation(TestState State, long? ElapsedMs = null, int? InputTokens = null, int? OutputTokens = null);
+}
