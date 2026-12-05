@@ -7,10 +7,11 @@ using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
-/// <summary>Returns typed local results while inference is blocked. No message can create or publish a feature.</summary>
+/// <summary>Returns typed search results and proposed feature fields. No message can create or publish a feature.</summary>
 internal static partial class ProjectChatEndpoints
 {
     private const int MaxMatches = 8;
+    private const string IbmDraftIntent = "ai-draft";
 
     /// <summary>Scopes each request to an explicitly selected project.</summary>
     internal static void MapProjectChat(this RouteGroupBuilder api)
@@ -44,7 +45,7 @@ internal static partial class ProjectChatEndpoints
         "search" when text.Length <= 120 => (await Search(projectId, text, db, ct), null),
         "search" => (null, Invalid("text", "Enter a name or key of at most 120 characters.")),
         "draft-feature" => Draft(text),
-        "model" => (null, Results.Problem(statusCode: 409, title: "AI inference is unavailable until an approved provider is verified")),
+        "model" or IbmDraftIntent => (null, Results.Problem(statusCode: 409, title: "Choose Draft a feature with IBM in a saved project chat session")),
         _ => (null, Invalid("intent", "Choose a supported chat action.")),
     };
 
@@ -66,9 +67,14 @@ internal static partial class ProjectChatEndpoints
         var details = separator < 0 ? string.Empty : text[(separator + 1)..].Trim();
         if (name.Length is 0 or > 160 || name.Any(char.IsControl) || details.Length > 2000)
             return (null, Invalid("text", "Use a title of 1–160 characters on the first line and up to 2000 characters of details."));
+        return (new Reply("LocalDraft", [], false, new FeatureDraft(FeatureKey(name), name, details)), null);
+    }
+
+    /// <summary>Derives an editable ASCII key from the title, never asking a model for an internal identifier.</summary>
+    private static string FeatureKey(string name)
+    {
         var key = KeySeparators().Replace(name.ToLowerInvariant(), "-");
-        key = key[..Math.Min(key.Length, 80)].Trim('-');
-        return (new Reply("LocalDraft", [], false, new FeatureDraft(key, name, details)), null);
+        return key[..Math.Min(key.Length, 80)].Trim('-');
     }
 
     [GeneratedRegex("[^a-z0-9]+", RegexOptions.NonBacktracking)]
@@ -80,5 +86,6 @@ internal static partial class ProjectChatEndpoints
     internal sealed record Message(string? Intent, string? Text);
     internal sealed record Match(Guid Id, string Key, string Name);
     internal sealed record FeatureDraft(string Key, string Name, string Description);
-    internal sealed record Reply(string Origin, Match[] Matches, bool Truncated, FeatureDraft? Draft);
+    internal sealed record ModelUsage(string ModelId, long? ElapsedMs, int? InputTokens, int? OutputTokens);
+    internal sealed record Reply(string Origin, Match[] Matches, bool Truncated, FeatureDraft? Draft, ModelUsage? Model = null);
 }

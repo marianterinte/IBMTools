@@ -5,18 +5,25 @@ import { Link } from 'react-router'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
 import { ContextCard, Icon, PageIntro, WorkspaceColumns, type ProjectOption } from './WorkspaceUi'
 
-type Mode = 'search' | 'draft-feature'
+type Mode = 'search' | 'draft-feature' | 'ai-draft'
 type Draft = { key: string; name: string; description: string }
-type Reply = { origin: 'LocalSearch' | 'LocalDraft'; matches: { id: string; key: string; name: string }[]; truncated: boolean; draft: Draft | null }
+type Reply = {
+  origin: 'LocalSearch' | 'LocalDraft' | 'IbmDraft'
+  matches: { id: string; key: string; name: string }[]
+  truncated: boolean
+  draft: Draft | null
+  model?: { modelId: string; elapsedMs: number | null; inputTokens: number | null; outputTokens: number | null } | null
+}
+type ProfileStatus = { id: string; client: string | null; testStatus: string; modelId: string | null }
 type Turn = { id: string; text: string; createdAt: string; reply: Reply }
 type Session = { id: string; createdAt: string; updatedAt: string; turnCount: number }
 type History = { session: Session; turns: Turn[] }
 
-/** Uses the loopback API only. Chat text is never stored in browser storage or sent to IBM. */
+/** Uses the loopback API only. The server sends text to IBM only for an explicitly approved draft. */
 async function chatRequest<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...options, cache: 'no-store', redirect: 'error' })
   if (response.status === 404) throw new Error('This project or session is no longer available.')
-  if (response.status === 400 || response.status === 409) {
+  if ([400, 409, 422, 429, 502, 504].includes(response.status)) {
     const problem = await response.json().catch(() => null) as { title?: string; errors?: Record<string, string[]> } | null
     throw new Error((problem?.errors ? Object.values(problem.errors).flat()[0] : problem?.title) || 'Check your message and try again.')
   }
@@ -27,10 +34,10 @@ async function chatRequest<T>(path: string, options?: RequestInit): Promise<T> {
 /** The full-page chat uses the same sessions and permissions as the corner launcher. */
 export function ProjectChat({ projectId }: { projectId: string }) {
   return <>
-    <PageIntro eyebrow="Project / Chat" title="Project" accent="chat" description="Find local features or prepare a new feature for review. IBM inference is not enabled." hero />
+    <PageIntro eyebrow="Project / Chat" title="Project" accent="chat" description="Describe a feature, let IBM draft the details, then review and save it locally. You can also search or draft without IBM." hero />
     <WorkspaceColumns context={<ContextCard title="Project scope" icon="info">
-      <p>Search checks local feature names and keys. Draft mode uses your first line as the title and the rest as the description; it does not infer requirements.</p>
-      <p>Conversations are stored in the workspace database. Do not paste API keys or other secrets into chat.</p>
+      <p>IBM drafting sends only the message you approve, not chat history, project records, board data or files. The draft is a suggestion, not a tracker item or a code change.</p>
+      <p>Local search checks feature names and keys. Local drafting uses your first line as the title. Conversations are stored in the workspace database; do not enter secrets.</p>
       <Link to="/settings/ai" className="text-link">AI settings <Icon name="arrow" /></Link>
     </ContextCard>}>
       <Conversation projectId={projectId} />
@@ -82,6 +89,10 @@ function Conversation({ projectId }: { projectId: string }) {
   const key = ['project', projectId, 'chat', 'sessions'] as const
   const api = `/api/v1/projects/${projectId}/chat/sessions`
   const list = useQuery({ queryKey: key, queryFn: ({ signal }) => chatRequest<{ items: Session[] }>(api, { signal }), retry: false })
+  const settings = useQuery({ queryKey: ['ibm-ai-profiles'], retry: false,
+    queryFn: ({ signal }) => chatRequest<ProfileStatus[]>('/api/v1/ai/profiles', { signal }) })
+  const ibmModel = settings.isSuccess ? settings.data.find((profile) => profile.id === 'coding-agents'
+    && profile.client === 'opencode' && profile.testStatus === 'Ready')?.modelId ?? null : null
   const active = list.data?.items.find((session) => session.id === selected) ?? list.data?.items[0]
   const [sending, setSending] = useState(false)
 
@@ -114,7 +125,10 @@ function Conversation({ projectId }: { projectId: string }) {
   })
 
   return <section className="panel conversation" aria-labelledby={`${id}-title`}>
-    <div className="panel-heading"><span className="icon-tile"><Icon name="chat" /></span><div><h2 id={`${id}-title`}>Conversation</h2><p>Local only · IBM inference unavailable</p></div></div>
+    <div className="panel-heading"><span className="icon-tile"><Icon name="chat" /></span><div><h2 id={`${id}-title`}>Conversation</h2>
+      <p>{ibmModel ? 'IBM drafting available · saved OpenCode profile' : 'IBM drafting needs an OpenCode profile'}</p></div></div>
+    {!ibmModel && !settings.isPending ? <p className="secondary">{settings.isError ? 'Could not read the IBM profile. ' : 'For IBM drafting, save an OpenCode key and model in '}
+      <Link to="/settings/ai" className="text-link">AI settings</Link>{settings.isError ? ' can help verify the setup.' : '.'}</p> : null}
     <div className="chat-session-actions">
       {list.data?.items.length ? <div className="form-field"><label htmlFor={`${id}-session`}>Saved session</label>
         <select id={`${id}-session`} value={active?.id ?? ''} disabled={sending || change.isPending} onChange={(event) => choose(event.target.value)}>
@@ -128,18 +142,21 @@ function Conversation({ projectId }: { projectId: string }) {
     {list.error || change.error ? <p className="notice error" role="alert">{(change.error ?? list.error)?.message}</p> : null}
     {list.isSuccess && !active ? <p>Start a new session to use project chat.</p> : null}
     {active && list.isSuccess ? <SessionTranscript key={active.id} path={`${api}/${active.id}`} projectId={projectId} queryKey={[...key, active.id]}
-      listKey={key} onSending={setSending} /> : null}
+      listKey={key} onSending={setSending} ibmModel={ibmModel} /> : null}
   </section>
 }
 
 /** Renders one scope and preserves an idempotency ID when retrying an unchanged message. */
-function SessionTranscript({ projectId, path, queryKey, listKey, onSending }: {
-  projectId: string; path: string; queryKey: readonly string[]; listKey: readonly string[]; onSending: (value: boolean) => void
+function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmModel }: {
+  projectId: string; path: string; queryKey: readonly string[]; listKey: readonly string[]; onSending: (value: boolean) => void; ibmModel: string | null
 }) {
   const id = useId()
   const cache = useQueryClient()
-  const [mode, setMode] = useState<Mode>('search')
+  const [selectedMode, setMode] = useState<Mode>()
+  const mode = selectedMode ?? (ibmModel ? 'ai-draft' : 'search')
   const [text, setText] = useState('')
+  const [allowIbm, setAllowIbm] = useState(false)
+  const canSend = mode !== 'ai-draft' || (!!ibmModel && allowIbm)
   const [reviewing, setReviewing] = useState<Draft>()
   const requestId = useRef<string>(null)
   const log = useRef<HTMLDivElement>(null)
@@ -147,11 +164,12 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending }: {
   const turns = history.data?.turns
   useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight }, [turns?.length])
   const send = useMutation({
-    mutationFn: (input: { intent: Mode; text: string; requestId: string }) => chatRequest<Turn>(`${path}/messages`, {
+    mutationFn: (input: { intent: Mode; text: string; requestId: string; allowIbm?: boolean }) => chatRequest<Turn>(`${path}/messages`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
     }),
     onSuccess: async () => {
       setText('')
+      setAllowIbm(false)
       requestId.current = null
       await Promise.all([cache.invalidateQueries({ queryKey, exact: true }), cache.invalidateQueries({ queryKey: listKey, exact: true })])
     },
@@ -161,10 +179,10 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending }: {
   /** Sending saves a conversation exchange, never a feature or external write. */
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!send.isPending && text.trim() && history.isSuccess && (turns?.length ?? 0) < 50) {
+    if (!send.isPending && canSend && text.trim() && history.isSuccess && (turns?.length ?? 0) < 50) {
       requestId.current ??= crypto.randomUUID()
       onSending(true)
-      send.mutate({ intent: mode, text, requestId: requestId.current })
+      send.mutate({ intent: mode, text, requestId: requestId.current, ...(mode === 'ai-draft' ? { allowIbm } : {}) })
     }
   }
 
@@ -175,7 +193,8 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending }: {
       {turns?.length === 0 ? <p>No messages yet. Choose an action below.</p> : null}
       {turns?.map((turn) => <article className="review-panel" key={turn.id}>
         <strong>You</strong><p className="record-text">{turn.text}</p>
-        <strong>{turn.reply.origin === 'LocalSearch' ? 'Local search' : 'Local draft'}</strong>
+        <strong>{turn.reply.origin === 'LocalSearch' ? 'Local search' : turn.reply.origin === 'IbmDraft' ? 'IBM feature draft' : 'Local draft'}</strong>
+        {turn.reply.model ? <p className="secondary">Model: {turn.reply.model.modelId}</p> : null}
         {turn.reply.origin === 'LocalSearch' ? <>
           {turn.reply.matches.length ? <ul className="compact-list">{turn.reply.matches.map((match) => <li key={match.id}>
             <Link to={`/projects/${projectId}/features/${match.id}`} className="text-link">{match.name}</Link> <small>{match.key}</small>
@@ -183,20 +202,27 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending }: {
           {turn.reply.truncated ? <p>Showing the first 8 results. Narrow the name or key to find more.</p> : null}
         </> : null}
         {turn.reply.draft ? <><p className="record-text">{turn.reply.draft.name} — draft only</p>
+          {turn.reply.origin === 'IbmDraft' ? <p className="record-text">{turn.reply.draft.description}</p> : null}
           <button type="button" className="button button-secondary" aria-haspopup="dialog" onClick={() => setReviewing(turn.reply.draft ?? undefined)}>Review feature draft</button></> : null}
       </article>)}
     </div>
     {(turns?.length ?? 0) >= 50 ? <p className="notice">This session reached 50 exchanges. Start a new session to continue.</p> : null}
     <form className="form-divider chat-composer" onSubmit={submit} aria-label="Send project chat message">
       <div className="form-field"><label htmlFor={`${id}-mode`}>Action</label><select id={`${id}-mode`} value={mode} disabled={send.isPending}
-        onChange={(event) => { setMode(event.target.value as Mode); requestId.current = null; send.reset() }}>
-        <option value="search">Find features</option><option value="draft-feature">Draft a feature</option><option disabled>Ask an AI model (unavailable)</option>
+        onChange={(event) => { setMode(event.target.value as Mode); setAllowIbm(false); requestId.current = null; send.reset() }}>
+        <option value="ai-draft" disabled={!ibmModel}>Draft a feature with IBM</option>
+        <option value="search">Find features</option><option value="draft-feature">Draft a feature locally</option>
       </select></div>
-      <div className="form-field"><label htmlFor={`${id}-text`}>{mode === 'search' ? 'Feature name or key' : 'Title on the first line, details below'}</label>
+      <div className="form-field"><label htmlFor={`${id}-text`}>{mode === 'search' ? 'Feature name or key'
+        : mode === 'ai-draft' ? 'Describe what the feature should do' : 'Title on the first line, details below'}</label>
         <textarea id={`${id}-text`} value={text} rows={mode === 'search' ? 2 : 3} maxLength={mode === 'search' ? 120 : 2200} required
           disabled={!history.isSuccess || send.isPending || (turns?.length ?? 0) >= 50}
-          onChange={(event) => { setText(event.target.value); requestId.current = null }} /></div>
-      <button type="submit" className="button button-primary" disabled={!history.isSuccess || send.isPending || !text.trim() || (turns?.length ?? 0) >= 50}>{send.isPending ? 'Working…' : 'Send'}</button>
+          onChange={(event) => { setText(event.target.value); setAllowIbm(false); requestId.current = null }} /></div>
+      {mode === 'ai-draft' ? <p><label><input type="checkbox" checked={allowIbm} disabled={send.isPending || !ibmModel || !text.trim()}
+        onChange={(event) => setAllowIbm(event.target.checked)} /> I approve sending this message to IBM. No other project data will be sent.</label></p> : null}
+      <button type="submit" className="button button-primary" disabled={!history.isSuccess || send.isPending || !canSend || !text.trim() || (turns?.length ?? 0) >= 50}>
+        {send.isPending ? 'Working…' : mode === 'ai-draft' ? 'Generate draft' : 'Send'}
+      </button>
       {send.error ? <p role="alert" className="notice error">{send.error.message}</p> : null}
     </form>
     {reviewing ? <FeatureCreateDialog projectId={projectId} draft={reviewing} onDismiss={() => setReviewing(undefined)} /> : null}

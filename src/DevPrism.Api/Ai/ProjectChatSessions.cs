@@ -21,7 +21,8 @@ internal static partial class ProjectChatEndpoints
         sessions.MapGet("/{sessionId:guid}", GetSession).Produces<History>().Produces(404).ProducesProblem(503);
         sessions.MapDelete("/{sessionId:guid}", DeleteSession).Produces(204).Produces(404).ProducesProblem(503);
         sessions.MapPost("/{sessionId:guid}/messages", SaveTurn).Produces<Turn>().Produces(404)
-            .ProducesValidationProblem().ProducesProblem(409).ProducesProblem(503);
+            .ProducesValidationProblem().ProducesProblem(409).ProducesProblem(422).ProducesProblem(429)
+            .ProducesProblem(502).ProducesProblem(503).ProducesProblem(504);
     }
 
     /// <summary>Lists session metadata, newest activity first, without loading transcripts or contacting a provider.</summary>
@@ -67,34 +68,61 @@ internal static partial class ProjectChatEndpoints
             await db.ChatSessions.Where(row => row.ProjectId == projectId && row.Id == sessionId).ExecuteDeleteAsync(ct) == 0
                 ? Results.NotFound() : Results.NoContent());
 
-    /// <summary>Records one bounded, deterministic exchange. Repeating an ID with the same input returns the saved response.</summary>
+    /// <summary>Records one exchange. AI sends require explicit approval for this message and support replay of completed results.</summary>
     private static Task<IResult> SaveTurn(Guid projectId, Guid sessionId, PostTurn input, DevPrismDbContext db, IConfiguration configuration,
-        TimeProvider clock, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
+        IbmProfiles profiles, OpenCodeModelProbe probe, TimeProvider clock, CancellationToken ct) =>
+        InProject(projectId, db, configuration, ct, async () =>
+        {
+            var text = input.Text?.Trim();
+            if (input.RequestId == Guid.Empty) return Invalid("requestId", "Supply a message ID.");
+            if (text is not { Length: > 0 and <= 2200 } || text.Contains('\0')) return Invalid("text", "Enter a message of at most 2200 characters.");
+            if (input.Intent == IbmDraftIntent)
+            {
+                if (input.AllowIbm != true) return Invalid("allowIbm", "Approve sending this message to IBM before drafting.");
+                return await SaveIbmDraft(projectId, sessionId, input, text, db, profiles, probe, clock, ct);
+            }
+            return await PersistTurn(projectId, sessionId, input, text, db, clock, null, ct);
+        });
+
+    /// <summary>Serializes writes to a session. A prepared IBM reply is never fetched while holding a database lock.</summary>
+    private static async Task<IResult> PersistTurn(Guid projectId, Guid sessionId, PostTurn input, string text,
+        DevPrismDbContext db, TimeProvider clock, Reply? preparedReply, CancellationToken ct)
     {
-        var text = input.Text?.Trim();
-        if (input.RequestId == Guid.Empty) return Invalid("requestId", "Supply a message ID.");
-        if (text is not { Length: > 0 and <= 2200 } || text.Contains('\0')) return Invalid("text", "Enter a message of at most 2200 characters.");
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         // Serialize only turns in this session; different projects or sessions do not block each other.
         var sessions = await db.ChatSessions.FromSql($"SELECT * FROM project_chat_sessions WHERE project_id = {projectId} AND id = {sessionId} FOR UPDATE").ToArrayAsync(ct);
         if (sessions is not [var session]) return Results.NotFound();
-        var prior = await db.ChatTurns.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId
-            && row.SessionId == sessionId && row.Id == input.RequestId, ct);
-        if (prior is not null) return prior.Text == text && prior.Intent == input.Intent ? Results.Ok(ToTurn(prior)) : Conflict("The message ID was already used with different text or action.");
-        if (session.TurnCount >= MaxTurns) return Conflict("This session reached 50 exchanges. Start a new session to continue.");
-        var result = await Evaluate(projectId, input.Intent, text, db, ct);
-        if (result.Error is not null) return result.Error;
+        if (await Replay(projectId, sessionId, input, text, db, ct) is { } replay) return replay;
+        if (session.TurnCount >= MaxTurns) return SessionFull();
+        if (preparedReply is null)
+        {
+            var result = await Evaluate(projectId, input.Intent, text, db, ct);
+            if (result.Error is not null) return result.Error;
+            preparedReply = result.Reply ?? throw new InvalidOperationException("A chat action returned no reply.");
+        }
         var row = new ProjectChatTurnRecord
         {
             ProjectId = projectId, SessionId = sessionId, Id = input.RequestId, Position = ++session.TurnCount,
-            Intent = input.Intent!, Text = text, ReplyJson = JsonSerializer.Serialize(result.Reply), CreatedAt = DatabaseTime(clock),
+            Intent = input.Intent!, Text = text, ReplyJson = JsonSerializer.Serialize(preparedReply), CreatedAt = DatabaseTime(clock),
         };
         db.ChatTurns.Add(row);
         session.UpdatedAt = row.CreatedAt;
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return Results.Ok(ToTurn(row));
-    });
+    }
+
+    /// <summary>Returns the existing result for the same request, or rejects reuse with different input.</summary>
+    private static async Task<IResult?> Replay(Guid projectId, Guid sessionId, PostTurn input, string text, DevPrismDbContext db, CancellationToken ct)
+    {
+        var prior = await db.ChatTurns.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId
+            && row.SessionId == sessionId && row.Id == input.RequestId, ct);
+        if (prior is null) return null;
+        return prior.Text == text && prior.Intent == input.Intent ? Results.Ok(ToTurn(prior))
+            : Conflict("The message ID was already used with different text or action.");
+    }
+
+    private static IResult SessionFull() => Conflict("This session reached 50 exchanges. Start a new session to continue.");
 
     /// <summary>Checks project scope and maps local database failures without exposing stored conversation data.</summary>
     private static async Task<IResult> InProject(Guid projectId, DevPrismDbContext db, IConfiguration configuration,
@@ -120,7 +148,7 @@ internal static partial class ProjectChatEndpoints
     private static Turn ToTurn(ProjectChatTurnRecord row) => new(row.Id, row.Text, row.CreatedAt, JsonSerializer.Deserialize<Reply>(row.ReplyJson)!);
     private static IResult Conflict(string title) => Results.Problem(statusCode: 409, title: title);
 
-    internal sealed record PostTurn(Guid RequestId, string? Intent, string? Text);
+    internal sealed record PostTurn(Guid RequestId, string? Intent, string? Text, bool? AllowIbm = null);
     internal sealed record Session(Guid Id, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int TurnCount);
     internal sealed record Sessions(Session[] Items);
     internal sealed record Turn(Guid Id, string Text, DateTimeOffset CreatedAt, Reply Reply);

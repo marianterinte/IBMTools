@@ -64,7 +64,7 @@ export function AiSettings() {
     <PageIntro eyebrow="Settings / Providers" title="AI" accent="settings" description="Manage the keys for IBM Consulting Advantage and IBM Coding Agents separately." hero />
     <WorkspaceColumns context={<ContextCard title="Local key storage" icon="info">
       <p>Keys are protected by your Windows user account. Prism never displays a saved key. Removing it from Prism does not revoke it in the IBM portal.</p>
-      <p>Neither profile uses IBM Cloud IAM. Only OpenCode supports model discovery and the synthetic text test. Neither check verifies agent or project chat capabilities.</p>
+      <p>Neither profile uses IBM Cloud IAM. Use OpenCode for model discovery, synthetic testing and opt-in feature drafting in Project chat. A successful text test does not verify feature drafts or coding-agent capabilities.</p>
     </ContextCard>}>
       {profiles.isPending ? <p className="panel" role="status">Loading AI profiles…</p> : null}
       {profiles.isError ? <p className="notice error" role="alert">IBM profile settings are unavailable.</p> : null}

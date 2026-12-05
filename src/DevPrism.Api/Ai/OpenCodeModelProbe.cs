@@ -1,5 +1,5 @@
 // Spec: 09_CHAT_AND_ACTIONS, 12_SECURITY_AND_OPERATIONS and SP-01 in 16_TECH_VALIDATION_AND_REFERENCES.
-// Runs only the observed IBM Coding Agents OpenCode catalog and text contract. No project context or agent capability.
+// IBM Coding Agents OpenCode transport for catalog, synthetic tests and opt-in feature drafting.
 namespace DevPrism.Api.Ai;
 
 using System.Diagnostics;
@@ -9,7 +9,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 
 /// <summary>Runs explicit, bounded requests against the fixed IBM OpenCode gateway.</summary>
-internal sealed class OpenCodeModelProbe : IDisposable
+internal sealed partial class OpenCodeModelProbe : IDisposable
 {
     internal const string Marker = "PRISM_IBM_TEST_OK";
     private const int MaxResponseBytes = 128 * 1024;
@@ -141,6 +141,7 @@ internal sealed class OpenCodeModelProbe : IDisposable
         ContractUnverified, StorageUnreadable, KeyRequired, ModelRequired, Ready, Busy, InvalidKey, ReplacementRequired, NoModels,
         Succeeded, MarkerMismatch, AuthenticationRejected, AccessDenied, RateLimited, RequestRejected,
         ProviderUnavailable, InvalidResponse, NoAssistantText, TransportFailed, TimedOut,
+        SensitiveInput, NoFeatureDraft, InvalidDraft,
     }
 
     internal sealed record Observation(TestState State, long? ElapsedMs = null, int? InputTokens = null, int? OutputTokens = null);
