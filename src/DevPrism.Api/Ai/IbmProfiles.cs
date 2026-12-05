@@ -13,6 +13,7 @@ internal sealed partial class IbmProfiles
 {
     internal const string Ica = "ica";
     internal const string CodingAgents = "coding-agents";
+    internal const string OpenCode = "opencode";
     private readonly Dictionary<string, Profile> profiles;
 
     public IbmProfiles() : this(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)) { }
@@ -70,12 +71,32 @@ internal sealed partial class IbmProfiles
             return status;
         }
 
+        /// <summary>Uses the unsaved key for discovery, or reads the saved OpenCode key without changing the profile.</summary>
+        internal TestState PrepareCatalog(string? client, string? draftKey, out string? apiKey)
+        {
+            apiKey = null;
+            if (id != CodingAgents || client != OpenCode) return TestState.ContractUnverified;
+            var current = Volatile.Read(ref snapshot);
+            if (draftKey is not null)
+            {
+                if (!ValidKey(draftKey)) return TestState.InvalidKey;
+                if (current.Value is { ApiKey: { } previous } && current.Value.Client != OpenCode && previous == draftKey)
+                    return TestState.ReplacementRequired;
+                apiKey = draftKey;
+                return TestState.Ready;
+            }
+            if (current.Unreadable) return TestState.StorageUnreadable;
+            if (current.Value?.Client != OpenCode || current.Value.ApiKey is null) return TestState.KeyRequired;
+            apiKey = current.Value.ApiKey;
+            return TestState.Ready;
+        }
+
         /// <summary>Only the OpenCode registration has evidence for this bearer-token text contract.</summary>
         private TestState TestAvailability(Snapshot current)
         {
             if (id != CodingAgents) return TestState.ContractUnverified;
             if (current.Unreadable) return TestState.StorageUnreadable;
-            if (current.Value?.Client != "opencode") return TestState.ContractUnverified;
+            if (current.Value?.Client != OpenCode) return TestState.ContractUnverified;
             if (current.Value.ApiKey is null) return TestState.KeyRequired;
             return current.Value.ModelId is null ? TestState.ModelRequired : TestState.Ready;
         }
@@ -93,7 +114,7 @@ internal sealed partial class IbmProfiles
             {
                 var current = snapshot.Value;
                 if (snapshot.Unreadable && input.ApiKey is null) return "StorageUnreadable";
-                if (current?.ApiKey is not null && current.Client != input.Client && input.ApiKey is null)
+                if (current?.ApiKey is { } savedKey && current.Client != input.Client && (input.ApiKey is null || input.ApiKey == savedKey))
                     return "ReplacementRequired";
                 var key = input.ApiKey ?? current?.ApiKey;
                 if (model is not null && ((key is not null && model.Contains(key, StringComparison.Ordinal))
@@ -176,7 +197,7 @@ internal sealed partial class IbmProfiles
     private static bool ValidClient(string? value) => value is "cline" or "opencode" or "codex" or "ica-edge" or "claude-code";
 
     /// <summary>Bounds a model label without accepting URLs or embedding transport settings.</summary>
-    private static bool ValidModel(string value) => value.Length <= 160 && !value.StartsWith("sk-", StringComparison.OrdinalIgnoreCase)
+    internal static bool ValidModel(string value) => value.Length <= 160 && !value.StartsWith("sk-", StringComparison.OrdinalIgnoreCase)
         && ModelPattern().IsMatch(value);
 
     /// <summary>Accepts bounded printable, non-space API key material without assuming a vendor prefix.</summary>

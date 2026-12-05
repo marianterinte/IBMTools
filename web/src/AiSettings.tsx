@@ -1,6 +1,6 @@
 // Spec: 03_UI_UX_SPEC and 12_SECURITY_AND_OPERATIONS. Write-only IBM key settings.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { type FormEvent, useId, useState } from 'react'
+import { type FormEvent, useId, useRef, useState } from 'react'
 import { Badge, ContextCard, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
 
 type Profile = {
@@ -9,6 +9,7 @@ type Profile = {
   testStatus: 'ContractUnverified' | 'StorageUnreadable' | 'KeyRequired' | 'ModelRequired' | 'Ready'
 }
 type TestResult = { status: string; elapsedMs: number; inputTokens: number | null; outputTokens: number | null }
+type CatalogResult = { status: string; modelIds: string[]; truncated: boolean }
 
 const readinessMessages = {
   ContractUnverified: 'Test unavailable: the IBM inference contract for this registration is not verified.',
@@ -29,11 +30,20 @@ const testMessages: Record<string, string> = {
   InvalidResponse: 'IBM replied in an unexpected format.',
   TransportFailed: 'Could not read a bounded response from the IBM gateway.',
   TimedOut: 'The IBM test timed out. No retry was made.',
-  Busy: 'Another IBM test is already running.',
+  Busy: 'Another IBM request is already running. Try again when it finishes.',
   KeyRequired: readinessMessages.KeyRequired,
   ModelRequired: readinessMessages.ModelRequired,
   StorageUnreadable: readinessMessages.StorageUnreadable,
   ContractUnverified: readinessMessages.ContractUnverified,
+}
+const catalogMessages: Record<string, string> = {
+  ...testMessages,
+  KeyRequired: 'Enter the API key issued for OpenCode, or keep your existing saved OpenCode key.',
+  ReplacementRequired: 'Enter a new key issued for OpenCode, not the saved key for another client.',
+  NoModels: 'IBM accepted the key but returned no usable model IDs. You can enter an approved Model ID manually.',
+  AccessDenied: 'IBM did not grant access to the OpenCode model catalog for this key.',
+  RequestRejected: 'IBM rejected the catalog request. Check the OpenCode registration.',
+  TimedOut: 'Loading models timed out. No retry was made.',
 }
 const profilesUrl = '/api/v1/ai/profiles'
 const profilesKey = ['ibm-ai-profiles'] as const
@@ -53,7 +63,7 @@ export function AiSettings() {
     <PageIntro eyebrow="Settings / Providers" title="AI" accent="settings" description="Manage the keys for IBM Consulting Advantage and IBM Coding Agents separately." hero />
     <WorkspaceColumns context={<ContextCard title="Local key storage" icon="info">
       <p>Keys are protected by your Windows user account. Prism never displays a saved key. Removing it from Prism does not revoke it in the IBM portal.</p>
-      <p>Neither profile uses IBM Cloud IAM. Only OpenCode is enabled for the synthetic text test; it does not verify agent or project chat capabilities.</p>
+      <p>Neither profile uses IBM Cloud IAM. Only OpenCode supports model discovery and the synthetic text test. Neither check verifies agent or project chat capabilities.</p>
     </ContextCard>}>
       {profiles.isPending ? <p className="panel" role="status">Loading AI profiles…</p> : null}
       {profiles.isError ? <p className="notice error" role="alert">IBM profile settings are unavailable.</p> : null}
@@ -62,16 +72,31 @@ export function AiSettings() {
   </>
 }
 
-/** Sends each replacement once and clears the input before any asynchronous work. */
+/** Keeps the draft key in the password input only. Discovery never writes it to the profile or the query cache. */
 function ProfilePanel({ profile }: { profile: Profile }) {
   const id = useId()
   const cache = useQueryClient()
   const [pending, setPending] = useState(false)
   const [testing, setTesting] = useState(false)
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>()
-  const busy = pending || testing
+  const [loadingModels, setLoadingModels] = useState(false)
+  const [catalog, setCatalog] = useState<CatalogResult>()
+  const [useManual, setUseManual] = useState(false)
+  const [client, setClient] = useState(profile.client ?? '')
+  const [model, setModel] = useState(profile.modelId ?? '')
+  const keyField = useRef<HTMLInputElement>(null)
+  const busy = pending || testing || loadingModels
   const coding = profile.id === 'coding-agents'
+  const openCode = coding && client === 'opencode'
+  const usePicker = openCode && !!catalog?.modelIds.length && !useManual
   const title = coding ? 'IBM Coding Agents' : 'IBM Consulting Advantage (ICA)'
+
+  /** Removes results tied to a previous draft credential or client. */
+  function resetCatalog() {
+    setCatalog(undefined)
+    setUseManual(false)
+    setNotice(undefined)
+  }
 
   /** Updates the redacted cache only and never retains a key in mutation state. */
   async function change(method: 'PUT' | 'DELETE', body?: string) {
@@ -79,7 +104,7 @@ function ProfilePanel({ profile }: { profile: Profile }) {
     setNotice(undefined)
     try {
       const response = await fetch(`${profilesUrl}/${profile.id}${method === 'DELETE' ? '/key' : ''}`, {
-        method, body, headers: body ? { 'Content-Type': 'application/json' } : undefined, cache: 'no-store',
+        method, body, headers: body ? { 'Content-Type': 'application/json' } : undefined, cache: 'no-store', redirect: 'error',
       })
       if (!response.ok) {
         const error = await response.json().catch(() => null) as { title?: string; errors?: Record<string, string[]> } | null
@@ -88,6 +113,11 @@ function ProfilePanel({ profile }: { profile: Profile }) {
         return
       }
       const next = await response.json() as Profile
+      if (keyField.current) keyField.current.value = ''
+      setClient(next.client ?? '')
+      setModel(next.modelId ?? '')
+      setCatalog(undefined)
+      setUseManual(false)
       await cache.cancelQueries({ queryKey: profilesKey })
       cache.setQueryData<Profile[]>(profilesKey, (values) => values?.map((value) => value.id === next.id ? next : value))
       setNotice({ text: method === 'PUT' ? 'Profile saved locally.' : 'Local key removed.' })
@@ -101,16 +131,46 @@ function ProfilePanel({ profile }: { profile: Profile }) {
     event.preventDefault()
     if (busy) return
     const fields = new FormData(event.currentTarget)
-    const input = event.currentTarget.elements.namedItem('apiKey')
-    if (input instanceof HTMLInputElement) input.value = ''
-    void change('PUT', JSON.stringify({ client: coding ? fields.get('client') : null, modelId: fields.get('modelId'), apiKey: fields.get('apiKey') || null }))
+    void change('PUT', JSON.stringify({ client: coding ? client : null, modelId: model, apiKey: fields.get('apiKey') || null }))
+  }
+
+  /** Checks the draft key if present; otherwise the backend may use the saved OpenCode key. */
+  async function loadModels(form: HTMLFormElement | null) {
+    if (!openCode || busy || !form) return
+    const input = form.elements.namedItem('apiKey')
+    if (!(input instanceof HTMLInputElement) || !input.reportValidity()) return
+    if (!input.value && (profile.client !== 'opencode' || !profile.keyStored)) {
+      resetCatalog()
+      setNotice({ error: true, text: catalogMessages.KeyRequired })
+      input.focus()
+      return
+    }
+    resetCatalog()
+    setLoadingModels(true)
+    try {
+      const response = await fetch(`${profilesUrl}/${profile.id}/models`, {
+        method: 'POST', cache: 'no-store', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client, apiKey: input.value || null }),
+      })
+      const result = await response.json() as CatalogResult & { code?: string }
+      if (response.ok && result.status === 'Succeeded' && result.modelIds?.length) {
+        setCatalog(result)
+        setUseManual(!!model && !result.modelIds.includes(model))
+        setNotice({ text: `Key accepted for model discovery. ${result.modelIds.length} ${result.modelIds.length === 1 ? 'model' : 'models'} loaded${result.truncated ? ' (list limited)' : ''}. Nothing saved yet.` })
+      } else {
+        const code = result.code ?? result.status
+        setNotice({ error: !response.ok, text: Object.hasOwn(catalogMessages, code) ? catalogMessages[code]
+          : response.status === 400 ? 'Enter an OpenCode key without spaces or control characters.' : 'The IBM model catalog could not be loaded.' })
+      }
+    } catch { setNotice({ error: true, text: 'The local IBM catalog endpoint is unavailable.' }) }
+    finally { setLoadingModels(false) }
   }
 
   /** Runs the saved profile once and displays only the backend's fixed classifications and numeric metrics. */
   async function test(form: HTMLFormElement | null) {
     if (busy || profile.testStatus !== 'Ready' || !form) return
     const fields = new FormData(form)
-    if (fields.get('client') !== profile.client || String(fields.get('modelId') ?? '').trim() !== profile.modelId || fields.get('apiKey')) {
+    if (client !== profile.client || model.trim() !== profile.modelId || fields.get('apiKey')) {
       setNotice({ error: true, text: 'Save your edits before testing this profile.' })
       return
     }
@@ -139,26 +199,47 @@ function ProfilePanel({ profile }: { profile: Profile }) {
       <h2 id={`${id}-title`}>{title}</h2>
       <p>{coding ? 'Select the exact client for which the key was issued.' : 'Use the general ICA key, not a Coding Agents key.'}</p>
     </div><Badge tone={profile.unreadable ? 'warning' : 'neutral'}>{profile.unreadable ? 'Storage unreadable' : profile.keyStored ? 'Key stored' : 'No key'}</Badge></div>
-    {profile.canEdit ? <form key={`${profile.client ?? ''}/${profile.modelId ?? ''}`} method="post" autoComplete="off" onSubmit={save} aria-label={`${title} settings`}>
+    {profile.canEdit ? <form method="post" autoComplete="off" onSubmit={save} aria-label={`${title} settings`}>
       <div className="field-grid">
         {coding ? <div className="form-field"><label htmlFor={`${id}-client`}>Issued for</label>
-          <select id={`${id}-client`} name="client" defaultValue={profile.client ?? ''} required disabled={busy}>
+          <select id={`${id}-client`} name="client" value={client} required disabled={busy} onChange={(event) => {
+            if (keyField.current) keyField.current.value = ''
+            setClient(event.target.value)
+            setModel(event.target.value === profile.client ? profile.modelId ?? '' : '')
+            resetCatalog()
+          }}>
             <option value="">Select a client</option>{agents.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></div> : null}
-        <div className="form-field"><label htmlFor={`${id}-model`}>Model ID <span>(optional)</span></label>
-          <input id={`${id}-model`} name="modelId" defaultValue={profile.modelId ?? ''} maxLength={160} spellCheck={false} disabled={busy} /></div>
+        <div className="form-field"><label htmlFor={`${id}-key`}>{profile.keyStored && profile.client === (client || null) ? 'Replacement API key' : 'API key'}</label>
+          <input id={`${id}-key`} ref={keyField} name="apiKey" type="password" autoComplete="new-password" autoCapitalize="off" spellCheck={false}
+            placeholder={profile.keyStored && profile.client === (client || null) ? 'Leave blank to keep the current key' : 'Enter key locally'}
+            minLength={16} maxLength={512} disabled={busy} onChange={resetCatalog} /></div>
       </div>
-      <div className="form-field"><label htmlFor={`${id}-key`}>{profile.keyStored ? 'Replacement API key' : 'API key'}</label>
-        <input id={`${id}-key`} name="apiKey" type="password" autoComplete="new-password" autoCapitalize="off" spellCheck={false}
-          placeholder={profile.keyStored ? 'Leave blank to keep the current key' : 'Enter key locally'} minLength={16} maxLength={512} disabled={busy} /></div>
+      {openCode ? <div className="form-field">
+        <button type="button" className="button button-secondary" disabled={busy} aria-describedby={`${id}-catalog-note`}
+          onClick={(event) => void loadModels(event.currentTarget.form)}>{loadingModels ? 'Checking IBM…' : 'Check key & load models'}</button>
+        <small id={`${id}-catalog-note`}>Checks the key against IBM without saving it or sending project data. Use only if your organization allows direct API calls.</small>
+      </div> : null}
+      <div className="form-field"><label htmlFor={`${id}-model`}>Model ID{openCode ? null : <span> (optional)</span>}</label>
+        {usePicker ? <select id={`${id}-model`} name="modelId" value={model} disabled={busy} required onChange={(event) => setModel(event.target.value)}>
+          <option value="">Choose a model</option>{catalog?.modelIds.map((value) => <option key={value} value={value}>{value}</option>)}
+        </select> : <input id={`${id}-model`} name="modelId" value={model} maxLength={160} spellCheck={false} disabled={busy}
+          required={openCode} placeholder={openCode ? 'Load models above or enter an approved ID' : undefined} onChange={(event) => setModel(event.target.value)} />}
+        {catalog?.modelIds.length ? <button type="button" className="button button-secondary" disabled={busy} onClick={() => {
+          if (useManual && !catalog.modelIds.includes(model)) setModel('')
+          setUseManual(!useManual)
+        }}>{useManual ? 'Choose from catalog' : 'Enter model ID manually'}</button> : null}
+      </div>
       <div className="form-actions ai-actions">
         <button type="submit" className="button button-primary" disabled={busy}>{pending ? 'Updating…' : 'Save profile'}</button>
         <button type="button" className="button button-secondary" disabled={busy || (!profile.keyStored && !profile.unreadable)} onClick={() => void change('DELETE')}>Remove local key</button>
-        <button type="button" className="button button-secondary" disabled={busy || profile.testStatus !== 'Ready'} aria-describedby={`${id}-test`}
+        <button type="button" className="button button-secondary" disabled={busy || !openCode || profile.testStatus !== 'Ready'} aria-describedby={`${id}-test`}
           onClick={(event) => void test(event.currentTarget.form)}>{testing ? 'Testing…' : 'Test model'}</button>
       </div>
     </form> : <p className="notice">Editing requires Windows current-user storage.</p>}
-    <p id={`${id}-test`} className="notice">{readinessMessages[profile.testStatus]}</p>
+    <p id={`${id}-test`} className="notice">{openCode && profile.client !== 'opencode'
+      ? 'Load models with your OpenCode key, choose a model and save the profile before testing inference.'
+      : readinessMessages[profile.testStatus]}</p>
     {notice ? <p className={notice.error ? 'notice error' : 'notice'} role={notice.error ? 'alert' : 'status'}>{notice.text}</p> : null}
   </section>
 }
