@@ -4,8 +4,9 @@ import { type FormEvent, useId } from 'react'
 import { useNavigate } from 'react-router'
 import { CreateDialog } from './WorkspaceUi'
 import { saveBoardLink } from './boardLinkApi'
+import { type FeatureKind } from './featureRegistry'
 
-type Fields = { key: string; name: string; description: string }
+type Fields = { key: string; name: string; description: string; kind?: FeatureKind | null }
 
 /** Reviews editable fields before using the same project-scoped create endpoint as the Explorer. */
 export function FeatureCreateDialog({ projectId, draft, boardProof, onDismiss }: {
@@ -29,6 +30,7 @@ export function FeatureCreateDialog({ projectId, draft, boardProof, onDismiss }:
     },
     onSuccess: async (feature) => {
       await cache.invalidateQueries({ queryKey: ['project', projectId, 'features'] })
+      onDismiss()
       void navigate(`${page}/${feature.id}`)
     },
   })
@@ -37,13 +39,17 @@ export function FeatureCreateDialog({ projectId, draft, boardProof, onDismiss }:
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
-    create.mutate({ key: String(data.get('key')), name: String(data.get('name')), description: String(data.get('description')) })
+    create.mutate({ key: String(data.get('key')), name: String(data.get('name')), description: String(data.get('description')),
+      kind: data.get('kind') === 'user-story' ? 'user-story' : 'feature' })
   }
 
   return <CreateDialog title={boardProof ? 'Create feature from card' : draft ? 'Review feature draft' : 'Create a feature'}
     description={boardProof ? 'Review the local feature and link it to this card. Nothing is published to the tracker.' : 'Save a local record. This does not change the tracker or repository.'}
     submitLabel={draft ? 'Save locally' : 'Create feature'} pendingLabel="Saving feature…" pending={create.isPending} error={create.error}
     onSubmit={submit} onDismiss={onDismiss}>
+    <div className="form-field"><label htmlFor={`${id}-kind`}>Type</label><select id={`${id}-kind`} name="kind" defaultValue={draft?.kind ?? 'feature'}>
+      <option value="feature">Feature</option><option value="user-story">User Story</option>
+    </select></div>
     <div className="field-grid">
       <div className="form-field"><label htmlFor={`${id}-name`}>Name</label><input id={`${id}-name`} name="name" required maxLength={160} defaultValue={draft?.name} /></div>
       <div className="form-field"><label htmlFor={`${id}-key`}>Key</label><input id={`${id}-key`} name="key" required maxLength={80} placeholder="e.g. dish-rating" defaultValue={draft?.key} /></div>

@@ -7,6 +7,9 @@ public sealed class FeatureRecord
     public Guid Id { get; init; }
     public Guid ProjectId { get; init; }
     public required string Key { get; init; }
+    public string Kind { get; init; } = Feature;
+    public const string Feature = "feature";
+    public const string UserStory = "user-story";
     public required string Name { get; init; }
     public required string Description { get; init; }
     public DateTimeOffset CreatedAt { get; init; }

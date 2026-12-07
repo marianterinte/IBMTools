@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useId, useRef, useState } from 'react'
 import { Badge, ContextCard, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
+import { credentialInputType, validIbmKey } from './credentialInput'
 
 type Profile = {
   id: 'ica' | 'coding-agents'; client: string | null; modelId: string | null
@@ -73,7 +74,7 @@ export function AiSettings() {
   </>
 }
 
-/** Keeps the draft key in the password input only. Discovery never writes it to the profile or the query cache. */
+/** Keeps the unsaved key in the field, not React state. Discovery never writes it to the profile or cache. */
 function ProfilePanel({ profile }: { profile: Profile }) {
   const id = useId()
   const cache = useQueryClient()
@@ -136,8 +137,11 @@ function ProfilePanel({ profile }: { profile: Profile }) {
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
-    const apiKey = keyField.current?.value || null
-    if (needsKey && !apiKey) return
+    const apiKey = keyField.current?.value.trim() || null
+    if (needsKey && !validIbmKey(apiKey)) {
+      setNotice({ error: true, text: 'Paste only the API key (16–512 visible ASCII characters, with no internal spaces). The model ID goes in its own field. IBM has not been contacted.' })
+      return
+    }
     void change('PUT', JSON.stringify({ client: coding ? client : null, modelId: model, apiKey }))
   }
 
@@ -145,7 +149,7 @@ function ProfilePanel({ profile }: { profile: Profile }) {
   async function loadModels() {
     if (!openCode || busy) return
     const input = keyField.current
-    const apiKey = input?.value || null
+    const apiKey = input?.value.trim() || null
     if (needsKey && !apiKey) {
       resetCatalog()
       setNotice({ error: true, text: catalogMessages.KeyRequired })
@@ -153,6 +157,10 @@ function ProfilePanel({ profile }: { profile: Profile }) {
       return
     }
     if (input && !input.reportValidity()) return
+    if (apiKey && !validIbmKey(apiKey)) {
+      setNotice({ error: true, text: 'Paste only the API key (16–512 visible ASCII characters, with no internal spaces). IBM has not been contacted.' })
+      return
+    }
     resetCatalog()
     setLoadingModels(true)
     try {
@@ -221,15 +229,15 @@ function ProfilePanel({ profile }: { profile: Profile }) {
             <option value="">Select a client</option>{agents.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></div> : null}
         {needsKey ? <div className="form-field"><label htmlFor={`${id}-key`}>{editingKey ? 'New API key' : 'API key'}</label>
-          <input id={`${id}-key`} ref={keyField} name="apiKey" type="password" autoComplete="new-password" autoCapitalize="off" spellCheck={false}
-            placeholder={editingKey ? 'Enter the new key' : 'Enter key locally'} required minLength={16} maxLength={512} disabled={busy} onChange={resetCatalog} />
+          <input id={`${id}-key`} ref={keyField} className="masked-credential" type={credentialInputType()} autoComplete="off" autoCapitalize="off" spellCheck={false}
+            placeholder={editingKey ? 'Enter the new key' : 'Enter key locally'} required maxLength={520} disabled={busy} onChange={resetCatalog} />
           {editingKey ? <button type="button" className="button button-secondary" disabled={busy} onClick={() => {
             setEditingKey(false)
             setModel(modelBeforeKeyEdit.current)
             resetCatalog()
           }}>Cancel key edit</button> : null}
         </div> : <div className="form-field">
-          <span className="secondary">The saved API key is not shown.</span>
+          <span className="secondary">Key saved on this PC; it is not shown again. To rotate, generate a new key at IBM, select Edit key, save the replacement, then revoke the old key at IBM.</span>
           <button type="button" className="button button-secondary" disabled={busy} onClick={() => {
             modelBeforeKeyEdit.current = model
             resetCatalog()

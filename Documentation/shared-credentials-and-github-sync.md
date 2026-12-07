@@ -1,0 +1,13 @@
+# Shared credentials and GitHub synchronization — design, not enabled
+
+## Current boundary
+
+DEV PRISM AI is a single-operator, loopback-only app. Multiple PCs can point to a shared development PostgreSQL database, but the database cannot identify which person is operating a PC. GitHub OAuth client credentials and IBM keys are protected by Windows DPAPI for the current Windows account; provider sessions are process-local. On the same PC, a restart requires GitHub **Connect**, not setting up the OAuth app again. Across PCs the files do not travel. Rotation means generating the replacement at the provider, using **Edit key** or **Edit GitHub credentials**, verifying the replacement, and revoking the old value at the provider.
+
+To enable one setup across PCs, first provision an authenticated backend and restrict the operator/workspace and service identities. Store encrypted secrets or secret-manager references there, with an authenticated encryption key held outside Neon; never return raw values to the browser. Define ownership, audit, revocation and recovery, and use an explicit enrollment/import process rather than silently uploading existing local secrets. An OAuth app secret and a user's authorization grant are different; any persistence or refresh of a grant requires provider support, authorization, and expiration handling. No shared secret storage or sign-in migration is implemented here.
+
+## GitHub and the local registry
+
+The local Feature/User Story registry is the authority for Prism-authored fields and local history. GitHub is the authority for linked remote issue identity, state, and board membership. The UI must label the last verified remote observation, unavailable/stale state, and any local divergence. Saving a local Feature/User Story does not create a GitHub issue; reading a board or linking a card does not import or overwrite the registry. Current GitHub Projects access remains read-only.
+
+An initial write pilot needs one deliberately mapped and authorized test repo, explicit ownership for each synchronized field, and a stable remote identity mapped to exactly one local record. Persist approved attempts before dispatch; verify by reading back the actual remote ID and expected fields. Retry only when the previous attempt is known not to have applied. Otherwise reconcile before more writes. Remote deletes and conflicting edits need explicit dispositions, not silent overwrites. Refreshable remote observations can be consistent with the UI and registry without claiming instantaneous, conflict-free two-way synchronization. Repo code work is a separate stage: isolated implementation and checks, review of the actual diff, then separate approval to publish a branch and linked draft PR. No automatic merge.

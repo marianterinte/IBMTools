@@ -220,6 +220,14 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(80)")
                         .HasColumnName("key");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("feature")
+                        .HasColumnName("kind");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(160)
@@ -241,7 +249,10 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ux_features_project_key");
 
-                    b.ToTable("features", (string)null);
+                    b.ToTable("features", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_features_kind", "kind IN ('feature', 'user-story')");
+                        });
                 });
 
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.McpProfileRecord", b =>

@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, type FormEvent, type ReactNode } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router'
 import { ThemeToggle } from './ThemeToggle'
+import { clearRememberedProject } from './workspaceContext'
 
 const icons = {
   prism: 'M12 2 3 7v10l9 5 9-5V7L12 2Z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5v10',
@@ -55,6 +56,7 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
           <div className="select-wrap"><Icon name="grid" />
             <select id="project-switch" value={project?.id ?? ''} onChange={(event) => {
               const id = event.target.value
+              if (!id) clearRememberedProject()
               void navigate(id ? `/projects/${encodeURIComponent(id)}/features` : '/projects')
             }}>
               <option value="">{projectsLoading ? 'Loading projects…' : 'All projects'}</option>

@@ -22,26 +22,40 @@ internal static partial class FeatureEndpoints
             .ProducesProblem(409).ProducesProblem(503);
     }
 
-    /// <summary>Returns the first page of an owned project's features with stable ordering.</summary>
-    private static async Task<IResult> List(Guid projectId, string? search,
+    private const int PageSize = 50;
+
+    /// <summary>Returns a bounded, cursor-based page of this project's local registry.</summary>
+    private static async Task<IResult> List(Guid projectId, string? search, string? kind, string? after,
         DevPrismDbContext db, IConfiguration configuration, CancellationToken ct)
     {
         if (!DatabaseConfigured(configuration)) return Unavailable();
         var term = search?.Trim();
-        if (term is { Length: > 120 }) return Invalid("search", "Enter at most 120 characters.");
+        if (term is { Length: > 120 } || term?.Contains('\0') == true) return Invalid("search", "Enter at most 120 characters.");
+        if (kind is not (null or FeatureRecord.Feature or FeatureRecord.UserStory)) return Invalid("kind", "Choose Feature or User Story.");
+        if (after is not null && (after.Length > 80 || !KeyPattern().IsMatch(after))) return Invalid("after", "Invalid page cursor.");
         try
         {
             if (!await OwnsProject(db, projectId, ct)) return Results.NotFound();
-            var scope = db.Features.AsNoTracking().Where(row => row.ProjectId == projectId);
-            if (!string.IsNullOrEmpty(term))
-            {
-                var lower = term.ToLowerInvariant();
-                scope = scope.Where(row => row.Key.Contains(lower) || row.Name.ToLower().Contains(lower));
-            }
-            var rows = await scope.OrderBy(row => row.Key).Take(101).ToArrayAsync(ct);
-            return Results.Ok(new FeatureList(rows.Take(100).Select(ToSummary).ToArray(), rows.Length > 100));
+            return Results.Ok(await SearchRegistry(db, projectId, term, kind, after, PageSize, ct));
         }
         catch (Exception error) when (error is NpgsqlException or TimeoutException) { return Unavailable(); }
+    }
+
+    /// <summary>Shared registry query. Callers must validate the filter and authorize the project.</summary>
+    internal static async Task<FeatureList> SearchRegistry(DevPrismDbContext db, Guid projectId, string? term,
+        string? kind, string? after, int limit, CancellationToken ct)
+    {
+        var scope = db.Features.AsNoTracking().Where(row => row.ProjectId == projectId);
+        if (kind is not null) scope = scope.Where(row => row.Kind == kind);
+        if (!string.IsNullOrEmpty(term))
+        {
+            var lower = term.ToLowerInvariant();
+            scope = scope.Where(row => row.Key.Contains(lower) || row.Name.ToLower().Contains(lower) || row.Description.ToLower().Contains(lower));
+        }
+        // Keys are unique in a project. Use the same database collation for the cursor and ordering.
+        if (after is not null) scope = scope.Where(row => string.Compare(row.Key, after) > 0);
+        var rows = await scope.OrderBy(row => row.Key).Take(limit + 1).ToArrayAsync(ct);
+        return new(rows.Take(limit).Select(ToSummary).ToArray(), rows.Length > limit, rows.Length > limit ? rows[limit - 1].Key : null);
     }
 
     /// <summary>Looks up a feature without disclosing a foreign project or feature.</summary>
@@ -99,9 +113,10 @@ internal static partial class FeatureEndpoints
         if (key is not { Length: > 0 and <= 80 } || !KeyPattern().IsMatch(key))
             return Invalid("key", "Use up to 80 letters, numbers and single hyphens.");
         if (description.Length > 2000 || description.Contains('\0')) return Invalid("description", "Enter at most 2000 characters without null characters.");
+        if (request.Kind is not (null or FeatureRecord.Feature or FeatureRecord.UserStory)) return Invalid("kind", "Choose Feature or User Story.");
         feature = new FeatureRecord
         {
-            Id = Guid.NewGuid(), ProjectId = projectId, Name = name, Key = key,
+            Id = Guid.NewGuid(), ProjectId = projectId, Name = name, Key = key, Kind = request.Kind ?? FeatureRecord.Feature,
             Description = description, CreatedAt = time.GetUtcNow(),
         };
         return null;
@@ -112,7 +127,7 @@ internal static partial class FeatureEndpoints
     private static partial Regex KeyPattern();
 
     /// <summary>Converts persistence data into the UI's feature metadata.</summary>
-    private static FeatureSummary ToSummary(FeatureRecord row) => new(row.Id, row.Key, row.Name, row.Description, row.Version);
+    private static FeatureSummary ToSummary(FeatureRecord row) => new(row.Id, row.Key, row.Name, row.Description, row.Version, row.Kind);
 
     /// <summary>Reports a field-specific constraint without exposing implementation details.</summary>
     private static IResult Invalid(string field, string message) => Results.ValidationProblem(
@@ -126,11 +141,11 @@ internal static partial class FeatureEndpoints
     private static IResult Unavailable() => Results.Problem(statusCode: 503, title: "Local features are unavailable");
 
     /// <summary>Client-supplied editable metadata, never project ownership.</summary>
-    internal sealed record FeatureRequest(string? Key, string? Name, string? Description);
+    internal sealed record FeatureRequest(string? Key, string? Name, string? Description, string? Kind = null);
 
     /// <summary>Local feature metadata and current optimistic revision.</summary>
-    internal sealed record FeatureSummary(Guid Id, string Key, string Name, string Description, long Version);
+    internal sealed record FeatureSummary(Guid Id, string Key, string Name, string Description, long Version, string Kind);
 
-    /// <summary>Bounded local search result with an explicit truncation indicator.</summary>
-    internal sealed record FeatureList(FeatureSummary[] Items, bool Truncated);
+    /// <summary>One bounded local search page, with a continuation only when more rows exist.</summary>
+    internal sealed record FeatureList(FeatureSummary[] Items, bool Truncated, string? NextCursor);
 }

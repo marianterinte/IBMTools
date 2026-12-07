@@ -9,8 +9,7 @@ import { FeatureBoardLinks } from './FeatureBoardLinks'
 import { ProjectBoard } from './ProjectBoard'
 import { Badge, ContextCard, EmptyState, Icon, PageIntro, SourceContext, WorkspaceColumns } from './WorkspaceUi'
 
-type Feature = { id: string; key: string; name: string; description: string; version: number }
-type FeatureList = { items: Feature[]; truncated: boolean }
+import { kindLabel, registryParams, type Feature, type RegistryFilter, type RegistryPage } from './featureRegistry'
 
 /** Reads the feature API without treating failures as empty project content. */
 async function requestFeature<T>(path: string, init?: RequestInit): Promise<T> {
@@ -49,23 +48,31 @@ function ExplorerViews({ page, board = false }: { page: string; board?: boolean 
 function FeatureListView({ projectId, page, api }: {
   projectId: string; page: string; api: string
 }) {
-  const [search, setSearch] = useState('')
+  const [params, setParams] = useSearchParams()
+  const search = params.get('search') ?? ''
+  const selectedKind = params.get('kind')
+  const kind = selectedKind === 'feature' || selectedKind === 'user-story' ? selectedKind : null
+  const after = params.get('after')
+  const filter: RegistryFilter = { search, kind }
   const [creating, setCreating] = useState(false)
   const key = ['project', projectId, 'features'] as const
   const features = useQuery({
-    queryKey: [...key, search],
-    queryFn: ({ signal }) => requestFeature<FeatureList>(`${api}?${new URLSearchParams({ search })}`, { signal }),
+    queryKey: [...key, 'list', search, kind, after],
+    queryFn: ({ signal }) => requestFeature<RegistryPage>(`${api}?${registryParams(filter, after)}`, { signal }),
   })
 
   /** Searches only on form submission, avoiding requests for incomplete input. */
   function find(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setSearch(String(new FormData(event.currentTarget).get('search') ?? '').trim())
+    const data = new FormData(event.currentTarget)
+    const value = data.get('kind')
+    setParams(registryParams({ search: String(data.get('search') ?? '').trim(),
+      kind: value === 'feature' || value === 'user-story' ? value : null }))
   }
 
   const base = `/projects/${projectId}`
   const count = features.data?.items.length ?? 0
-  const countLabel = search ? (count === 1 ? 'match' : 'matches') : (count === 1 ? 'feature' : 'features')
+  const countLabel = count === 1 ? 'item on this page' : 'items on this page'
   return (
     <>
       <PageIntro eyebrow="Project / Features" title="Feature" accent="explorer" description="Keep local features and the decisions behind them in one place." hero
@@ -80,11 +87,14 @@ function FeatureListView({ projectId, page, api }: {
         <ContextCard title="Project activity" icon="history"><p>Review any attempts recorded in this project's local sync journal.</p><Link className="text-link" to={`${base}/sync`}>View sync history <Icon name="arrow" /></Link></ContextCard>
       </>}>
         <section className="panel" aria-labelledby="feature-list-title">
-          <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="feature-list-title">Local features</h2><p>Search the features saved for this project.</p></div>
-            {features.isSuccess ? <Badge tone="accent">{count}{features.data.truncated ? '+' : ''} {countLabel}</Badge> : null}
+          <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="feature-list-title">Local features</h2><p>Features and user stories saved in this project.</p></div>
+            {features.isSuccess ? <Badge tone="accent">{count} {countLabel}</Badge> : null}
           </div>
-          <form className="search-form" role="search" aria-label="Find local features" onSubmit={find}>
-            <div className="search-input"><Icon name="search" /><label className="visually-hidden" htmlFor="feature-search">Search by name or key</label><input id="feature-search" type="search" name="search" maxLength={120} placeholder="Search by name or key" /></div>
+          <form key={`${search}:${kind ?? ''}`} className="search-form button-row" role="search" aria-label="Find local features" onSubmit={find}>
+            <div className="search-input"><Icon name="search" /><label className="visually-hidden" htmlFor="feature-search">Search by name, key or description</label><input id="feature-search" type="search" name="search" maxLength={120} defaultValue={search} placeholder="Search by name, key or description" /></div>
+            <label className="visually-hidden" htmlFor="feature-kind">Item type</label><select id="feature-kind" name="kind" defaultValue={kind ?? ''}>
+              <option value="">All types</option><option value="feature">Feature</option><option value="user-story">User Story</option>
+            </select>
             <button className="button button-secondary" type="submit">Search</button>
           </form>
           {features.isPending ? <p role="status">Loading features…</p> : null}
@@ -92,10 +102,13 @@ function FeatureListView({ projectId, page, api }: {
           {features.isSuccess && features.data.items.length === 0 ? <EmptyState title={search ? 'No matching features' : 'No local features yet'}>{search ? 'Try a different name or key.' : 'Select New feature to start recording its decisions.'}</EmptyState> : null}
           {features.isSuccess && features.data.items.length > 0 ? <ul className="entity-list" aria-label="Local features">
             {features.data.items.map((feature) => <li key={feature.id}>
-              <Link className="entity-link" to={`${page}/${feature.id}`}><span className="icon-tile"><Icon name="layers" /></span><span className="entity-label"><strong>{feature.name}</strong><small>{feature.key}</small></span><Icon name="chevron" /></Link>
+              <Link className="entity-link" to={`${page}/${feature.id}`}><span className="icon-tile"><Icon name="layers" /></span><span className="entity-label"><strong>{feature.name}</strong><small>{kindLabel(feature.kind)} · {feature.key}</small></span><Icon name="chevron" /></Link>
             </li>)}
           </ul> : null}
-          {features.data?.truncated ? <p className="notice">Showing the first 100 matches. Narrow your search for more specific results.</p> : null}
+          {after || features.data?.nextCursor ? <nav className="button-row" aria-label="Registry pages">
+            {after ? <button type="button" className="button button-secondary" onClick={() => setParams(registryParams(filter))}>First page</button> : null}
+            {features.data?.nextCursor ? <button type="button" className="button button-secondary" onClick={() => setParams(registryParams(filter, features.data?.nextCursor))}>Next page</button> : null}
+          </nav> : null}
         </section>
       </WorkspaceColumns>
       {creating ? <FeatureCreateDialog projectId={projectId} onDismiss={() => setCreating(false)} /> : null}
@@ -118,7 +131,7 @@ function FeatureDetail({ projectId, featureId, page, api }: {
         action={<Link className="button button-secondary" to={page}><Icon name="back" /> All features</Link>} />
       <WorkspaceColumns context={<>
         {featureData ? <>
-          <ContextCard title="Feature record" icon="layers"><dl className="record-fields"><div><dt>Key</dt><dd>{featureData.key}</dd></div><div><dt>Local revision</dt><dd>{featureData.version}</dd></div></dl></ContextCard>
+          <ContextCard title="Feature record" icon="layers"><dl className="record-fields"><div><dt>Type</dt><dd>{kindLabel(featureData.kind)}</dd></div><div><dt>Key</dt><dd>{featureData.key}</dd></div><div><dt>Local revision</dt><dd>{featureData.version}</dd></div></dl></ContextCard>
           <DecisionHighlights projectId={projectId} featureId={featureId} />
         </> : null}
         <SourceContext connectionPath={`/projects/${projectId}/connections`} />

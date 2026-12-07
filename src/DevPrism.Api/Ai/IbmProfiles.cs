@@ -79,6 +79,7 @@ internal sealed partial class IbmProfiles
             var current = Volatile.Read(ref snapshot);
             if (draftKey is not null)
             {
+                draftKey = draftKey.Trim();
                 if (!ValidKey(draftKey)) return TestState.InvalidKey;
                 if (current.Value is { ApiKey: { } previous } && current.Value.Client != OpenCode && previous == draftKey)
                     return TestState.ReplacementRequired;
@@ -108,15 +109,17 @@ internal sealed partial class IbmProfiles
             if (model is "") model = null;
             if (id == Ica ? input.Client is not null : !ValidClient(input.Client)) return "ClientRequired";
             if (model is not null && !ValidModel(model)) return "InvalidModel";
-            if (input.ApiKey is not null && !ValidKey(input.ApiKey)) return "InvalidKey";
+            // Clipboard whitespace at the edges is not part of a credential. Never alter interior characters.
+            var replacement = input.ApiKey?.Trim();
+            if (replacement is not null && !ValidKey(replacement)) return "InvalidKey";
 
             lock (gate)
             {
                 var current = snapshot.Value;
-                if (snapshot.Unreadable && input.ApiKey is null) return "StorageUnreadable";
-                if (current?.ApiKey is { } savedKey && current.Client != input.Client && (input.ApiKey is null || input.ApiKey == savedKey))
+                if (snapshot.Unreadable && replacement is null) return "StorageUnreadable";
+                if (current?.ApiKey is { } savedKey && current.Client != input.Client && (replacement is null || replacement == savedKey))
                     return "ReplacementRequired";
-                var key = input.ApiKey ?? current?.ApiKey;
+                var key = replacement ?? current?.ApiKey;
                 if (model is not null && ((key is not null && model.Contains(key, StringComparison.Ordinal))
                     || (current?.ApiKey is { } previous && model.Contains(previous, StringComparison.Ordinal))))
                     return "InvalidModel";

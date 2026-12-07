@@ -1,6 +1,6 @@
 // Spec: Documentation/dev-prism-ai-specs/03_UI_UX_SPEC.md and 11_API_AND_EVENTS.md.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useEffect, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useMatch, useNavigate, useParams } from 'react-router'
 import { AiSettings } from './AiSettings'
 import { ProjectChat, ProjectChatLauncher } from './ProjectChat'
@@ -8,6 +8,7 @@ import { SyncHistory } from './SyncHistory'
 import { FeatureWorkspace } from './FeatureWorkspace'
 import { McpProfilesPanel } from './McpSettings'
 import { ContextCard, CreateDialog, EmptyState, Icon, PageIntro, SourceContext, WorkspaceColumns, WorkspaceFrame, type ProjectOption, type WorkspaceHealth } from './WorkspaceUi'
+import { projectReturn, rememberedProject, rememberProject } from './workspaceContext'
 
 type Project = ProjectOption & { version: number }
 type ProjectList = { items: Project[] }
@@ -26,29 +27,47 @@ async function readJson<T>(path: string, init?: RequestInit): Promise<T> {
 export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
   const projects = useQuery({ queryKey: projectsKey, queryFn: ({ signal }) => readJson<ProjectList>(api, { signal }) })
   const frame = { health, projects: projects.data?.items, projectsLoading: projects.isPending }
-  const projectId = useMatch('/projects/:projectId/*')?.params.projectId
+  const routeProjectId = useMatch('/projects/:projectId/*')?.params.projectId
   const location = useLocation()
+  const projectId = routeProjectId ?? (location.pathname.startsWith('/settings/') || location.pathname === '/' ? rememberedProject() : undefined)
   const project = useQuery({ queryKey: ['project', projectId], enabled: !!projectId,
     queryFn: ({ signal }) => readJson<Project>(`${api}/${encodeURIComponent(projectId ?? '')}`, { signal }) })
+  const active = project.data
+  useEffect(() => {
+    if (active?.id === routeProjectId && active) rememberProject(active.id, location.pathname, location.search)
+  }, [active, routeProjectId, location.pathname, location.search])
   return <>
     <Routes>
-      <Route path="/" element={<Navigate to="/projects" replace />} />
+      <Route path="/" element={projectId && project.isPending ? <WorkspaceFrame {...frame}><p role="status">Opening your workspace…</p></WorkspaceFrame>
+        : <Navigate to={active ? projectReturn(active.id) : '/projects'} replace />} />
       <Route path="/projects" element={<WorkspaceFrame {...frame}><ProjectPicker projects={projects} /></WorkspaceFrame>} />
-      <Route path="/settings/mcp" element={<WorkspaceFrame {...frame}>
-        <PageIntro eyebrow="Settings / Integrations" title="MCP" accent="connections" description="See connection status at a glance. Select a provider to open its settings or check the connection." hero />
-        <WorkspaceColumns context={<ContextCard title="Local sign-in" icon="info"><p>Profiles are shared through the configured database. Sign-in and connection status belong to this running app on this PC. Remote provider writes and imports are not enabled.</p></ContextCard>}>
-          <McpProfilesPanel projects={frame.projects} projectsLoading={frame.projectsLoading} />
+      <Route path="/settings/mcp" element={<WorkspaceFrame {...frame} project={active}>
+        <PageIntro eyebrow="Settings / Integrations" title="MCP" accent="connections" description="Manage global defaults and sign-ins. Opening settings does not change your active project." hero />
+        <SettingsScope project={active} />
+        <WorkspaceColumns context={<ContextCard title="Local sign-in" icon="info"><p>Profiles are shared through the configured database. Credentials stay on this PC and provider sign-in belongs to this running app. Remote provider writes and imports are not enabled.</p></ContextCard>}>
+          <McpProfilesPanel projects={active ? [active] : frame.projects} projectsLoading={frame.projectsLoading} />
         </WorkspaceColumns>
       </WorkspaceFrame>} />
-      <Route path="/settings/ai" element={<WorkspaceFrame {...frame}><AiSettings /></WorkspaceFrame>} />
+      <Route path="/settings/ai" element={<WorkspaceFrame {...frame} project={active}><SettingsScope project={active} ai /><AiSettings /></WorkspaceFrame>} />
       <Route path="/projects/:projectId/features/:featureId" element={<ProjectView frame={frame} />} />
       <Route path="/projects/:projectId/:section?" element={<ProjectView frame={frame} />} />
       <Route path="*" element={<WorkspaceFrame {...frame}>
         <PageIntro eyebrow="Local workspace" title="Page unavailable" description="Return to the project directory to continue." action={<Link className="button button-secondary" to="/projects"><Icon name="back" /> All projects</Link>} />
       </WorkspaceFrame>} />
     </Routes>
-    <ProjectChatLauncher key={location.key} project={projectId ? project.data : undefined} projects={frame.projects ?? []} />
+    <ProjectChatLauncher key={location.key} project={active} projects={frame.projects ?? []} />
   </>
+}
+
+/** Keeps global settings separate from project overrides without dropping the working project. */
+function SettingsScope({ project, scoped = false, ai = false }: { project?: ProjectOption; scoped?: boolean; ai?: boolean }) {
+  return <nav className="explorer-views" aria-label="Settings scope">
+    {ai ? <span><strong>This PC</strong> · AI settings apply across projects</span> : <>
+      <Link className={`button ${scoped ? 'button-secondary' : 'button-primary'}`} to="/settings/mcp" aria-current={scoped ? undefined : 'page'}>Global</Link>
+      {project ? <Link className={`button ${scoped ? 'button-primary' : 'button-secondary'}`} to={`/projects/${project.id}/connections?settings=1`} aria-current={scoped ? 'page' : undefined}>This project</Link> : null}
+    </>}
+    {project && (!scoped || projectReturn(project.id).split('?')[0] !== `/projects/${project.id}/connections`) ? <Link className="button button-secondary" to={projectReturn(project.id)}><Icon name="back" /> Back to project</Link> : null}
+  </nav>
 }
 
 function ProjectPicker({ projects }: { projects: { data?: ProjectList; isSuccess: boolean; isPending: boolean; error: Error | null } }) {
@@ -130,7 +149,8 @@ function ProjectView({ frame }: { frame: { health: WorkspaceHealth; projects?: P
       </> : null}
       {current === 'connections' ? <>
         <PageIntro eyebrow="Project / Sources" title="MCP" accent="connections" description="Select a provider to manage its connection or see this project’s saved source links." />
-        <WorkspaceColumns context={<ContextCard title="Links and provider access" icon="info"><p>Connecting to MCP does not verify access to every resource. Save the project’s tracker link here, then activate it in Feature Explorer.</p><div className="button-row"><Link className="text-link" to={`${base}/features?view=board`}>Open project board <Icon name="arrow" /></Link><Link className="text-link" to="/settings/mcp">Global MCP settings <Icon name="arrow" /></Link></div></ContextCard>}>
+        <SettingsScope project={project.data} scoped />
+        <WorkspaceColumns context={<ContextCard title="Links and provider access" icon="info"><p>Connecting to MCP does not verify access to every resource. Save the project’s tracker link here, then activate it in Feature Explorer.</p><div className="button-row"><Link className="text-link" to={`${base}/features?view=board`}>Open project board <Icon name="arrow" /></Link></div></ContextCard>}>
           <McpProfilesPanel key={project.data.id} projectId={project.data.id} />
         </WorkspaceColumns>
       </> : null}

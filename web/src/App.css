@@ -201,6 +201,8 @@ form { min-width: 0; }
 .record-fields dt { color: var(--muted); }
 .record-fields dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .record-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* API credentials are not account logins. Only use a text input on browsers that support masking it. */
+.masked-credential { -webkit-text-security: disc; }
 .ai-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .chat-history { display: grid; gap: 10px; max-height: 55vh; overflow: auto; }
 .explorer-views { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }

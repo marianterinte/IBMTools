@@ -1,11 +1,10 @@
 // Spec: 03_UI_UX_SPEC and 06_CONNECTORS_AND_SYNC. Reviews associations without writing to the tracker.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { featureLinksKey, saveBoardLink } from './boardLinkApi'
 import { CreateDialog, Icon } from './WorkspaceUi'
-
-type FeatureList = { items: { id: string; name: string; key: string }[]; truncated: boolean }
+import { kindLabel, registryParams, type RegistryPage } from './featureRegistry'
 type LinkList = { items: { id: string; itemId: string; title: string; sourceUrl: string | null; observedAt: string }[]; truncated: boolean }
 
 /** Loads the scoped read model, not the external board. */
@@ -23,8 +22,9 @@ export function LinkExistingFeatureDialog({ projectId, proof, title, onDismiss }
   const cache = useQueryClient()
   const navigate = useNavigate()
   const page = `/projects/${projectId}/features`
-  const features = useQuery({ queryKey: ['project', projectId, 'features', 'board-link-picker'],
-    queryFn: ({ signal }) => read<FeatureList>(`/api/v1${page}`, signal), retry: false })
+  const [after, setAfter] = useState<string | null>(null)
+  const features = useQuery({ queryKey: ['project', projectId, 'features', 'board-link-picker', after],
+    queryFn: ({ signal }) => read<RegistryPage>(`/api/v1${page}?${registryParams({ search: '' }, after)}`, signal), retry: false })
   const save = useMutation({
     mutationFn: (featureId: string) => saveBoardLink(projectId, proof, { featureId }),
     onSuccess: async (result) => {
@@ -44,10 +44,14 @@ export function LinkExistingFeatureDialog({ projectId, proof, title, onDismiss }
     submitLabel="Save local link" pendingLabel="Saving link…" pending={save.isPending} error={save.error ?? features.error} onSubmit={submit} onDismiss={onDismiss}>
     <p className="record-text">Card: {title}</p>
     {features.isPending ? <p role="status">Loading local features…</p> : null}
-    {features.data?.truncated ? <p className="notice">Showing the first 100 local features.</p> : null}
-    <div className="form-field"><label htmlFor={id}>Local feature</label><select id={id} name="featureId" required defaultValue="">
+    {after || features.data?.nextCursor ? <div className="button-row">
+      {after ? <button type="button" className="button button-secondary" disabled={save.isPending} onClick={() => setAfter(null)}>First page</button> : null}
+      {features.data?.nextCursor ? <button type="button" className="button button-secondary" disabled={save.isPending}
+        onClick={() => setAfter(features.data?.nextCursor ?? null)}>Next page</button> : null}
+    </div> : null}
+    <div className="form-field"><label htmlFor={id}>Local item</label><select key={after ?? ''} id={id} name="featureId" required defaultValue="" disabled={save.isPending}>
       <option value="">{features.data?.items.length ? 'Choose a feature' : 'No features available'}</option>
-      {features.data?.items.map((feature) => <option value={feature.id} key={feature.id}>{feature.name} ({feature.key})</option>)}
+      {features.data?.items.map((feature) => <option value={feature.id} key={feature.id}>{feature.name} ({kindLabel(feature.kind)} · {feature.key})</option>)}
     </select></div>
   </CreateDialog>
 }

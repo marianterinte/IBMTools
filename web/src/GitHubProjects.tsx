@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { githubApi, githubRequest as request, githubStatusKey as statusKey, type GitHubStatus, type useGitHubStatus } from './githubProjectsApi'
 import { ProviderSourceLinks } from './ProviderConnections'
 import { Badge, Icon, type ProjectOption } from './WorkspaceUi'
+import { credentialInputType } from './credentialInput'
 
 const callbackUrl = 'https://localhost:5081/oauth/mcp/github'
 type Card = { id: string; title: string; status: string | null; kind: string; url: string | null; detailsUnavailable: boolean; linkProof?: string | null; linkedFeatureId?: string | null }
@@ -107,7 +108,7 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
     const form = event.currentTarget
     const values = new FormData(form)
     const clientId = String(values.get('clientId') ?? '').trim()
-    const clientSecret = String(values.get('clientSecret') ?? '')
+    const clientSecret = String(values.get('clientSecret') ?? '').trim()
     if (![clientId, clientSecret].every((value) => value.length > 0 && value.length <= 512 && !/[\s\p{Cc}]/u.test(value))) {
       setNotice({ text: 'Enter both values without spaces or control characters.', error: true })
       return
@@ -121,10 +122,11 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
       : 'Connect your GitHub account to view GitHub Projects boards. DEV PRISM AI cannot create, edit, or move cards on GitHub.'}</p>
     {!projectId ? <GitHubProjectPicker projects={projects} loading={projectsLoading} /> : null}
     {status.isError ? <p className="notice error" role="alert">Could not load the local GitHub setup status.</p> : null}
-    {state && !state.configured ? <p className="notice">Start with a GitHub OAuth App. You do not need to make your board public or share your GitHub password.</p> : null}
+    {state?.source === 'Local' && state.configured ? <p className="notice">OAuth credentials saved for your Windows user on this PC. After an app restart or expiry, use Connect GitHub; no need to enter them again. Another PC needs its own setup.</p> : null}
+    {state && !state.configured ? <p className="notice">This PC does not have a usable saved OAuth client. Set up the GitHub OAuth App credentials once; never enter your GitHub password here.</p> : null}
     <div className="button-row">
       {state?.canEdit ? <button type="button" className="button button-secondary" disabled={busy}
-        aria-expanded={showSetup} aria-controls={setupId} onClick={() => setShowSetup(!showSetup)}>{state.configured ? 'Manage GitHub credentials' : 'Set up GitHub sign-in'}</button> : null}
+        aria-expanded={showSetup} aria-controls={setupId} onClick={() => setShowSetup(!showSetup)}>{state.configured ? 'Edit GitHub credentials' : 'Set up GitHub sign-in'}</button> : null}
       {!connected ? <button type="button" className="button button-primary" disabled={busy || status.isError || !state?.configured}
         onClick={() => { setNotice(undefined); connection.mutate('connect') }}>Connect GitHub</button> : null}
       {connected ? <button type="button" className="button button-secondary" disabled={busy}
@@ -140,11 +142,11 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
           <li>On GitHub, open <a href="https://github.com/settings/applications/new" target="_blank" rel="noopener noreferrer">New OAuth App</a> and name it DevPrism Local.</li>
           <li>Set the Homepage URL to <code>https://localhost:5081</code>.</li>
           <li>Set the Authorization callback URL to <code>{callbackUrl}</code>.</li>
-          <li>Register the app, generate a client secret, then enter the Client ID and Client Secret here. The secret is stored on this PC and is not shown again.</li>
+          <li>Register the app, generate a client secret, then enter the Client ID and Client Secret here. For rotation, generate a replacement at GitHub, save it here, reconnect and revoke the old secret at GitHub.</li>
         </ol>
         <form onSubmit={save} method="post" autoComplete="off" aria-label="GitHub OAuth credentials">
           <div className="form-field"><label htmlFor={`${setupId}-client`}>Client ID</label><input id={`${setupId}-client`} name="clientId" required maxLength={512} autoComplete="off" spellCheck={false} disabled={busy} /></div>
-          <div className="form-field"><label htmlFor={`${setupId}-secret`}>Client Secret</label><input id={`${setupId}-secret`} name="clientSecret" type="password" required maxLength={512} autoComplete="new-password" disabled={busy} /></div>
+          <div className="form-field"><label htmlFor={`${setupId}-secret`}>Client Secret</label><input id={`${setupId}-secret`} name="clientSecret" className="masked-credential" type={credentialInputType()} required maxLength={520} autoComplete="off" autoCapitalize="off" spellCheck={false} disabled={busy} /></div>
           <div className="button-row">
             <button type="submit" className="button button-primary" disabled={busy}>Save credentials</button>
             {state.source === 'Local' || state.source === 'Unreadable' ? <button type="button" className="button button-secondary" disabled={busy}

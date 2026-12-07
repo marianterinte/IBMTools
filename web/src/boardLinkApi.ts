@@ -1,8 +1,10 @@
 // Spec: 05_DATA_MODEL and 06_CONNECTORS_AND_SYNC. Local provenance API, no tracker mutation.
+import type { FeatureKind } from './featureRegistry'
+
 export const featureLinksKey = (projectId: string, featureId: string) => ['project', projectId, 'features', 'board-links', featureId] as const
 
 /** Posts an exact local target and an opaque, short-lived card observation. */
-export async function saveBoardLink(projectId: string, cardProof: string, target: { featureId: string } | { newFeature: { key: string; name: string; description: string } }): Promise<{ featureId: string }> {
+export async function saveBoardLink(projectId: string, cardProof: string, target: { featureId: string } | { newFeature: { key: string; name: string; description: string; kind?: FeatureKind | null } }): Promise<{ featureId: string }> {
   const response = await fetch(`/api/v1/projects/${projectId}/board-links`, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ cardProof, ...target }) })
   if (response.status === 400 || response.status === 409) {

@@ -2,6 +2,7 @@
 namespace DevPrism.Api.Ai;
 
 using System.Text.RegularExpressions;
+using DevPrism.Api.Features;
 using DevPrism.Api.Local;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -42,32 +43,74 @@ internal static partial class ProjectChatEndpoints
     private static async Task<(Reply? Reply, IResult? Error)> Evaluate(Guid projectId, string? intent, string text,
         DevPrismDbContext db, CancellationToken ct) => intent switch
     {
-        "search" when text.Length <= 120 => (await Search(projectId, text, db, ct), null),
-        "search" => (null, Invalid("text", "Enter a name or key of at most 120 characters.")),
+        "search" when text.Length <= 120 => (await Search(projectId, new(text, null), db, ct), null),
+        "search" => (null, Invalid("text", "Enter a search term of at most 120 characters.")),
         "draft-feature" => Draft(text),
+        "auto" => await RouteMessage(projectId, text, db, ct),
         "model" or IbmDraftIntent => (null, Results.Problem(statusCode: 409, title: "Choose Draft a feature with IBM in a saved project chat session")),
         _ => (null, Invalid("intent", "Choose a supported chat action.")),
     };
 
-    /// <summary>Returns existing references from only this project; only name and key are searched.</summary>
-    private static async Task<Reply> Search(Guid projectId, string query, DevPrismDbContext db, CancellationToken ct)
+    /// <summary>Routes supported local requests deterministically. Unknown language cannot trigger a provider call.</summary>
+    private static async Task<(Reply? Reply, IResult? Error)> RouteMessage(Guid projectId, string text, DevPrismDbContext db, CancellationToken ct)
     {
-        var term = query.ToLowerInvariant();
-        var matches = await db.Features.AsNoTracking().Where(row => row.ProjectId == projectId
-                && (row.Key.Contains(term) || row.Name.ToLower().Contains(term)))
-            .OrderBy(row => row.Key).Select(row => new Match(row.Id, row.Key, row.Name)).Take(MaxMatches + 1).ToArrayAsync(ct);
-        return new("LocalSearch", matches.Take(MaxMatches).ToArray(), matches.Length > MaxMatches, null);
+        // Match Romanian and English command words without changing the case or spelling of criteria and draft content.
+        var normalized = text.ToLowerInvariant().Replace('ă', 'a').Replace('â', 'a').Replace('î', 'i')
+            .Replace('ș', 's').Replace('ş', 's').Replace('ț', 't').Replace('ţ', 't');
+        var draft = DraftIntent().Match(normalized);
+        if (draft.Success && draft.Length < text.Length)
+            return Draft(text[draft.Length..].Trim(), Kind(draft.Groups[1].Value) ?? FeatureRecord.Feature);
+        var list = ListIntent().Match(normalized);
+        if (list.Success)
+        {
+            var tail = text[list.Length..].Trim().TrimEnd('?', '.', '!').Trim();
+            var criterion = Criterion().Match(tail);
+            var term = criterion.Success ? criterion.Groups[1].Value.Trim() : "";
+            if (tail.Length == 0 || AllItems().IsMatch(tail) || criterion.Success && term.Length is > 0 and <= 120)
+                return (await Search(projectId, new(term, Kind(list.Groups[1].Value)), db, ct), null);
+        }
+        var hint = ExternalIntent().IsMatch(normalized)
+            ? "This chat cannot publish to GitHub or implement repository changes. Ask to list local items or prepare a local draft."
+            : "Try “list all features”, “arată-mi user stories despre rating”, or “create user story: Half-star ratings”. Search matches text in the name, key or description.";
+        return (new("Clarify", [], false, null, Guidance: hint), null);
     }
 
+    /// <summary>Returns a small saved snapshot and typed criteria for opening additional pages from the same registry.</summary>
+    private static async Task<Reply> Search(Guid projectId, RegistryFilter filter, DevPrismDbContext db, CancellationToken ct)
+    {
+        var page = await FeatureEndpoints.SearchRegistry(db, projectId, filter.Search, filter.Kind, null, MaxMatches, ct);
+        var matches = page.Items.Select(row => new Match(row.Id, row.Key, row.Name, row.Kind)).ToArray();
+        return new("LocalSearch", matches, page.Truncated, null, Filter: filter);
+    }
+
+    private static string? Kind(string value) => value.StartsWith("user stor", StringComparison.Ordinal) ? FeatureRecord.UserStory
+        : value.StartsWith("feature", StringComparison.Ordinal) || value.StartsWith("functionalitat", StringComparison.Ordinal) ? FeatureRecord.Feature : null;
+
+    [GeneratedRegex(@"^(?:list|show(?: me)?|find|search for|da-mi|arata-mi|afiseaza|listeaza|gaseste(?:-mi)?|cauta)(?:\s+(?:the|all|my|toate|toti|lista|de))*\s+(feature-uri|features?|functionalitat(?:ile|i)|user stor(?:y|ies)|work items?|items|elemente(?:le)?)\b", RegexOptions.NonBacktracking)]
+    private static partial Regex ListIntent();
+
+    [GeneratedRegex(@"^(?:create|draft|add|new|creaza|creeaza|adauga|vreau)(?:\s+(?:a|an|new|un|o|nou|noua))*\s+(feature|functionalitate|user story)\s*:\s*", RegexOptions.NonBacktracking)]
+    private static partial Regex DraftIntent();
+
+    [GeneratedRegex(@"^(?:about|matching|with|containing|named|despre|cu|care contin|pe tema|:)[ \t]+(.+)$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    private static partial Regex Criterion();
+
+    [GeneratedRegex(@"^(?:all(?: of them)?|toate|toti)$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    private static partial Regex AllItems();
+
+    [GeneratedRegex(@"\b(?:github|branch|pull request|publish|publica|implementeaza|implement it|push)\b", RegexOptions.NonBacktracking)]
+    private static partial Regex ExternalIntent();
+
     /// <summary>Turns explicit title/details into a draft. It adds neither acceptance criteria nor external actions.</summary>
-    private static (Reply? Reply, IResult? Error) Draft(string text)
+    private static (Reply? Reply, IResult? Error) Draft(string text, string kind = FeatureRecord.Feature)
     {
         var separator = text.IndexOf('\n');
         var name = (separator < 0 ? text : text[..separator]).Trim();
         var details = separator < 0 ? string.Empty : text[(separator + 1)..].Trim();
         if (name.Length is 0 or > 160 || name.Any(char.IsControl) || details.Length > 2000)
             return (null, Invalid("text", "Use a title of 1–160 characters on the first line and up to 2000 characters of details."));
-        return (new Reply("LocalDraft", [], false, new FeatureDraft(FeatureKey(name), name, details)), null);
+        var key = FeatureKey(name);
+        return (new Reply("LocalDraft", [], false, new FeatureDraft(key, name, details, kind)), null);
     }
 
     /// <summary>Derives an editable ASCII key from the title, never asking a model for an internal identifier.</summary>
@@ -84,8 +127,10 @@ internal static partial class ProjectChatEndpoints
     private static IResult Unavailable() => Results.Problem(statusCode: 503, title: "Local project data is unavailable");
 
     internal sealed record Message(string? Intent, string? Text);
-    internal sealed record Match(Guid Id, string Key, string Name);
-    internal sealed record FeatureDraft(string Key, string Name, string Description);
+    internal sealed record Match(Guid Id, string Key, string Name, string? Kind = null);
+    internal sealed record FeatureDraft(string Key, string Name, string Description, string? Kind = null);
+    internal sealed record RegistryFilter(string Search, string? Kind);
     internal sealed record ModelUsage(string ModelId, long? ElapsedMs, int? InputTokens, int? OutputTokens);
-    internal sealed record Reply(string Origin, Match[] Matches, bool Truncated, FeatureDraft? Draft, ModelUsage? Model = null);
+    internal sealed record Reply(string Origin, Match[] Matches, bool Truncated, FeatureDraft? Draft, ModelUsage? Model = null,
+        RegistryFilter? Filter = null, string? Guidance = null);
 }

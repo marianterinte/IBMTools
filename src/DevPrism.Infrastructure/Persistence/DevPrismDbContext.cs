@@ -178,12 +178,13 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
     private static void ConfigureFeatures(ModelBuilder modelBuilder)
     {
         var feature = modelBuilder.Entity<FeatureRecord>();
-        feature.ToTable("features");
+        feature.ToTable("features", table => table.HasCheckConstraint("ck_features_kind", "kind IN ('feature', 'user-story')"));
         feature.HasKey(row => row.Id);
         feature.HasAlternateKey(row => new { row.ProjectId, row.Id });
         feature.Property(row => row.Id).HasColumnName("id");
         feature.Property(row => row.ProjectId).HasColumnName("project_id");
         feature.Property(row => row.Key).HasColumnName("key").HasMaxLength(80);
+        feature.Property(row => row.Kind).HasColumnName("kind").HasMaxLength(16).HasDefaultValue(FeatureRecord.Feature);
         feature.Property(row => row.Name).HasColumnName("name").HasMaxLength(160);
         feature.Property(row => row.Description).HasColumnName("description").HasMaxLength(2000);
         feature.Property(row => row.CreatedAt).HasColumnName("created_at");

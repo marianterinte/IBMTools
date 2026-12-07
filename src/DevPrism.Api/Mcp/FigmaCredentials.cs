@@ -8,8 +8,15 @@ using System.Text.Json;
 internal sealed class FigmaCredentials(IConfiguration configuration)
     : LocalOAuthCredentials(configuration, "Figma", "figma-mcp-client.dpapi");
 
-internal sealed class GitHubCredentials(IConfiguration configuration)
-    : LocalOAuthCredentials(configuration, "GitHub", "github-mcp-client.dpapi");
+internal sealed class GitHubCredentials : LocalOAuthCredentials
+{
+    public GitHubCredentials(IConfiguration configuration)
+        : this(configuration, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)) { }
+
+    /// <summary>Allows a persistence check with synthetic credentials in an isolated directory.</summary>
+    internal GitHubCredentials(IConfiguration configuration, string localApplicationData)
+        : base(configuration, "GitHub", "github-mcp-client.dpapi", localApplicationData) { }
+}
 
 internal abstract class LocalOAuthCredentials
 {
@@ -19,8 +26,11 @@ internal abstract class LocalOAuthCredentials
     private Snapshot snapshot = new(null, false);
 
     protected LocalOAuthCredentials(IConfiguration configuration, string provider, string file)
+        : this(configuration, provider, file, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)) { }
+
+    /// <summary>Reads existing protected state once; environment configuration takes precedence.</summary>
+    protected LocalOAuthCredentials(IConfiguration configuration, string provider, string file, string localApplicationData)
     {
-        var localApplicationData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var id = configuration[$"Mcp:{provider}:ClientId"];
         var secret = configuration[$"Mcp:{provider}:ClientSecret"];
         externallyManaged = !string.IsNullOrEmpty(id) || !string.IsNullOrEmpty(secret);

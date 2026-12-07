@@ -6,6 +6,7 @@ import { githubAuthMessages, githubCardStatus, useGitHubStatus } from './githubP
 import { McpProviderIcon, type McpCardId } from './McpProviderIcon'
 import { ProviderSourceLinks } from './ProviderConnections'
 import { Badge, Icon, type ProjectOption } from './WorkspaceUi'
+import { credentialInputType } from './credentialInput'
 
 export type McpProvider = 'AzureDevOpsBoards' | 'Figma'
 type Profile = {
@@ -259,7 +260,7 @@ function FigmaCredentialSetup({ working, setWorking, onUpdated }: {
       </div>
       <div className="form-field">
         <label htmlFor={`${id}-secret`}>Client Secret</label>
-        <input id={`${id}-secret`} name="clientSecret" type="password" autoComplete="new-password" maxLength={512} required disabled={working} />
+        <input id={`${id}-secret`} name="clientSecret" className="masked-credential" type={credentialInputType()} autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={512} required disabled={working} />
       </div>
       <div className="button-row">
         <button type="submit" className="button button-primary" disabled={working}>Save credentials</button>
