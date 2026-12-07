@@ -79,6 +79,9 @@ internal static class DecisionEndpoints
         {
             if (!await OwnsFeature(db, projectId, featureId, ct)) return Results.NotFound();
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            // Serialize policy activation with execution of reviewed project plans.
+            if (await db.Database.SqlQuery<Guid>($"SELECT id FROM projects WHERE id = {projectId} FOR UPDATE").ToArrayAsync(ct) is not [_])
+                return Results.NotFound();
             var revisions = db.Decisions.Where(row => row.ProjectId == projectId && row.FeatureId == featureId);
             var draft = await revisions.SingleOrDefaultAsync(row => row.Id == versionId, ct);
             if (draft is null) return Results.NotFound();

@@ -22,6 +22,48 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ChatPlanReceiptRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<Guid>("SessionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("session_id");
+
+                    b.Property<Guid>("PlanVersion")
+                        .HasColumnType("uuid")
+                        .HasColumnName("plan_version");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("FeatureId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("feature_id");
+
+                    b.Property<string>("FeatureName")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)")
+                        .HasColumnName("feature_name");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("plan_id");
+
+                    b.HasKey("ProjectId", "SessionId", "PlanVersion");
+
+                    b.HasIndex("ProjectId", "FeatureId");
+
+                    b.HasIndex("ProjectId", "SessionId", "PlanId")
+                        .IsUnique();
+
+                    b.ToTable("chat_plan_receipts", (string)null);
+                });
+
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ConnectionRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -514,6 +556,22 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_sync_runs_version", "connection_version > 0");
                         });
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ChatPlanReceiptRecord", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.FeatureRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "FeatureId")
+                        .HasPrincipalKey("ProjectId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DevPrism.Infrastructure.Persistence.ProjectChatTurnRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "SessionId", "PlanVersion")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ConnectionRecord", b =>

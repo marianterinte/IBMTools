@@ -47,7 +47,7 @@ internal static partial class ProjectChatEndpoints
         "search" => (null, Invalid("text", "Enter a search term of at most 120 characters.")),
         "draft-feature" => Draft(text),
         "auto" => await RouteMessage(projectId, text, db, ct),
-        "model" or IbmDraftIntent => (null, Results.Problem(statusCode: 409, title: "Choose Draft a feature with IBM in a saved project chat session")),
+        "model" or IbmDraftIntent or PlanIntent => (null, Results.Problem(statusCode: 409, title: "Enable IBM AI in a saved project chat session first")),
         _ => (null, Invalid("intent", "Choose a supported chat action.")),
     };
 
@@ -55,25 +55,41 @@ internal static partial class ProjectChatEndpoints
     private static async Task<(Reply? Reply, IResult? Error)> RouteMessage(Guid projectId, string text, DevPrismDbContext db, CancellationToken ct)
     {
         // Match Romanian and English command words without changing the case or spelling of criteria and draft content.
-        var normalized = text.ToLowerInvariant().Replace('ă', 'a').Replace('â', 'a').Replace('î', 'i')
-            .Replace('ș', 's').Replace('ş', 's').Replace('ț', 't').Replace('ţ', 't');
+        var normalized = NormalizeChat(text);
         var draft = DraftIntent().Match(normalized);
         if (draft.Success && draft.Length < text.Length)
-            return Draft(text[draft.Length..].Trim(), Kind(draft.Groups[1].Value) ?? FeatureRecord.Feature);
-        var list = ListIntent().Match(normalized);
-        if (list.Success)
         {
-            var tail = text[list.Length..].Trim().TrimEnd('?', '.', '!').Trim();
-            var criterion = Criterion().Match(tail);
-            var term = criterion.Success ? criterion.Groups[1].Value.Trim() : "";
-            if (tail.Length == 0 || AllItems().IsMatch(tail) || criterion.Success && term.Length is > 0 and <= 120)
-                return (await Search(projectId, new(term, Kind(list.Groups[1].Value)), db, ct), null);
+            var remainder = text[draft.Length..].Trim();
+            var kind = Kind(draft.Groups[1].Value) ?? FeatureRecord.Feature;
+            // Treat a separate instruction about GitHub or code as a destination request, not acceptance criteria.
+            var lineEnd = remainder.IndexOf('\n');
+            if (lineEnd >= 0 && ActionRequest().IsMatch(remainder[(lineEnd + 1)..].TrimStart()))
+                return Draft(remainder[..lineEnd].Trim().TrimEnd('?', '!'), kind);
+            return Draft(remainder, kind);
         }
-        var hint = ExternalIntent().IsMatch(normalized)
-            ? "This chat cannot publish to GitHub or implement repository changes. Ask to list local items or prepare a local draft."
-            : "Try “list all features”, “arată-mi user stories despre rating”, or “create user story: Half-star ratings”. Search matches text in the name, key or description.";
-        return (new("Clarify", [], false, null, Guidance: hint), null);
+        if (SearchFilter(text, normalized) is { } filter)
+            return (await Search(projectId, filter, db, ct), null);
+        var external = ExternalIntent().IsMatch(normalized);
+        var hint = external
+            ? "I need a work item title to prepare an execution plan. GitHub publishing and automatic code changes are unavailable in this workspace."
+            : "I couldn't match a local search or draft command. Try “arată-mi user stories despre rating” or enable IBM AI in this conversation to discuss a change in your own words.";
+        return (new("Clarify", [], false, null, Guidance: hint, OfferIbmDraft: !external), null);
     }
+
+    /// <summary>Recognizes only complete local search requests, so conversational planning can keep other text intact.</summary>
+    private static RegistryFilter? SearchFilter(string text, string? normalized = null)
+    {
+        var list = ListIntent().Match(normalized ?? NormalizeChat(text));
+        if (!list.Success) return null;
+        var tail = text[list.Length..].Trim().TrimEnd('?', '.', '!').Trim();
+        var criterion = Criterion().Match(tail);
+        var term = criterion.Success ? criterion.Groups[1].Value.Trim() : "";
+        return tail.Length == 0 || AllItems().IsMatch(tail) || criterion.Success && term.Length is > 0 and <= 120
+            ? new(term, Kind(list.Groups[1].Value)) : null;
+    }
+
+    private static string NormalizeChat(string text) => text.ToLowerInvariant().Replace('ă', 'a').Replace('â', 'a').Replace('î', 'i')
+        .Replace('ș', 's').Replace('ş', 's').Replace('ț', 't').Replace('ţ', 't');
 
     /// <summary>Returns a small saved snapshot and typed criteria for opening additional pages from the same registry.</summary>
     private static async Task<Reply> Search(Guid projectId, RegistryFilter filter, DevPrismDbContext db, CancellationToken ct)
@@ -89,7 +105,7 @@ internal static partial class ProjectChatEndpoints
     [GeneratedRegex(@"^(?:list|show(?: me)?|find|search for|da-mi|arata-mi|afiseaza|listeaza|gaseste(?:-mi)?|cauta)(?:\s+(?:the|all|my|toate|toti|lista|de))*\s+(feature-uri|features?|functionalitat(?:ile|i)|user stor(?:y|ies)|work items?|items|elemente(?:le)?)\b", RegexOptions.NonBacktracking)]
     private static partial Regex ListIntent();
 
-    [GeneratedRegex(@"^(?:create|draft|add|new|creaza|creeaza|adauga|vreau)(?:\s+(?:a|an|new|un|o|nou|noua))*\s+(feature|functionalitate|user story)\s*:\s*", RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"^(?:(?:hei|salut|hey|hi)[,\s]+)?(?:(?:poti\s+sa\s+(?:imi\s+)?|can\s+you\s+))?(?:create|draft|add|new|make|fac[iă]|fa(?:-mi)?|creaza|creeaza|adauga|vreau)(?:[ \t]+(?:a|an|new|un|o|nou|noua))*[ \t]+(feature|functionalitate|user story)\b(?:[ \t]*:[ \t]*|[ \t]+(?:named|called|numit[ae]?|denumit[ae]?)\b(?:[ \t]*:[ \t]*|[ \t]+))", RegexOptions.NonBacktracking)]
     private static partial Regex DraftIntent();
 
     [GeneratedRegex(@"^(?:about|matching|with|containing|named|despre|cu|care contin|pe tema|:)[ \t]+(.+)$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
@@ -98,8 +114,11 @@ internal static partial class ProjectChatEndpoints
     [GeneratedRegex(@"^(?:all(?: of them)?|toate|toti)$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex AllItems();
 
-    [GeneratedRegex(@"\b(?:github|branch|pull request|publish|publica|implementeaza|implement it|push)\b", RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"\b(?:github|cline|branch|pull request|publish|publica|implementeaza|implementezi|implement it|push)\b", RegexOptions.NonBacktracking)]
     private static partial Regex ExternalIntent();
+
+    [GeneratedRegex(@"^(?:si[ \t]+|and[ \t]+)?(?:implementezi|implementeaza|implement|publish|publica|push)\b[^\r\n]*(?:\bgithub\b|\bcline\b|\bcode\b|\bcod\b|\bbranch\b)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+    private static partial Regex ActionRequest();
 
     /// <summary>Turns explicit title/details into a draft. It adds neither acceptance criteria nor external actions.</summary>
     private static (Reply? Reply, IResult? Error) Draft(string text, string kind = FeatureRecord.Feature)
@@ -132,5 +151,6 @@ internal static partial class ProjectChatEndpoints
     internal sealed record RegistryFilter(string Search, string? Kind);
     internal sealed record ModelUsage(string ModelId, long? ElapsedMs, int? InputTokens, int? OutputTokens);
     internal sealed record Reply(string Origin, Match[] Matches, bool Truncated, FeatureDraft? Draft, ModelUsage? Model = null,
-        RegistryFilter? Filter = null, string? Guidance = null);
+        RegistryFilter? Filter = null, string? Guidance = null, bool OfferIbmDraft = false,
+        PlanRevision? Plan = null, string? PlanningKind = null, PlanningSource[]? Context = null, bool ContextLimited = false);
 }

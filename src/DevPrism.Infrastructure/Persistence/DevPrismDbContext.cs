@@ -32,6 +32,7 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
     /// <summary>Returns durable sessions and their turns; API callers must check project ownership.</summary>
     public DbSet<ProjectChatSessionRecord> ChatSessions => Set<ProjectChatSessionRecord>();
     public DbSet<ProjectChatTurnRecord> ChatTurns => Set<ProjectChatTurnRecord>();
+    public DbSet<ChatPlanReceiptRecord> ChatPlanReceipts => Set<ChatPlanReceiptRecord>();
 
     /// <summary>Defines stable IDs, provider scope keys, and optimistic concurrency.</summary>
     /// <param name="modelBuilder">The EF Core schema builder.</param>
@@ -121,6 +122,22 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         turn.HasIndex(row => new { row.ProjectId, row.SessionId, row.Position }).IsUnique();
         turn.HasOne<ProjectChatSessionRecord>().WithMany().HasForeignKey(row => new { row.ProjectId, Id = row.SessionId })
             .OnDelete(DeleteBehavior.Cascade);
+
+        var receipt = modelBuilder.Entity<ChatPlanReceiptRecord>();
+        receipt.ToTable("chat_plan_receipts");
+        receipt.HasKey(row => new { row.ProjectId, row.SessionId, row.PlanVersion });
+        receipt.Property(row => row.ProjectId).HasColumnName("project_id");
+        receipt.Property(row => row.SessionId).HasColumnName("session_id");
+        receipt.Property(row => row.PlanId).HasColumnName("plan_id");
+        receipt.Property(row => row.PlanVersion).HasColumnName("plan_version");
+        receipt.Property(row => row.FeatureId).HasColumnName("feature_id");
+        receipt.Property(row => row.FeatureName).HasColumnName("feature_name").HasMaxLength(160);
+        receipt.Property(row => row.CreatedAt).HasColumnName("created_at");
+        receipt.HasIndex(row => new { row.ProjectId, row.SessionId, row.PlanId }).IsUnique();
+        receipt.HasOne<ProjectChatTurnRecord>().WithMany().HasForeignKey(row => new { row.ProjectId, row.SessionId, Id = row.PlanVersion })
+            .OnDelete(DeleteBehavior.Cascade);
+        receipt.HasOne<FeatureRecord>().WithMany().HasForeignKey(row => new { row.ProjectId, row.FeatureId })
+            .HasPrincipalKey(row => new { row.ProjectId, row.Id }).OnDelete(DeleteBehavior.Restrict);
     }
 
     /// <summary>Keeps one feature per external card within the same configured source, with scoped references on both ends.</summary>

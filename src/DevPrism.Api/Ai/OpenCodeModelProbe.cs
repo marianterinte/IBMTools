@@ -1,5 +1,5 @@
 // Spec: 09_CHAT_AND_ACTIONS, 12_SECURITY_AND_OPERATIONS and SP-01 in 16_TECH_VALIDATION_AND_REFERENCES.
-// IBM Coding Agents OpenCode transport for catalog, synthetic tests and opt-in feature drafting.
+// IBM Coding Agents OpenCode transport for synthetic tests and opt-in software planning.
 namespace DevPrism.Api.Ai;
 
 using System.Diagnostics;
@@ -13,9 +13,7 @@ internal sealed partial class OpenCodeModelProbe : IDisposable
 {
     internal const string Marker = "PRISM_IBM_TEST_OK";
     private const int MaxResponseBytes = 128 * 1024;
-    private const int MaxModelIds = 256;
     private static readonly Uri ChatEndpoint = new("https://api.servicesessentials.ibm.com/v1/chat/completions");
-    private static readonly Uri CatalogEndpoint = new("https://api.servicesessentials.ibm.com/v1/models");
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(20);
     private readonly HttpClient http;
     private int running;
@@ -61,28 +59,6 @@ internal sealed partial class OpenCodeModelProbe : IDisposable
                 InputTokens: Tokens(usage, "prompt_tokens"), OutputTokens: Tokens(usage, "completion_tokens"));
         }, ct);
         return (result.Value ?? new Observation(result.Failure)) with { ElapsedMs = result.ElapsedMs };
-    }
-
-    /// <summary>Checks catalog access without sending a model, prompt, or project data. Does not modify local settings.</summary>
-    internal async Task<CatalogObservation> Discover(IbmProfiles.Profile profile, string? client, string? draftKey, CancellationToken ct)
-    {
-        var state = profile.PrepareCatalog(client, draftKey, out var key);
-        if (key is null) return new(state, [], false);
-        using var request = new HttpRequestMessage(HttpMethod.Get, CatalogEndpoint);
-        var result = await Send(request, key, root => ParseCatalog(root, key), ct);
-        return result.Value ?? new(result.Failure, [], false);
-    }
-
-    /// <summary>Only emits usable, unique IDs; ignores metadata and rejects IDs containing the submitted key.</summary>
-    private static CatalogObservation ParseCatalog(JsonElement root, string key)
-    {
-        if (!Property(root, "data", out var rows) || rows.ValueKind != JsonValueKind.Array)
-            return new(TestState.InvalidResponse, [], false);
-        var ids = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var row in rows.EnumerateArray())
-            if (Property(row, "id", out var id) && id.ValueKind == JsonValueKind.String && id.GetString() is { } value
-                && IbmProfiles.ValidModel(value) && !value.Contains(key, StringComparison.Ordinal)) ids.Add(value);
-        return new(ids.Count == 0 ? TestState.NoModels : TestState.Succeeded, ids.Take(MaxModelIds).ToArray(), ids.Count > MaxModelIds);
     }
 
     /// <summary>Uses one shared slot, timeout and response limit; never exposes an upstream error body.</summary>
@@ -138,13 +114,12 @@ internal sealed partial class OpenCodeModelProbe : IDisposable
 
     internal enum TestState
     {
-        ContractUnverified, StorageUnreadable, KeyRequired, ModelRequired, Ready, Busy, InvalidKey, ReplacementRequired, NoModels,
+        ContractUnverified, StorageUnreadable, KeyRequired, ModelRequired, Ready, Busy,
         Succeeded, MarkerMismatch, AuthenticationRejected, AccessDenied, RateLimited, RequestRejected,
         ProviderUnavailable, InvalidResponse, NoAssistantText, TransportFailed, TimedOut,
-        SensitiveInput, NoFeatureDraft, InvalidDraft,
+        SensitiveInput, NoFeatureDraft, InvalidDraft, ModelChanged,
     }
 
     internal sealed record Observation(TestState State, long? ElapsedMs = null, int? InputTokens = null, int? OutputTokens = null);
-    internal sealed record CatalogObservation(TestState State, string[] ModelIds, bool Truncated);
     private sealed record Exchange<T>(T? Value, TestState Failure, long? ElapsedMs) where T : class;
 }

@@ -23,6 +23,9 @@ internal static partial class ProjectChatEndpoints
         sessions.MapPost("/{sessionId:guid}/messages", SaveTurn).Produces<Turn>().Produces(404)
             .ProducesValidationProblem().ProducesProblem(409).ProducesProblem(422).ProducesProblem(429)
             .ProducesProblem(502).ProducesProblem(503).ProducesProblem(504);
+        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/execute", ExecutePlan)
+            .Produces<PlanReceipt>(201).Produces<PlanReceipt>().Produces(404)
+            .ProducesValidationProblem().ProducesProblem(409).ProducesProblem(503);
     }
 
     /// <summary>Lists session metadata, newest activity first, without loading transcripts or contacting a provider.</summary>
@@ -59,7 +62,9 @@ internal static partial class ProjectChatEndpoints
             if (session is null) return Results.NotFound();
             var rows = await db.ChatTurns.AsNoTracking().Where(row => row.ProjectId == projectId && row.SessionId == sessionId)
                 .OrderBy(row => row.Position).Take(MaxTurns).ToArrayAsync(ct);
-            return Results.Ok(new History(Summary(session), rows.Select(ToTurn).ToArray()));
+            var receipts = await db.ChatPlanReceipts.AsNoTracking().Where(row => row.ProjectId == projectId && row.SessionId == sessionId)
+                .OrderBy(row => row.CreatedAt).Take(MaxTurns).ToArrayAsync(ct);
+            return Results.Ok(new History(Summary(session), rows.Select(ToTurn).ToArray(), receipts.Select(Receipt).ToArray()));
         });
 
     /// <summary>Deletes exactly one scoped transcript. Does not undo any separately saved feature.</summary>
@@ -76,6 +81,15 @@ internal static partial class ProjectChatEndpoints
             var text = input.Text?.Trim();
             if (input.RequestId == Guid.Empty) return Invalid("requestId", "Supply a message ID.");
             if (text is not { Length: > 0 and <= 2200 } || text.Contains('\0')) return Invalid("text", "Enter a message of at most 2200 characters.");
+            if (input.Intent == PlanIntent)
+            {
+                if (input.AllowIbm != true) return Invalid("allowIbm", "Enable IBM planning for this conversation before sending context.");
+                if (SearchFilter(text) is { } filter)
+                    return await PersistTurn(projectId, sessionId, input, text, db, clock, await Search(projectId, filter, db, ct), ct);
+                if (input.ExpectedModel is not { Length: > 0 and <= 160 } model)
+                    return Invalid("expectedModel", "Enable planning for the displayed OpenCode model before sending this message.");
+                return await SavePlanningTurn(projectId, sessionId, input, model, text, db, profiles, probe, clock, ct);
+            }
             if (input.Intent == IbmDraftIntent)
             {
                 if (input.AllowIbm != true) return Invalid("allowIbm", "Approve sending this message to IBM before drafting.");
@@ -86,7 +100,7 @@ internal static partial class ProjectChatEndpoints
 
     /// <summary>Serializes writes to a session. A prepared IBM reply is never fetched while holding a database lock.</summary>
     private static async Task<IResult> PersistTurn(Guid projectId, Guid sessionId, PostTurn input, string text,
-        DevPrismDbContext db, TimeProvider clock, Reply? preparedReply, CancellationToken ct)
+        DevPrismDbContext db, TimeProvider clock, Reply? preparedReply, CancellationToken ct, int? expectedTurnCount = null)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         // Serialize only turns in this session; different projects or sessions do not block each other.
@@ -94,6 +108,10 @@ internal static partial class ProjectChatEndpoints
         if (sessions is not [var session]) return Results.NotFound();
         if (await Replay(projectId, sessionId, input, text, db, ct) is { } replay) return replay;
         if (session.TurnCount >= MaxTurns) return SessionFull();
+        if (expectedTurnCount is int expected && expected != session.TurnCount)
+            return Conflict("The conversation changed during planning. Read the new messages and retry.");
+        if (preparedReply?.Plan is { } plan && await db.ChatPlanReceipts.AsNoTracking().AnyAsync(row => row.ProjectId == projectId
+            && row.SessionId == sessionId && row.PlanId == plan.Id, ct)) return Conflict("The previous plan was just executed. Send a new request.");
         if (preparedReply is null)
         {
             var result = await Evaluate(projectId, input.Intent, text, db, ct);
@@ -148,9 +166,9 @@ internal static partial class ProjectChatEndpoints
     private static Turn ToTurn(ProjectChatTurnRecord row) => new(row.Id, row.Text, row.CreatedAt, JsonSerializer.Deserialize<Reply>(row.ReplyJson)!);
     private static IResult Conflict(string title) => Results.Problem(statusCode: 409, title: title);
 
-    internal sealed record PostTurn(Guid RequestId, string? Intent, string? Text, bool? AllowIbm = null);
+    internal sealed record PostTurn(Guid RequestId, string? Intent, string? Text, bool? AllowIbm = null, string? ExpectedModel = null);
     internal sealed record Session(Guid Id, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int TurnCount);
     internal sealed record Sessions(Session[] Items);
     internal sealed record Turn(Guid Id, string Text, DateTimeOffset CreatedAt, Reply Reply);
-    internal sealed record History(Session Session, Turn[] Turns);
+    internal sealed record History(Session Session, Turn[] Turns, PlanReceipt[] Receipts);
 }

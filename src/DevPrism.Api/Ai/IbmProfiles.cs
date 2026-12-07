@@ -71,27 +71,6 @@ internal sealed partial class IbmProfiles
             return status;
         }
 
-        /// <summary>Uses the unsaved key for discovery, or reads the saved OpenCode key without changing the profile.</summary>
-        internal TestState PrepareCatalog(string? client, string? draftKey, out string? apiKey)
-        {
-            apiKey = null;
-            if (id != CodingAgents || client != OpenCode) return TestState.ContractUnverified;
-            var current = Volatile.Read(ref snapshot);
-            if (draftKey is not null)
-            {
-                draftKey = draftKey.Trim();
-                if (!ValidKey(draftKey)) return TestState.InvalidKey;
-                if (current.Value is { ApiKey: { } previous } && current.Value.Client != OpenCode && previous == draftKey)
-                    return TestState.ReplacementRequired;
-                apiKey = draftKey;
-                return TestState.Ready;
-            }
-            if (current.Unreadable) return TestState.StorageUnreadable;
-            if (current.Value?.Client != OpenCode || current.Value.ApiKey is null) return TestState.KeyRequired;
-            apiKey = current.Value.ApiKey;
-            return TestState.Ready;
-        }
-
         /// <summary>Only the OpenCode registration has evidence for this bearer-token text contract.</summary>
         private TestState TestAvailability(Snapshot current)
         {

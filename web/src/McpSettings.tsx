@@ -128,7 +128,7 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
     const profile = profiles.data?.find((entry) => entry.provider === card.id)
     const status: CardStatus = card.id === 'FigmaDesktop' ? desktopCardStatus(desktop)
       : card.id === 'GitHubProjects' ? githubCardStatus(github)
-      : remoteCardStatus(profile, profiles.isPending)
+      : remoteCardStatus(profiles.isError ? undefined : profile, profiles.isPending)
     return { ...card, profile, status, detailId: `${id}-${card.id}` }
   })
   return <div className="mcp-providers">
@@ -137,6 +137,7 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
     {profiles.error ? <p className="notice error" role="alert">{profiles.error.message}</p> : null}
     <div className="mcp-provider-grid" role="group" aria-label="MCP providers">
       {cards.map((card) => <button key={card.id} className="mcp-provider-card" type="button"
+        data-connected={card.status.tone === 'good' ? true : undefined}
         aria-expanded={expanded === card.id} aria-controls={card.detailId} aria-labelledby={`${card.detailId}-label`}
         aria-describedby={`${card.detailId}-status`}
         onClick={() => setExpanded((current) => current === card.id ? null : card.id)}>

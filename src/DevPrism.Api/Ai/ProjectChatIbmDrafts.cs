@@ -42,12 +42,15 @@ internal static partial class ProjectChatEndpoints
         var (status, title) = state switch
         {
             State.Busy => (409, "An IBM request is already running. Try again when it finishes."),
-            State.ContractUnverified or State.KeyRequired or State.ModelRequired or State.StorageUnreadable =>
-                (409, "Save a usable OpenCode key and Model ID in AI settings first."),
+            State.ContractUnverified => (409, "IBM drafting requires an OpenCode profile. ICA and Cline keys are stored only."),
+            State.KeyRequired => (409, "Save the OpenCode API key in AI settings before drafting."),
+            State.ModelRequired => (409, "Save the approved OpenCode Model ID in AI settings before drafting."),
+            State.StorageUnreadable => (409, "The saved OpenCode profile could not be opened. Replace its key in AI settings."),
             State.SensitiveInput => (422, "The message appears to include a secret. Remove it before sending to IBM."),
             State.NoFeatureDraft => (422, "IBM did not identify a feature request. Describe what the application should do."),
             State.AuthenticationRejected => (422, "IBM rejected authentication. Check the OpenCode key in AI settings."),
-            State.AccessDenied or State.RequestRejected => (422, "IBM rejected the configured model or request. Check the model in AI settings."),
+            State.AccessDenied => (422, "IBM denied access to this model or registration. Check your OpenCode permissions."),
+            State.RequestRejected => (422, "IBM rejected the request. Check the approved OpenCode Model ID in AI settings."),
             State.RateLimited => (429, "IBM rate or quota limit reached. No retry was made."),
             State.TimedOut => (504, "IBM did not finish the draft in time. No retry was made."),
             State.InvalidDraft or State.InvalidResponse or State.NoAssistantText =>

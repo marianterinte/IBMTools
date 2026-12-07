@@ -254,6 +254,11 @@ form { min-width: 0; }
   box-shadow: inset 0 2px var(--accent);
   background: linear-gradient(145deg, color-mix(in srgb, var(--surface), var(--accent) 10%), var(--surface-low));
 }
+.mcp-provider-card[data-connected] {
+  border: 3px solid var(--good);
+  padding: calc(clamp(10px, 2cqi, 15px) - 2px);
+  box-shadow: 0 6px 18px rgb(8 12 23 / 12%);
+}
 .mcp-provider-card-top { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
 .mcp-provider-card strong { font-size: .9rem; font-weight: 680; line-height: 1.25; }
 .mcp-provider-caption { color: var(--muted); font-size: .76rem; }
