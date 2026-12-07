@@ -217,6 +217,9 @@ form { min-width: 0; }
 .chat-modal .conversation { padding: 0; background: transparent; box-shadow: none; border: 0; }
 .chat-modal :is(.conversation .panel-heading, .chat-project) { margin-bottom: 10px; }
 .chat-modal .chat-history { max-height: 32dvh; }
+.chat-ai-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 10px; }
+.chat-ai-status [role="status"] { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
+.chat-ai-status .secondary { margin: 4px 0 0; }
 .chat-session-actions { margin-bottom: 10px; }
 .chat-session-actions .form-field { margin: 0; flex: 1 1 16rem; min-width: 0; }
 .chat-session-actions select { width: 100%; }

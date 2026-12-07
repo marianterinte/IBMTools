@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
-import { ContextCard, CreateDialog, Icon, PageIntro, WorkspaceColumns, type ProjectOption } from './WorkspaceUi'
+import { Badge, ContextCard, CreateDialog, Icon, PageIntro, WorkspaceColumns, type ProjectOption } from './WorkspaceUi'
 import { kindLabel, registryParams, type FeatureKind, type RegistryFilter, type RegistryPage } from './featureRegistry'
 import { githubCardStatus, useGitHubStatus } from './githubProjectsApi'
 
@@ -104,13 +104,19 @@ function Conversation({ projectId }: { projectId: string }) {
   const key = ['project', projectId, 'chat', 'sessions'] as const
   const api = `/api/v1/projects/${projectId}/chat/sessions`
   const list = useQuery({ queryKey: key, queryFn: ({ signal }) => chatRequest<{ items: Session[] }>(api, { signal }), retry: false })
-  const settings = useQuery({ queryKey: ['ibm-ai-profiles'], retry: false,
+  const settings = useQuery({ queryKey: ['ibm-ai-profiles'], retry: false, networkMode: 'always',
     queryFn: ({ signal }) => chatRequest<ProfileStatus[]>('/api/v1/ai/profiles', { signal }) })
   const github = githubCardStatus(useGitHubStatus())
   const codingProfile = settings.isSuccess ? settings.data.find((profile) => profile.id === 'coding-agents') : undefined
   const ibmModel = codingProfile?.client === 'opencode' && codingProfile.testStatus === 'Ready' ? codingProfile.modelId : null
   const active = list.data?.items.find((session) => session.id === selected) ?? list.data?.items[0]
   const [sending, setSending] = useState(false)
+  const [consent, setConsent] = useState<{ sessionId: string; modelId: string }>()
+  const enabled = list.isSuccess && !!ibmModel && consent?.modelId === ibmModel && consent.sessionId === active?.id
+  // Do not restore consent automatically after changing sessions or losing the approved model.
+  if (consent && !enabled) setConsent(undefined)
+  const checkingAi = settings.isFetching || settings.isPending
+  const aiLabel = checkingAi ? 'Checking AI status…' : !ibmModel ? 'AI unavailable' : enabled ? 'AI active' : 'AI off'
 
   /** Remembers only the selected ID; session content stays in PostgreSQL. */
   function choose(sessionId: string) {
@@ -141,11 +147,22 @@ function Conversation({ projectId }: { projectId: string }) {
   })
 
   return <section className="panel conversation" aria-labelledby={`${id}-title`}>
-    <div className="panel-heading"><span className="icon-tile"><Icon name="chat" /></span><div><h2 id={`${id}-title`}>Conversation</h2>
-      <p>{ibmModel ? 'AI planning can be enabled for this conversation' : 'Local chat · no AI key needed'}</p></div></div>
+    <div className="panel-heading"><span className="icon-tile"><Icon name="chat" /></span><div><h2 id={`${id}-title`}>Conversation</h2></div></div>
+    <div className="chat-ai-status">
+      <div role="status">
+        <Badge tone={checkingAi ? 'neutral' : !ibmModel ? 'warning' : enabled ? 'good' : 'neutral'}>{aiLabel}</Badge>
+        <p className="secondary">{checkingAi ? 'Reading the saved profile locally.' : !ibmModel ? <>
+          {settings.isError ? 'Could not read the saved IBM profile. Refresh to retry.' : ibmSetupHint(codingProfile)}{' '}
+          <Link to="/settings/ai" className="text-link">AI settings</Link>
+        </> : <>OpenCode · {ibmModel}. {enabled ? 'Planning messages can be sent to IBM.' : active
+          ? 'Enable IBM AI near the message box to use planning.' : 'Open a session to enable AI planning.'}</>}</p>
+      </div>
+      <button type="button" className="button button-secondary" disabled={checkingAi || sending || change.isPending}
+        onClick={() => void settings.refetch()} title="Read the saved profile without contacting IBM">
+        <Icon name="refresh" /> Refresh AI status
+      </button>
+    </div>
     <p className="secondary">GitHub Projects: {github.label}{github.tone === 'good' ? ' (read-only)' : ''} · <Link to="/settings/mcp?provider=github" className="text-link">GitHub settings</Link></p>
-    {!ibmModel && !settings.isPending ? <p className="secondary">{settings.isError ? 'Could not read the IBM profile.' : ibmSetupHint(codingProfile)}{' '}
-      <Link to="/settings/ai" className="text-link">AI settings</Link></p> : null}
     <div className="chat-session-actions">
       {list.data?.items.length ? <div className="form-field"><label htmlFor={`${id}-session`}>Saved session</label>
         <select id={`${id}-session`} value={active?.id ?? ''} disabled={sending || change.isPending} onChange={(event) => choose(event.target.value)}>
@@ -159,7 +176,8 @@ function Conversation({ projectId }: { projectId: string }) {
     {list.error || change.error ? <p className="notice error" role="alert">{(change.error ?? list.error)?.message}</p> : null}
     {list.isSuccess && !active ? <p>Start a new session to use project chat.</p> : null}
     {active && list.isSuccess ? <SessionTranscript key={active.id} path={`${api}/${active.id}`} projectId={projectId} queryKey={[...key, active.id]}
-      listKey={key} onSending={setSending} ibmModel={ibmModel} changingSession={change.isPending} /> : null}
+      listKey={key} onSending={setSending} ibmModel={ibmModel} enabled={enabled} checkingAi={checkingAi} changingSession={change.isPending}
+      onConsentChange={(value) => setConsent(value && ibmModel ? { sessionId: active.id, modelId: ibmModel } : undefined)} /> : null}
   </section>
 }
 
@@ -176,19 +194,17 @@ function ibmSetupHint(profile?: ProfileStatus) {
 }
 
 /** Renders one scope and preserves an idempotency ID when retrying an unchanged message. */
-function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmModel, changingSession }: {
+function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmModel, enabled, onConsentChange, checkingAi, changingSession }: {
   projectId: string; path: string; queryKey: readonly string[]; listKey: readonly string[]; onSending: (value: boolean) => void; ibmModel: string | null
-  changingSession: boolean
+  enabled: boolean; onConsentChange: (value: boolean) => void; checkingAi: boolean; changingSession: boolean
 }) {
   const id = useId()
   const cache = useQueryClient()
   const [text, setText] = useState('')
-  const [consentModel, setConsentModel] = useState<string>()
   const [reviewing, setReviewing] = useState<Draft>()
   const [confirming, setConfirming] = useState<Plan>()
   const [saved, setSaved] = useState<SavedFeature>()
   const [handoff, setHandoff] = useState<'github' | 'cline'>()
-  const enabled = !!ibmModel && consentModel === ibmModel
   const requestId = useRef<{ intent: 'auto' | 'ai-plan'; id: string }>(null)
   const log = useRef<HTMLDivElement>(null)
   const history = useQuery({ queryKey, queryFn: ({ signal }) => chatRequest<History>(path, { signal }), retry: false, gcTime: 0 })
@@ -220,16 +236,18 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
 
   const latest = turns?.at(-1)
   const canCompose = history.isSuccess && !changingSession && !send.isPending && !execute.isPending && (turns?.length ?? 0) < 50
-  const canSend = canCompose && !!text.trim()
+  // Do not switch the meaning of Send while the saved profile is being refreshed.
+  const canSend = canCompose && !checkingAi && !!text.trim()
 
   /** Uses the same composer in both modes; consent is scoped to this open session and model. */
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!canSend) return
-    const intent = enabled ? 'ai-plan' : 'auto'
+    const approvedModel = enabled ? ibmModel : null
+    const intent = approvedModel ? 'ai-plan' : 'auto'
     if (requestId.current?.intent !== intent) requestId.current = { intent, id: crypto.randomUUID() }
     onSending(true)
-    send.mutate({ intent, text: text.trim(), requestId: requestId.current.id, ...(enabled ? { allowIbm: true, expectedModel: consentModel } : {}) })
+    send.mutate({ intent, text: text.trim(), requestId: requestId.current.id, ...(approvedModel ? { allowIbm: true, expectedModel: approvedModel } : {}) })
   }
 
   return <>
@@ -271,8 +289,8 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     {(turns?.length ?? 0) >= 50 ? <p className="notice">This session reached 50 exchanges. Start a new session to continue.</p> : null}
     <form className="form-divider chat-composer" onSubmit={submit} aria-label="Send project chat message">
       {ibmModel ? <div className="form-field">
-        <label htmlFor={`${id}-ai`}><input id={`${id}-ai`} type="checkbox" checked={enabled} disabled={send.isPending || execute.isPending || changingSession}
-          aria-describedby={`${id}-ai-note`} onChange={(event) => { setConsentModel(event.target.checked ? ibmModel : undefined); requestId.current = null; send.reset() }} /> Use IBM AI in this conversation</label>
+        <label htmlFor={`${id}-ai`}><input id={`${id}-ai`} type="checkbox" checked={enabled} disabled={checkingAi || send.isPending || execute.isPending || changingSession}
+          aria-describedby={`${id}-ai-note`} onChange={(event) => { onConsentChange(event.target.checked); requestId.current = null; send.reset() }} /> Use IBM AI in this conversation</label>
         <small id={`${id}-ai-note`}>Model: {ibmModel}. For planning replies, Send shares your message, up to four previous AI planning exchanges, the current proposal, and matching local work item titles and approved decision statements with OpenCode. Local search stays on this PC.</small>
       </div> : null}
       <div className="form-field"><label htmlFor={`${id}-text`}>Message</label>
