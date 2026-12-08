@@ -7,8 +7,8 @@ using System.Text.Json;
 using DevPrism.Api.Local;
 using Microsoft.AspNetCore.WebUtilities;
 
-/// <summary>Single-workstation OAuth session. Tokens and the pending PKCE verifier remain in memory.</summary>
-internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimeProvider clock)
+/// <summary>Single-workstation OAuth session. The pending PKCE verifier remains in memory.</summary>
+internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimeProvider clock, GitHubSessionStore store)
 {
     internal const string Callback = "/oauth/mcp/github";
     internal const string Redirect = LocalWorkspace.Origin + Callback;
@@ -18,17 +18,21 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
     private const string Scope = "read:project";
 
     private Attempt? pending;
-    private McpSessionState.AccessToken? signedIn;
+    private McpSessionState.AccessToken? signedIn = store.Load(credentials.Current, clock.GetUtcNow());
     internal SemaphoreSlim Gate { get; } = new(1, 1);
     internal McpSessionState.AccessToken? Token => Volatile.Read(ref signedIn) is { } token && token.ExpiresAt > clock.GetUtcNow() ? token : null;
 
     internal void Clear()
     {
         pending = null;
-        Volatile.Write(ref signedIn, null);
+        ForgetToken();
     }
 
-    internal void ForgetToken() => Volatile.Write(ref signedIn, null);
+    internal void ForgetToken()
+    {
+        Volatile.Write(ref signedIn, null);
+        store.Clear();
+    }
 
     internal (string Url, string State) Start(Guid? projectId)
     {
@@ -78,7 +82,8 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
             || token.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))) return null;
         var scopes = McpJson.Text(root, "scope")?.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (scopes is not [Scope]) return null;
-        var lifetime = 28_800;
+        // GitHub OAuth apps can issue non-expiring tokens. Use a local lease without extending a provider expiry.
+        var lifetime = 30 * 24 * 60 * 60;
         if (McpJson.Property(root, "expires_in", out var duration))
         {
             if (duration.ValueKind != JsonValueKind.Number || !duration.TryGetInt32(out var seconds) || seconds <= 0) return null;
@@ -87,7 +92,11 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
         return new(token, clock.GetUtcNow().AddSeconds(lifetime));
     }
 
-    internal void Accept(McpSessionState.AccessToken token) => Volatile.Write(ref signedIn, token);
+    internal void Accept(McpSessionState.AccessToken token)
+    {
+        if (credentials.Current is { } app) store.Save(app, token);
+        Volatile.Write(ref signedIn, token);
+    }
 
     private static bool Matches(string? value, string expected) => value?.Length == expected.Length
         && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(value), Encoding.ASCII.GetBytes(expected));

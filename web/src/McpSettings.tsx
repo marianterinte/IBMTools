@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { FigmaRestPanel } from './FigmaRestPanel'
+import { useFigmaRestToken } from './figmaRestApi'
 import { GitHubProjectsPanel } from './GitHubProjects'
 import { githubAuthMessages, githubCardStatus, useGitHubStatus } from './githubProjectsApi'
 import { McpProviderIcon, type McpCardId } from './McpProviderIcon'
@@ -79,12 +81,13 @@ function useProfiles(projectId?: string) {
 
 const providerCards = [
   { id: 'AzureDevOpsBoards', title: 'Azure DevOps', description: 'Boards · Remote' },
-  { id: 'Figma', title: 'Figma Remote', description: 'Design · OAuth' },
-  { id: 'FigmaDesktop', title: 'Figma Desktop', description: 'Local · This PC' },
+  { id: 'Figma', title: 'Figma', description: 'Design · Remote and desktop' },
   { id: 'GitHubProjects', title: 'GitHub Projects', description: 'Boards · GitHub' },
 ] as const satisfies ReadonlyArray<{ id: McpCardId; title: string; description: string }>
 
 type CardStatus = { label: string; tone: 'good' | 'neutral' | 'warning' }
+const figmaTabs = ['remote', 'desktop'] as const
+type FigmaTab = (typeof figmaTabs)[number]
 
 function remoteCardStatus(profile: Profile | undefined, loading: boolean): CardStatus {
   if (!profile) return loading ? { label: 'Loading…', tone: 'neutral' } : { label: 'Status unavailable', tone: 'warning' }
@@ -115,6 +118,7 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
 }) {
   const profiles = useProfiles(projectId)
   const desktop = useDesktopCheck()
+  const figmaRest = useFigmaRestToken()
   const github = useGitHubStatus()
   const id = useId()
   const [params] = useSearchParams()
@@ -122,20 +126,54 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
   const githubCallbackKey = params.get('githubAuth') ?? ''
   const callback = Object.hasOwn(callbackLabels, callbackKey) ? callbackLabels[callbackKey] : undefined
   const githubCallback = Object.hasOwn(githubAuthMessages, githubCallbackKey) ? githubAuthMessages[githubCallbackKey] : undefined
-  const [expanded, setExpanded] = useState<McpCardId | null>(() => githubCallback || params.get('provider') === 'github'
-    ? 'GitHubProjects' : callback ? 'Figma' : params.get('provider') === 'azure' ? 'AzureDevOpsBoards' : null)
+  const provider = params.get('provider')
+  const [expanded, setExpanded] = useState<McpCardId | null>(() => githubCallback || provider === 'github'
+    ? 'GitHubProjects' : callback || provider === 'figma' || provider === 'figma-rest' ? 'Figma' : provider === 'azure' ? 'AzureDevOpsBoards' : null)
+  const [figmaTab, setFigmaTab] = useState<FigmaTab>('remote')
+  const figmaTabButtons = useRef<Partial<Record<FigmaTab, HTMLButtonElement>>>({})
+  const [figmaMethod, setFigmaMethod] = useState<'pat' | 'mcp'>(() => callback ? 'mcp' : 'pat')
+  const [figmaChecks, setFigmaChecks] = useState<{ version: string; verified: ReadonlySet<string> }>()
+  const figmaVersion = figmaRest.data?.version
+  const figmaVerified = figmaChecks && figmaChecks.version === figmaVersion && figmaChecks.verified.size > 0
+
+  /** Tracks only verified source IDs for the current credential and project panel. */
+  function recordFigmaCheck(selectionId: string, verified: boolean) {
+    if (!figmaVersion) return
+    setFigmaChecks((current) => {
+      const sources = new Set(current?.version === figmaVersion ? current.verified : [])
+      if (verified) sources.add(selectionId)
+      else sources.delete(selectionId)
+      return { version: figmaVersion, verified: sources }
+    })
+  }
+
+  /** Keeps the two tabs navigable with one tab stop and the standard arrow, Home and End keys. */
+  function handleFigmaTabKey(event: KeyboardEvent<HTMLButtonElement>, tab: FigmaTab) {
+    const next = event.key === 'Home' ? 'remote' : event.key === 'End' ? 'desktop'
+      : event.key === 'ArrowRight' || event.key === 'ArrowLeft' ? (tab === 'remote' ? 'desktop' : 'remote') : undefined
+    if (!next) return
+    event.preventDefault()
+    setFigmaTab(next)
+    figmaTabButtons.current[next]?.focus()
+  }
+
+  const figmaPatStatus: CardStatus = figmaRest.isPending ? { label: 'Loading…', tone: 'neutral' }
+    : figmaRest.isError || figmaRest.data?.unreadable ? { label: 'Token storage unavailable', tone: 'warning' }
+      : !figmaRest.data?.configured ? { label: 'PAT required', tone: 'warning' }
+        : figmaVerified ? { label: 'Connected', tone: 'good' } : { label: 'Token saved', tone: 'neutral' }
   const cards = providerCards.map((card) => {
     const profile = profiles.data?.find((entry) => entry.provider === card.id)
-    const status: CardStatus = card.id === 'FigmaDesktop' ? desktopCardStatus(desktop)
-      : card.id === 'GitHubProjects' ? githubCardStatus(github)
-      : remoteCardStatus(profiles.isError ? undefined : profile, profiles.isPending)
+    const mcpStatus = remoteCardStatus(profiles.isError ? undefined : profile, profiles.isPending)
+    const status: CardStatus = card.id === 'GitHubProjects' ? githubCardStatus(github)
+      : card.id !== 'Figma' ? mcpStatus
+        : figmaTab === 'desktop' ? desktopCardStatus(desktop) : figmaMethod === 'pat' ? figmaPatStatus : mcpStatus
     return { ...card, profile, status, detailId: `${id}-${card.id}` }
   })
   return <div className="mcp-providers">
     {callback ? <p className="notice" role="status">{callback}</p> : null}
     {githubCallback ? <p className="notice" role="status">{githubCallback}</p> : null}
     {profiles.error ? <p className="notice error" role="alert">{profiles.error.message}</p> : null}
-    <div className="mcp-provider-grid" role="group" aria-label="MCP providers">
+    <div className="mcp-provider-grid" role="group" aria-label="Provider connections">
       {cards.map((card) => <button key={card.id} className="mcp-provider-card" type="button"
         data-connected={card.status.tone === 'good' ? true : undefined}
         aria-expanded={expanded === card.id} aria-controls={card.detailId} aria-labelledby={`${card.detailId}-label`}
@@ -157,15 +195,46 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
         <div><h2 id={`${card.detailId}-heading`}>{card.title}</h2><p>{card.description}</p></div>
         <Badge tone={card.status.tone}>{card.status.label}</Badge>
       </div>
-      {card.id === 'FigmaDesktop' ? <FigmaDesktopPanel check={desktop} />
-        : card.id === 'GitHubProjects' ? <GitHubProjectsPanel status={github} projectId={projectId}
+      {card.id === 'GitHubProjects' ? <GitHubProjectsPanel status={github} projectId={projectId}
           projects={projects} projectsLoading={projectsLoading} expanded={expanded === card.id} />
-        : <>
+        : card.id === 'Figma' ? <>
+          <div className="provider-tabs" role="tablist" aria-label="Figma connection type">
+            {figmaTabs.map((tab) => <button key={tab} ref={(button) => { if (button) figmaTabButtons.current[tab] = button }}
+              type="button" role="tab" id={`${id}-figma-${tab}-tab`} aria-controls={`${id}-figma-${tab}-panel`}
+              aria-selected={figmaTab === tab} tabIndex={figmaTab === tab ? 0 : -1}
+              onClick={() => setFigmaTab(tab)} onKeyDown={(event) => handleFigmaTabKey(event, tab)}>
+              {tab === 'remote' ? 'Figma Remote' : 'Figma Desktop'}
+            </button>)}
+          </div>
+          <div id={`${id}-figma-remote-panel`} role="tabpanel" aria-labelledby={`${id}-figma-remote-tab`} hidden={figmaTab !== 'remote'}>
+            <div className="form-field">
+              <label htmlFor={`${id}-figma-method`}>Connection method</label>
+              <select id={`${id}-figma-method`} value={figmaMethod} onChange={(event) => {
+                setFigmaChecks(undefined)
+                setFigmaMethod(event.target.value === 'mcp' ? 'mcp' : 'pat')
+              }}>
+                <option value="pat">Personal access token (REST)</option>
+                <option value="mcp">OAuth (Remote MCP)</option>
+              </select>
+            </div>
+            {figmaMethod === 'pat' ? <FigmaRestPanel projectId={projectId} projects={projects ?? []}
+              token={figmaRest} active={expanded === card.id && figmaTab === 'remote'} onVerified={recordFigmaCheck} /> : <>
+              {card.profile ? <McpProfileForm key={`${projectId ?? 'global'}:${card.profile.ownVersion}:${card.profile.effectiveVersion}`}
+                profile={card.profile} projectId={projectId} expanded={expanded === card.id && figmaTab === 'remote'} />
+                : <p role="status">{profiles.isPending ? 'Loading MCP profile…' : 'This profile is currently unavailable.'}</p>}
+              {projectId ? <ProviderSourceLinks projectId={projectId} provider="Figma" active={expanded === card.id && figmaTab === 'remote'}
+                renderReadCheck={(selectionId) => <McpReadCheck projectId={projectId} provider="Figma" profile={card.profile} selectionId={selectionId} />} /> : null}
+            </>}
+          </div>
+          <div id={`${id}-figma-desktop-panel`} role="tabpanel" aria-labelledby={`${id}-figma-desktop-tab`} hidden={figmaTab !== 'desktop'}>
+            <FigmaDesktopPanel check={desktop} />
+          </div>
+        </> : <>
           {card.profile ? <McpProfileForm key={`${projectId ?? 'global'}:${card.profile.ownVersion}:${card.profile.effectiveVersion}`}
             profile={card.profile} projectId={projectId} expanded={expanded === card.id} />
             : <p role="status">{profiles.isPending ? 'Loading MCP profile…' : 'This profile is currently unavailable.'}</p>}
-          {projectId ? <ProviderSourceLinks projectId={projectId} provider={card.id} active={expanded === card.id}
-            renderReadCheck={(selectionId) => <McpReadCheck projectId={projectId} provider={card.id} profile={card.profile} selectionId={selectionId} />} /> : null}
+          {projectId ? <ProviderSourceLinks projectId={projectId} provider="AzureDevOpsBoards" active={expanded === card.id}
+            renderReadCheck={(selectionId) => <McpReadCheck projectId={projectId} provider="AzureDevOpsBoards" profile={card.profile} selectionId={selectionId} />} /> : null}
         </>}
     </section>)}
   </div>
@@ -175,14 +244,14 @@ function FigmaDesktopPanel({ check }: { check: ReturnType<typeof useDesktopCheck
   const result = check.data
   const connected = result?.status === 'Connected'
   return <>
-    <p>In Figma Desktop, open a design, switch to <strong>Dev Mode</strong> and enable the desktop MCP server. Leave Figma Desktop open on this PC.</p>
+    <p>Enable the MCP server in <strong>Dev Mode</strong> and leave Figma Desktop open on this PC.</p>
     <div className="button-row">
       <button type="button" className="button button-primary" disabled={check.isPending} onClick={() => check.mutate()}>
         <Icon name="refresh" /> Check Desktop connection
       </button>
       <a className="text-link" href="https://developers.figma.com/docs/figma-mcp-server/local-server-installation/" target="_blank" rel="noopener noreferrer">Figma Desktop setup <Icon name="arrow" /></a>
     </div>
-    <p className="secondary">This checks the local connection only. It does not change the Remote profile or enable project source reads through Desktop.</p>
+    <p className="secondary">Local connection check only.</p>
     {result ? <p className="notice" role="status">
         {connected ? 'Connected to Figma Desktop. It listed its design tool; no file was read or imported.'
         : result.status === 'ToolNotFound' ? 'The local MCP server responded without listing the Figma design tool.'

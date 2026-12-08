@@ -115,7 +115,7 @@ internal static class ProjectTrackerEndpoints
     }
 
     /// <summary>Read settings and link metadata together so a cleared choice is never shown with an old link.</summary>
-    private static Task<ActiveRow?> LoadActive(Guid projectId, DevPrismDbContext db, CancellationToken ct) => (
+    internal static Task<ActiveRow?> LoadActive(Guid projectId, DevPrismDbContext db, CancellationToken ct) => (
         from tracker in db.ProjectTrackers.AsNoTracking()
         join link in db.Connections.AsNoTracking() on new { tracker.ProjectId, Id = tracker.SelectionId } equals new { link.ProjectId, link.Id }
         where tracker.ProjectId == projectId
@@ -142,5 +142,5 @@ internal static class ProjectTrackerEndpoints
     internal sealed record Change(Guid? SelectionId, Guid? ExpectedVersion);
     internal sealed record Active(Guid SelectionId, Guid Version, string Provider, string SourceUrl, bool BoardReadSupported);
     internal sealed record Settings(Active? Active);
-    private sealed record ActiveRow(Guid Id, Guid Version, string Provider, string ScopeKey);
+    internal sealed record ActiveRow(Guid Id, Guid Version, string Provider, string ScopeKey);
 }

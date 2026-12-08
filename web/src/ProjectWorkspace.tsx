@@ -10,7 +10,9 @@ import { McpProfilesPanel } from './McpSettings'
 import { ContextCard, CreateDialog, EmptyState, Icon, PageIntro, SourceContext, WorkspaceColumns, WorkspaceFrame, type ProjectOption, type WorkspaceHealth } from './WorkspaceUi'
 import { projectReturn, rememberedProject, rememberProject } from './workspaceContext'
 
-type Project = ProjectOption & { version: number }
+import { ProjectDelivery, type DeliveryProject } from './ProjectDelivery'
+
+type Project = DeliveryProject
 type ProjectList = { items: Project[] }
 const api = '/api/v1/projects'
 const projectsKey = ['operator-projects'] as const
@@ -28,6 +30,7 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
   const projects = useQuery({ queryKey: projectsKey, queryFn: ({ signal }) => readJson<ProjectList>(api, { signal }) })
   const frame = { health, projects: projects.data?.items, projectsLoading: projects.isPending }
   const routeProjectId = useMatch('/projects/:projectId/*')?.params.projectId
+  const onProjectChat = !!useMatch('/projects/:projectId/chat')
   const location = useLocation()
   const projectId = routeProjectId ?? (location.pathname.startsWith('/settings/') || location.pathname === '/' ? rememberedProject() : undefined)
   const project = useQuery({ queryKey: ['project', projectId], enabled: !!projectId,
@@ -55,7 +58,7 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
         <PageIntro eyebrow="Local workspace" title="Page unavailable" description="Return to the project directory to continue." action={<Link className="button button-secondary" to="/projects"><Icon name="back" /> All projects</Link>} />
       </WorkspaceFrame>} />
     </Routes>
-    <ProjectChatLauncher key={location.key} project={active} projects={frame.projects ?? []} />
+    {!onProjectChat ? <ProjectChatLauncher key={location.key} project={active} projects={frame.projects ?? []} /> : null}
   </>
 }
 
@@ -141,6 +144,7 @@ function ProjectView({ frame }: { frame: { health: WorkspaceHealth; projects?: P
     <WorkspaceFrame {...frame} project={project.data}>
       {current === 'features' ? <FeatureWorkspace projectId={project.data.id} featureId={featureId} /> : null}
       {current === 'chat' ? <ProjectChat key={project.data.id} projectId={project.data.id} /> : null}
+      {current === 'delivery' ? <ProjectDelivery key={project.data.id} project={project.data} /> : null}
       {current === 'sync' ? <>
         <PageIntro eyebrow="Project / Activity" title="Sync" accent="history" description="Review synchronization attempts recorded for this project." />
         <WorkspaceColumns context={<><SourceContext connectionPath={`${base}/connections`} /><ContextCard title="About this history" icon="history"><p>This view reads the local attempt journal. Opening it does not start a provider operation.</p></ContextCard></>}>
@@ -154,7 +158,7 @@ function ProjectView({ frame }: { frame: { health: WorkspaceHealth; projects?: P
           <McpProfilesPanel key={project.data.id} projectId={project.data.id} />
         </WorkspaceColumns>
       </> : null}
-      {!['features', 'chat', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}
+      {!['features', 'chat', 'delivery', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}
     </WorkspaceFrame>
   )
 }

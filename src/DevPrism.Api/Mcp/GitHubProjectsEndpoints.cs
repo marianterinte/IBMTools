@@ -114,6 +114,8 @@ internal static class GitHubProjectsEndpoints
     {
         if (!auth.Gate.Wait(0)) return McpOperations.Busy();
         try { auth.Clear(); return Results.Ok(Describe(credentials, auth)); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
+        { return Results.Problem(statusCode: 503, title: "Could not remove the saved GitHub session on this PC."); }
         finally { auth.Gate.Release(); }
     }
 
@@ -126,23 +128,34 @@ internal static class GitHubProjectsEndpoints
         DevPrismDbContext db, ILoggerFactory logs, CancellationToken ct,
         Func<GitHubProjectsRemote.Board, Task<GitHubProjectsRemote.Board>>? decorate = null)
     {
-        if (!auth.Gate.Wait(0)) return McpOperations.Busy();
+        var result = await ObserveSelection(projectId, selectionId, auth, db, logs, ct, decorate);
+        return result.Error ?? BoardResponse(result.Observation!);
+    }
+
+    /// <summary>Returns the same scoped read to callers that need a smaller projection than the board endpoint.</summary>
+    internal static async Task<(GitHubProjectsRemote.Observation? Observation, IResult? Error)> ObserveSelection(Guid projectId,
+        Guid selectionId, GitHubAuthorization auth, DevPrismDbContext db, ILoggerFactory logs, CancellationToken ct,
+        Func<GitHubProjectsRemote.Board, Task<GitHubProjectsRemote.Board>>? decorate = null)
+    {
+        if (!auth.Gate.Wait(0)) return (null, McpOperations.Busy());
         try
         {
-            if (!await SourceSelectionEndpoints.OwnsProject(db, projectId, ct)) return Results.NotFound();
+            if (!await SourceSelectionEndpoints.OwnsProject(db, projectId, ct)) return (null, Results.NotFound());
             var scoped = await SourceSelectionEndpoints.SavedSelections(db, projectId).AsNoTracking()
                 .Where(row => row.Id == selectionId && row.Provider == SourceSelection.GitHub)
                 .Select(row => row.ScopeKey).SingleOrDefaultAsync(ct);
             if (scoped is null || !SourceSelection.TryRead(SourceSelection.GitHub, scoped, out var selection)
-                || !GitHubProjectRef.TryParse(new Uri(selection.SourceUrl), out var project)) return Results.NotFound();
-            if (auth.Token is not { } token) return BoardResponse(new("SignInRequired"));
+                || !GitHubProjectRef.TryParse(new Uri(selection.SourceUrl), out var project)) return (null, Results.NotFound());
+            if (auth.Token is not { } token) return (new("SignInRequired"), null);
             var result = await GitHubProjectsRemote.Read(token, project, logs.CreateLogger("DevPrism.GitHubProjects"), ct);
             if (result.Status == "SignInRequired") auth.ForgetToken();
             if (decorate is not null && result is { Status: "Connected", Board: { } board })
                 result = result with { Board = await decorate(board) };
-            return BoardResponse(result);
+            return (result, null);
         }
-        catch (Exception error) when (error is NpgsqlException or TimeoutException) { return DatabaseUnavailable(); }
+        catch (Exception error) when (error is NpgsqlException or TimeoutException) { return (null, DatabaseUnavailable()); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { return (null, Results.Problem(statusCode: 503, title: "Could not remove the rejected GitHub session on this PC.")); }
         finally { auth.Gate.Release(); }
     }
 

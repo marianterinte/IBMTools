@@ -122,7 +122,7 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
       : 'Connect your GitHub account to view GitHub Projects boards. DEV PRISM AI cannot create, edit, or move cards on GitHub.'}</p>
     {!projectId ? <GitHubProjectPicker projects={projects} loading={projectsLoading} /> : null}
     {status.isError ? <p className="notice error" role="alert">Could not load the local GitHub setup status.</p> : null}
-    {state?.source === 'Local' && state.configured ? <p className="notice">OAuth credentials saved for your Windows user on this PC. After an app restart or expiry, use Connect GitHub; no need to enter them again. Another PC needs its own setup.</p> : null}
+    {state?.source === 'Local' && state.configured ? <p className="notice">OAuth credentials and verified read-only sessions are protected on this PC. Reconnect if the session expires or GitHub revokes access. Another PC needs its own setup.</p> : null}
     {state && !state.configured ? <p className="notice">This PC does not have a usable saved OAuth client. Set up the GitHub OAuth App credentials once; never enter your GitHub password here.</p> : null}
     <div className="button-row">
       {state?.canEdit ? <button type="button" className="button button-secondary" disabled={busy}

@@ -4,6 +4,8 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
 using DevPrism.Api.Projects;
 using Microsoft.AspNetCore.WebUtilities;
 using ModelContextProtocol.Client;
@@ -13,9 +15,10 @@ using Token = McpSessionState.AccessToken;
 /// <summary>Only probes the two approved remote endpoints and their typed read operations.</summary>
 internal static class McpRemote
 {
-    internal static async Task<ProbeResult> Check(McpProfile profile, Token? token, SourceSelection? source, CancellationToken ct)
+    internal static async Task<ProbeResult> Check(McpProfile profile, Token? token, SourceSelection? source, CancellationToken ct,
+        bool figmaMetadata = false)
     {
-        var expectedTool = profile.Provider == SourceSelection.Boards ? "wit_work_item" : "get_design_context";
+        var expectedTool = profile.Provider == SourceSelection.Boards ? "wit_work_item" : figmaMetadata ? "get_metadata" : "get_design_context";
         var endpoint = new Uri(profile.Endpoint!);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(20));
@@ -43,9 +46,19 @@ internal static class McpRemote
             if (arguments is null) return new("Connected", "UnsupportedReadSchema");
             var result = await client.CallToolAsync(expectedTool, arguments, cancellationToken: deadline.Token);
             if (result.IsError == true) return new("Connected", "ReadRejected");
-            var readStatus = !Usable(source, result) ? "UnverifiedResponse"
-                : source.Provider == SourceSelection.Figma ? "FrameResponseReceived" : "ReadSucceeded";
-            return new("Connected", readStatus);
+            if (source.Provider == SourceSelection.Figma)
+            {
+                if (figmaMetadata)
+                {
+                    var layers = ReadFigmaLayers(source, result, token);
+                    return new("Connected", layers is null ? "UnverifiedResponse" : "ReadSucceeded", Layers: layers);
+                }
+                // Only attest to the scoped response; raw design context can contain code and signed asset URLs.
+                return new("Connected", result.Content.OfType<TextContentBlock>().Take(8).Any(block => !string.IsNullOrWhiteSpace(block.Text))
+                    ? "FrameResponseReceived" : "UnverifiedResponse");
+            }
+            var workItem = ReadWorkItem(source, result);
+            return new("Connected", workItem is null ? "UnverifiedResponse" : "ReadSucceeded", workItem);
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
@@ -54,6 +67,7 @@ internal static class McpRemote
                 HttpStatusCode.Unauthorized => new("SignInRequired", null),
                 HttpStatusCode.Forbidden => connected ? new("Connected", "ReadRejected") : new("AccessDenied", null),
                 HttpStatusCode.TooManyRequests => new("RateLimited", null),
+                _ when deadline.IsCancellationRequested => new("ReadTimedOut", null),
                 _ => connected ? new("Connected", "ReadUnavailable") : new("Unavailable", null),
             };
         }
@@ -108,43 +122,72 @@ internal static class McpRemote
     private static bool IsString(JsonElement properties, string key) => McpJson.Property(properties, key, out var info)
         && McpJson.Text(info, "type") == "string";
 
-    private static bool Usable(SourceSelection source, CallToolResult result)
+    /// <summary>Returns only a verified node's limited layer outline; never returns raw XML or follows assets.</summary>
+    private static string[]? ReadFigmaLayers(SourceSelection source, CallToolResult result, Token? token)
     {
-        if (source.Provider == SourceSelection.Figma)
+        var nodeId = QueryHelpers.ParseQuery(new Uri(source.SourceUrl).Query)["node-id"].ToString().Replace('-', ':');
+        foreach (var block in result.Content.OfType<TextContentBlock>().Take(4))
         {
-            // Observed only as a response to a fileKey/nodeId-bound call. Not an import or proof of a native revision.
-            return result.Content.OfType<TextContentBlock>().Take(8).Any(block => !string.IsNullOrWhiteSpace(block.Text));
+            if (block.Text is not { Length: > 0 and <= 65_536 } text) continue;
+            try
+            {
+                using var input = new StringReader(text.Trim());
+                using var xml = XmlReader.Create(input, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit,
+                    XmlResolver = null, MaxCharactersInDocument = 65_536 });
+                var root = XDocument.Load(xml).Root;
+                var selected = root?.DescendantsAndSelf().FirstOrDefault(layer => (string?)layer.Attribute("id") == nodeId);
+                if (selected is null) continue;
+                return selected.DescendantsAndSelf().Take(12).Select(layer =>
+                {
+                    var name = (string?)layer.Attribute("name") ?? "Unnamed layer";
+                    if (token is not null && name.Contains(token.Value, StringComparison.Ordinal)) name = "Redacted";
+                    return $"{string.Concat(layer.Name.LocalName.Take(32))}: {string.Concat(name.Take(100).Select(ch => char.IsControl(ch) ? ' ' : ch))}";
+                }).ToArray();
+            }
+            catch (XmlException) { }
         }
+        return null;
+    }
+
+    /// <summary>Projects the selected Boards item out of the bounded MCP response without returning HTML fields.</summary>
+    private static WorkItem? ReadWorkItem(SourceSelection source, CallToolResult result)
+    {
         var parts = new Uri(source.SourceUrl).AbsolutePath.Split('/');
         var project = Uri.UnescapeDataString(parts[2]);
         var id = int.Parse(parts[5], CultureInfo.InvariantCulture);
-        if (result.StructuredContent is JsonElement structured && MatchItem(structured, project, id)) return true;
+        if (result.StructuredContent is JsonElement structured && MatchItem(structured, project, id) is { } item) return item;
         foreach (var block in result.Content.OfType<TextContentBlock>().Take(4))
         {
             try
             {
                 using var json = JsonDocument.Parse(block.Text, new JsonDocumentOptions { MaxDepth = 32 });
-                if (MatchItem(json.RootElement, project, id)) return true;
+                if (MatchItem(json.RootElement, project, id) is { } parsed) return parsed;
             }
             catch (JsonException) { }
         }
-        return false;
+        return null;
     }
 
-    private static bool MatchItem(JsonElement item, string project, int id)
+    /// <summary>Requires the actual project and item identity before showing content or its native revision.</summary>
+    private static WorkItem? MatchItem(JsonElement item, string project, int id)
     {
         if (!McpJson.Property(item, "id", out _))
             foreach (var key in new[] { "workItem", "data", "value" })
                 if (McpJson.Property(item, key, out var wrapped) && McpJson.Property(wrapped, "id", out _)) { item = wrapped; break; }
-        return McpJson.Property(item, "id", out var identity) && identity.ValueKind == JsonValueKind.Number
+        if (!(McpJson.Property(item, "id", out var identity) && identity.ValueKind == JsonValueKind.Number
             && identity.TryGetInt32(out var actualId) && actualId == id && McpJson.Property(item, "fields", out var fields)
             && string.Equals(McpJson.Text(fields, "System.TeamProject"), project, StringComparison.OrdinalIgnoreCase)
-            && !string.IsNullOrWhiteSpace(McpJson.Text(fields, "System.Title"))
+            && McpJson.Text(fields, "System.Title")?.Trim() is { Length: > 0 } title
             && new[] { "System.State", "System.Description", "Microsoft.VSTS.Common.AcceptanceCriteria" }
-                .Any(field => !string.IsNullOrWhiteSpace(McpJson.Text(fields, field)));
+                .Any(field => !string.IsNullOrWhiteSpace(McpJson.Text(fields, field))))) return null;
+        var revision = McpJson.Property(item, "rev", out var rev) && rev.ValueKind == JsonValueKind.Number
+            && rev.TryGetInt32(out var version) && version > 0 ? (int?)version : null;
+        var state = McpJson.Text(fields, "System.State")?.Trim();
+        return new(id, title[..Math.Min(title.Length, 350)], state?[..Math.Min(state.Length, 128)], revision);
     }
 
-    internal sealed record ProbeResult(string Status, string? SourceStatus);
+    internal sealed record WorkItem(int Id, string Title, string? State, int? Revision);
+    internal sealed record ProbeResult(string Status, string? SourceStatus, WorkItem? WorkItem = null, string[]? Layers = null);
 }
 
 /// <summary>Restricts MCP requests to the endpoint selected by the caller's allowlist and bounds responses.</summary>

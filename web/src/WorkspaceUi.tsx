@@ -20,6 +20,7 @@ const icons = {
   info: 'M12 11v5m0-8h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
   refresh: 'M20 7v5h-5M4 17v-5h5m-4-3a8 8 0 0 1 13-3l2 6M4 12l2 6a8 8 0 0 0 13-3',
   chat: 'M4 4h16v13H9l-5 4V4Zm4 5h8m-8 4h6',
+  send: 'm21 3-7 18-3.5-7.5L3 10 21 3ZM21 3l-10.5 10.5',
   chevron: 'm9 18 6-6-6-6',
 } as const
 
@@ -34,6 +35,7 @@ export type WorkspaceHealth = { label: string; tone: 'good' | 'warning' | 'neutr
 const sections = [
   ['features', 'Features', 'layers'],
   ['chat', 'Project chat', 'chat'],
+  ['delivery', 'Delivery settings', 'boards'],
   ['connections', 'Connections', 'plug'],
   ['sync', 'Sync history', 'history'],
 ] as const

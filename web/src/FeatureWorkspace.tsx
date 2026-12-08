@@ -6,6 +6,7 @@ import { Link, useSearchParams } from 'react-router'
 import { DecisionHighlights, DecisionMemory } from './DecisionMemory'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
 import { FeatureBoardLinks } from './FeatureBoardLinks'
+import { IssueDelivery } from './IssueDelivery'
 import { ProjectBoard } from './ProjectBoard'
 import { Badge, ContextCard, EmptyState, Icon, PageIntro, SourceContext, WorkspaceColumns } from './WorkspaceUi'
 
@@ -141,6 +142,7 @@ function FeatureDetail({ projectId, featureId, page, api }: {
         {featureData ? <>
           <section className="panel" aria-labelledby="feature-overview-title"><div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="feature-overview-title">Feature overview</h2><p>Stored in this workspace only.</p></div><Badge tone="accent">Local record</Badge></div>
             <p className="record-text">{featureData.description || 'No description has been recorded.'}</p>
+            <IssueDelivery key={featureId} item={featureData} projectId={projectId} />
           </section>
           <FeatureBoardLinks key={`board-links-${featureId}`} projectId={projectId} featureId={featureId} />
           <DecisionMemory key={featureId} projectId={projectId} featureId={featureId} />

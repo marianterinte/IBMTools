@@ -1,21 +1,31 @@
 // Spec: 03_UI_UX_SPEC and 09_CHAT_AND_ACTIONS. Shared project-scoped chat view, modal and persisted history.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
+import { ChatMcpReads } from './ChatMcpReads'
+import { ChatContext, type ChatContextSelection, type RepoCodeSelection } from './ChatContext'
+import { ChatCodingPilot } from './ChatCodingPilot'
+import { ChatAssistantMessage, ChatReplyText, ChatUserMessage, ChatWaiting } from './ChatPresentation'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
+import { IssueDelivery } from './IssueDelivery'
 import { Badge, ContextCard, CreateDialog, Icon, PageIntro, WorkspaceColumns, type ProjectOption } from './WorkspaceUi'
 import { kindLabel, registryParams, type FeatureKind, type RegistryFilter, type RegistryPage } from './featureRegistry'
 import { githubCardStatus, useGitHubStatus } from './githubProjectsApi'
+import { rememberSources, savedRepoCheck, savedSources } from './chatSourcePreferences'
+import { omitFigma } from './chatFigmaChoice'
+import type { DeliveryProject } from './ProjectDelivery'
+import './ProjectChat.css'
 
 type Draft = { key: string; name: string; description: string; kind?: FeatureKind | null }
 type PlanningSource = { kind: 'work-item' | 'approved-decision'; id: string; featureId: string; label: string; revision: number }
 type Plan = {
   id: string; version: string; playbookVersion: string; sources: PlanningSource[]
+  codingTarget?: { repository: string; commit: string } | null
   proposal: { kind: FeatureKind; title: string; description: string; acceptanceCriteria: string[]; assumptions: string[]
     tasks: { id: string; area: 'backend' | 'frontend' | 'qa'; title: string; details: string; dependsOn: string[] }[] }
 }
 type Reply = {
-  origin: 'LocalSearch' | 'LocalDraft' | 'IbmDraft' | 'IbmPlanning' | 'Clarify'
+  origin: 'LocalSearch' | 'LocalDraft' | 'IbmDraft' | 'IbmPlanning' | 'IbmConversation' | 'Clarify'
   matches: { id: string; key: string; name: string; kind?: FeatureKind | null }[]
   filter?: RegistryFilter | null
   guidance?: string | null
@@ -23,6 +33,8 @@ type Reply = {
   plan?: Plan | null
   context?: PlanningSource[] | null
   contextLimited?: boolean
+  sources?: { label: string; url: string | null; revision?: string | null }[] | null
+  sourceRequest?: { figma?: string | null; gitHub: boolean } | null
   truncated: boolean
   draft: Draft | null
   model?: { modelId: string; elapsedMs: number | null; inputTokens: number | null; outputTokens: number | null } | null
@@ -33,8 +45,12 @@ type Turn = { id: string; text: string; createdAt: string; reply: Reply }
 type Session = { id: string; createdAt: string; updatedAt: string; turnCount: number }
 type PlanReceipt = { planId: string; version: string; featureId: string; featureName: string; createdAt: string }
 type History = { session: Session; turns: Turn[]; receipts: PlanReceipt[] }
+type MessageIntent = 'ai-chat' | 'ai-plan'
+type SendSources = { figma?: ChatContextSelection['figmaMode']; figmaSelectionId?: string; gitHub: boolean; repoCode?: ChatContextSelection['repoCode'] }
+type SendMessage = { intent: MessageIntent; text: string; requestId: string; allowIbm: true; expectedModel: string; sources?: SendSources }
+const emptyChatContext: ChatContextSelection = { figma: false, figmaMode: 'rest', figmaSelectionId: '', gitHub: false }
 
-/** Uses the loopback API only. IBM planning is independently enabled in each open conversation. */
+/** Uses the loopback API only. IBM requests require consent in the open conversation. */
 async function chatRequest<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...options, cache: 'no-store', redirect: 'error' })
   if (response.status === 404) throw new Error('This project, conversation or plan is no longer available.')
@@ -49,14 +65,13 @@ async function chatRequest<T>(path: string, options?: RequestInit): Promise<T> {
 /** The full-page chat uses the same sessions and permissions as the corner launcher. */
 export function ProjectChat({ projectId }: { projectId: string }) {
   return <>
-    <PageIntro eyebrow="Project / Chat" title="Project" accent="chat" description="Discuss a feature in your own words, refine the proposal together, and approve the work item you want to save." hero />
-    <WorkspaceColumns context={<ContextCard title="Project scope" icon="info">
-      <p>With AI enabled for this conversation, OpenCode receives your message, up to four previous AI planning exchanges, the current proposal, and matching local work item titles and approved decision statements. It does not receive repo files, board data or credentials as prompt content.</p>
-      <p>Local search uses the same registry as Feature Explorer. Conversations are stored in the workspace database; do not enter secrets. Planning does not publish issues or change code.</p>
-      <Link to="/settings/ai" className="text-link">AI settings <Icon name="arrow" /></Link>
-    </ContextCard>}>
-      <Conversation projectId={projectId} />
-    </WorkspaceColumns>
+    <div className="chat-page-intro"><PageIntro eyebrow="Project / Chat" title="Project" accent="chat" description="Ask a question, explore a change, or draft a work item." hero /></div>
+    <Conversation key={projectId} projectId={projectId} fullPage scope={<ContextCard title="Project scope" icon="info">
+      <p>Chat shares your message and recent exchanges that did not use provider context. Draft work item also shares the configured stack, matching local titles and approved decisions.</p>
+      <p>Conversations are stored in the workspace database. Do not enter secrets.</p>
+      <p><Link to={`/projects/${projectId}/features`} className="text-link">Search local work items <Icon name="arrow" /></Link></p>
+      <Link to="/settings/ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab) <Icon name="arrow" /></Link>
+    </ContextCard>} />
   </>
 }
 
@@ -97,7 +112,7 @@ function lastSelected(projectId: string) {
 }
 
 /** Uses server-persisted transcripts; choosing a new session never overwrites previous ones. */
-function Conversation({ projectId }: { projectId: string }) {
+function Conversation({ projectId, fullPage = false, scope }: { projectId: string; fullPage?: boolean; scope?: ReactNode }) {
   const id = useId()
   const cache = useQueryClient()
   const [selected, setSelected] = useState(() => lastSelected(projectId))
@@ -111,6 +126,14 @@ function Conversation({ projectId }: { projectId: string }) {
   const ibmModel = codingProfile?.client === 'opencode' && codingProfile.testStatus === 'Ready' ? codingProfile.modelId : null
   const active = list.data?.items.find((session) => session.id === selected) ?? list.data?.items[0]
   const [sending, setSending] = useState(false)
+  const [contextChoice, setContextChoice] = useState<{ sessionId: string; selection: ChatContextSelection }>()
+  const [verifiedRepo, setVerifiedRepo] = useState<RepoCodeSelection | undefined>(() => savedRepoCheck(projectId))
+  const repo = cache.getQueryData<DeliveryProject>(['project', projectId])?.gitHubRepository
+  const choice = contextChoice?.sessionId === active?.id ? contextChoice?.selection
+    : active ? { ...emptyChatContext, ...savedSources(projectId, active.id) } : undefined
+  const matchesRepo = !!repo && verifiedRepo?.repository.toLowerCase() === repo.toLowerCase()
+  const context = { ...emptyChatContext, ...choice, repoCode: matchesRepo && choice?.repoCode?.commit === verifiedRepo?.commit
+    && choice?.repoCode?.repository.toLowerCase() === repo?.toLowerCase() ? choice?.repoCode : undefined }
   const [consent, setConsent] = useState<{ sessionId: string; modelId: string }>()
   const enabled = list.isSuccess && !!ibmModel && consent?.modelId === ibmModel && consent.sessionId === active?.id
   // Do not restore consent automatically after changing sessions or losing the approved model.
@@ -120,6 +143,7 @@ function Conversation({ projectId }: { projectId: string }) {
 
   /** Remembers only the selected ID; session content stays in PostgreSQL. */
   function choose(sessionId: string) {
+    setContextChoice(undefined)
     setSelected(sessionId)
     try { localStorage.setItem(`devprism.chat.active.${projectId}`, sessionId) } catch { /* Storage permission is optional. */ }
   }
@@ -138,6 +162,7 @@ function Conversation({ projectId }: { projectId: string }) {
         cache.setQueryData<{ items: Session[] }>(key, (old) => ({ items: [session, ...(old?.items ?? [])] }))
         choose(session.id)
       } else if ('delete' in operation) {
+        rememberSources(projectId, operation.delete)
         cache.removeQueries({ queryKey: [...key, operation.delete] })
         cache.setQueryData<{ items: Session[] }>(key, (old) => ({ items: (old?.items ?? []).filter((value) => value.id !== operation.delete) }))
         choose('')
@@ -146,23 +171,28 @@ function Conversation({ projectId }: { projectId: string }) {
     },
   })
 
-  return <section className="panel conversation" aria-labelledby={`${id}-title`}>
+  const contextPanel = active ? <ChatContext projectId={projectId} value={context} disabled={sending || change.isPending}
+    verifiedRepo={verifiedRepo} onRepoCheck={setVerifiedRepo} onChange={selection => {
+      rememberSources(projectId, active.id, selection)
+      setContextChoice({ sessionId: active.id, selection })
+    }} /> : null
+  const conversation = <section className="panel conversation" aria-labelledby={`${id}-title`}>
     <div className="panel-heading"><span className="icon-tile"><Icon name="chat" /></span><div><h2 id={`${id}-title`}>Conversation</h2></div></div>
     <div className="chat-ai-status">
       <div role="status">
         <Badge tone={checkingAi ? 'neutral' : !ibmModel ? 'warning' : enabled ? 'good' : 'neutral'}>{aiLabel}</Badge>
         <p className="secondary">{checkingAi ? 'Reading the saved profile locally.' : !ibmModel ? <>
           {settings.isError ? 'Could not read the saved IBM profile. Refresh to retry.' : ibmSetupHint(codingProfile)}{' '}
-          <Link to="/settings/ai" className="text-link">AI settings</Link>
-        </> : <>OpenCode · {ibmModel}. {enabled ? 'Planning messages can be sent to IBM.' : active
-          ? 'Enable IBM AI near the message box to use planning.' : 'Open a session to enable AI planning.'}</>}</p>
+          <Link to="/settings/ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab)</Link>
+        </> : <>OpenCode · {ibmModel}. {enabled ? 'Messages are sent to IBM when you submit them.' : active
+          ? 'Enable IBM AI near the message box to start chatting.' : 'Open a session to enable AI.'}</>}</p>
       </div>
       <button type="button" className="button button-secondary" disabled={checkingAi || sending || change.isPending}
         onClick={() => void settings.refetch()} title="Read the saved profile without contacting IBM">
         <Icon name="refresh" /> Refresh AI status
       </button>
     </div>
-    <p className="secondary">GitHub Projects: {github.label}{github.tone === 'good' ? ' (read-only)' : ''} · <Link to="/settings/mcp?provider=github" className="text-link">GitHub settings</Link></p>
+    <p className="secondary">GitHub Projects: {github.label}{github.tone === 'good' ? ' (read-only)' : ''} · <Link to={`/projects/${projectId}/connections?provider=github`} className="text-link" target="_blank" rel="noopener">GitHub settings</Link></p>
     <div className="chat-session-actions">
       {list.data?.items.length ? <div className="form-field"><label htmlFor={`${id}-session`}>Saved session</label>
         <select id={`${id}-session`} value={active?.id ?? ''} disabled={sending || change.isPending} onChange={(event) => choose(event.target.value)}>
@@ -176,58 +206,88 @@ function Conversation({ projectId }: { projectId: string }) {
     {list.error || change.error ? <p className="notice error" role="alert">{(change.error ?? list.error)?.message}</p> : null}
     {list.isSuccess && !active ? <p>Start a new session to use project chat.</p> : null}
     {active && list.isSuccess ? <SessionTranscript key={active.id} path={`${api}/${active.id}`} projectId={projectId} queryKey={[...key, active.id]}
-      listKey={key} onSending={setSending} ibmModel={ibmModel} enabled={enabled} checkingAi={checkingAi} changingSession={change.isPending}
+      listKey={key} onSending={setSending} ibmModel={ibmModel} enabled={enabled} checkingAi={checkingAi} changingSession={change.isPending} context={context}
+      onSkipFigma={() => setContextChoice({ sessionId: active.id, selection: { ...context, figma: false } })}
       onConsentChange={(value) => setConsent(value && ibmModel ? { sessionId: active.id, modelId: ibmModel } : undefined)} /> : null}
   </section>
+  return fullPage ? <WorkspaceColumns context={<>{contextPanel}{scope}</>}>{conversation}</WorkspaceColumns>
+    : <>{contextPanel}{conversation}</>
 }
 
 /** Explains which local prerequisite is missing without treating a saved key as verified. */
 function ibmSetupHint(profile?: ProfileStatus) {
   switch (profile?.testStatus) {
     case 'StorageUnreadable': return 'The saved IBM profile could not be opened. Replace the key in AI settings.'
-    case 'KeyRequired': return 'Save an OpenCode API key before enabling AI planning.'
-    case 'ModelRequired': return 'Save the approved OpenCode Model ID before enabling AI planning.'
+    case 'KeyRequired': return 'Save an OpenCode API key before enabling AI.'
+    case 'ModelRequired': return 'Save the approved OpenCode Model ID before enabling AI.'
     default: return profile?.client && profile.client !== 'opencode'
-      ? 'This IBM client is stored only. AI planning requires a key issued for OpenCode.'
-      : 'AI planning requires an OpenCode key and approved Model ID.'
+      ? 'The saved Coding Agents profile is for a different client. Project Chat needs a key issued for OpenCode and an approved Model ID.'
+      : 'Project Chat AI requires an OpenCode key and approved Model ID.'
   }
 }
 
 /** Renders one scope and preserves an idempotency ID when retrying an unchanged message. */
-function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmModel, enabled, onConsentChange, checkingAi, changingSession }: {
+function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmModel, enabled, onConsentChange, checkingAi, changingSession, context, onSkipFigma }: {
   projectId: string; path: string; queryKey: readonly string[]; listKey: readonly string[]; onSending: (value: boolean) => void; ibmModel: string | null
   enabled: boolean; onConsentChange: (value: boolean) => void; checkingAi: boolean; changingSession: boolean
+  context: ChatContextSelection; onSkipFigma: () => void
 }) {
   const id = useId()
   const cache = useQueryClient()
   const [text, setText] = useState('')
+  const [coding, setCoding] = useState(false)
   const [reviewing, setReviewing] = useState<Draft>()
   const [confirming, setConfirming] = useState<Plan>()
   const [saved, setSaved] = useState<SavedFeature>()
-  const [handoff, setHandoff] = useState<'github' | 'cline'>()
-  const requestId = useRef<{ intent: 'auto' | 'ai-plan'; id: string }>(null)
+  const requestId = useRef<{ signature: string; id: string }>(null)
   const log = useRef<HTMLDivElement>(null)
+  const messages = useRef<HTMLDivElement>(null)
+  const composer = useRef<HTMLTextAreaElement>(null)
+  const followLatest = useRef(true)
+  const [showLatest, setShowLatest] = useState(false)
   const history = useQuery({ queryKey, queryFn: ({ signal }) => chatRequest<History>(path, { signal }), retry: false, gcTime: 0 })
   const turns = history.data?.turns
-  useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight }, [turns?.length])
   const send = useMutation({
-    mutationFn: (input: { intent: 'auto' | 'ai-plan'; text: string; requestId: string; allowIbm?: boolean; expectedModel?: string }) => chatRequest<Turn>(`${path}/messages`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+    mutationFn: ({ message }: { message: SendMessage; draft: string }) => chatRequest<Turn>(`${path}/messages`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(message),
     }),
-    onSuccess: async (turn) => {
-      setText('')
+    onSuccess: async (turn, input) => {
       requestId.current = null
-      await Promise.all([cache.invalidateQueries({ queryKey, exact: true }), cache.invalidateQueries({ queryKey: listKey, exact: true })])
+      if (turn.reply.origin === 'Clarify' && turn.reply.sourceRequest) setText(input.draft)
+      await cache.cancelQueries({ queryKey, exact: true })
+      cache.setQueryData<History>(queryKey, previous => previous && !previous.turns.some(existing => existing.id === turn.id)
+        ? { ...previous, turns: [...previous.turns, turn] } : previous)
+      // The POST already returned the saved turn; a background refresh must not block the next draft.
+      void cache.invalidateQueries({ queryKey, exact: true })
+      void cache.invalidateQueries({ queryKey: listKey, exact: true })
       if (turn.reply.draft) setReviewing(turn.reply.draft)
     },
+    onError: (_error, input) => setText(input.draft),
     onSettled: () => onSending(false),
   })
+  const outgoing = send.variables?.message
+  const pending = send.isPending && !turns?.some(turn => turn.id === outgoing?.requestId) ? outgoing : undefined
+  useLayoutEffect(() => {
+    if (log.current && followLatest.current) log.current.scrollTop = log.current.scrollHeight
+  }, [turns, pending])
+  useEffect(() => {
+    if (!messages.current) return
+    // Markdown and expanded source details can resize a turn after the reply has rendered.
+    const observer = new ResizeObserver(() => {
+      if (log.current && followLatest.current) log.current.scrollTop = log.current.scrollHeight
+    })
+    observer.observe(messages.current)
+    return () => observer.disconnect()
+  }, [])
   const execute = useMutation({
     mutationFn: (plan: Plan) => chatRequest<PlanReceipt>(`${path}/plans/${plan.version}/execute`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approved: true }),
     }),
-    onSuccess: async () => {
+    onSuccess: async (receipt) => {
       setConfirming(undefined)
+      await cache.cancelQueries({ queryKey, exact: true })
+      cache.setQueryData<History>(queryKey, previous => previous && !previous.receipts.some(existing => existing.version === receipt.version)
+        ? { ...previous, receipts: [...previous.receipts, receipt] } : previous)
       await Promise.all([cache.invalidateQueries({ queryKey, exact: true }), cache.invalidateQueries({ queryKey: ['project', projectId, 'features'] })])
     },
     onError: () => { void cache.invalidateQueries({ queryKey, exact: true }) },
@@ -235,73 +295,156 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
   })
 
   const latest = turns?.at(-1)
-  const canCompose = history.isSuccess && !changingSession && !send.isPending && !execute.isPending && (turns?.length ?? 0) < 50
-  // Do not switch the meaning of Send while the saved profile is being refreshed.
-  const canSend = canCompose && !checkingAi && !!text.trim()
+  const lastReply = send.data?.reply
+  const blockedTurn = !send.isPending && !send.isError ? send.data ?? latest : undefined
+  const blockedReply = blockedTurn?.reply.origin === 'Clarify' && blockedTurn.reply.sourceRequest ? blockedTurn.reply : undefined
+  // Old transcripts have guidance but no separate source-error field.
+  const figmaBlocked = !!blockedReply?.sourceRequest?.figma
+    && /^(?:figma|this figma|which figma|use one valid figma|paste one figma|save that figma|that figma|connect figma|the figma|an mcp operation)/i.test(blockedReply.guidance ?? '')
+  const showDraftResult = send.isSuccess && outgoing?.intent === 'ai-plan' && !blockedReply
+  // A draft can use the prior user request without copying model output into the composer.
+  const priorRequest = turns?.findLast(turn => turn.reply.origin === 'IbmConversation' || turn.reply.origin === 'IbmPlanning')?.text
+  const canCompose = history.isSuccess && !changingSession && !send.isPending && !execute.isPending && !coding && (turns?.length ?? 0) < 50
+  const canSubmit = canCompose && enabled && !checkingAi && !!ibmModel
+  const canSend = canSubmit && !!text.trim()
+  const canDraft = canSubmit && !!(text.trim() || priorRequest)
 
-  /** Uses the same composer in both modes; consent is scoped to this open session and model. */
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!canSend) return
-    const approvedModel = enabled ? ibmModel : null
-    const intent = approvedModel ? 'ai-plan' : 'auto'
-    if (requestId.current?.intent !== intent) requestId.current = { intent, id: crypto.randomUUID() }
+  function jumpToLatest() {
+    followLatest.current = true
+    setShowLatest(false)
+    if (log.current) {
+      log.current.scrollTop = log.current.scrollHeight
+      log.current.focus({ preventScroll: true })
+    }
+  }
+
+  /** Send always requests a conversational answer; drafting is an explicit secondary action. */
+  function submit(intent: MessageIntent, skipFigma = false) {
+    if (!canSubmit || !ibmModel) return
+    const draft = text.trim() ? text : skipFigma ? blockedTurn?.text ?? '' : intent === 'ai-plan' ? priorRequest ?? '' : ''
+    const message = draft.trim()
+    if (!message) return
+    const useFigma = context.figma && !skipFigma && !omitFigma(message)
+    if (context.figma && !useFigma) onSkipFigma()
+    const sources: SendSources | undefined = useFigma || context.gitHub || context.repoCode ? {
+      figma: useFigma ? context.figmaMode : undefined,
+      figmaSelectionId: useFigma && context.figmaSelectionId ? context.figmaSelectionId : undefined,
+      gitHub: context.gitHub,
+      repoCode: context.repoCode,
+    } : undefined
+    const signature = JSON.stringify({ intent, message, model: ibmModel, sources })
+    if (requestId.current?.signature !== signature) requestId.current = { signature, id: crypto.randomUUID() }
+    followLatest.current = true
+    setShowLatest(false)
+    setText('')
     onSending(true)
-    send.mutate({ intent, text: text.trim(), requestId: requestId.current.id, ...(approvedModel ? { allowIbm: true, expectedModel: approvedModel } : {}) })
+    send.mutate({ draft, message: { intent, text: message, requestId: requestId.current.id, allowIbm: true, expectedModel: ibmModel, sources } })
   }
 
   return <>
-    {send.isPending ? <p className="notice" role="status">{send.variables?.intent === 'ai-plan' ? 'Processing the conversation…' : 'Processing a local request…'}</p> : null}
-    <div role="log" aria-label="Conversation transcript" className="chat-history" ref={log}>
+    <div className="chat-thread">
+    <div role="log" aria-label="Conversation transcript" tabIndex={0} className="chat-history" ref={log} onScroll={event => {
+      const node = event.currentTarget
+      const nearLatest = node.scrollHeight - node.clientHeight - node.scrollTop < 48
+      followLatest.current = nearLatest
+      setShowLatest(!nearLatest)
+    }}><div className="chat-messages" ref={messages}>
       {history.isPending ? <p role="status">Loading conversation…</p> : null}
       {history.isError ? <p className="notice error" role="alert">{history.error.message}</p> : null}
-      {turns?.length === 0 ? <p>No messages yet. Enable AI planning and describe a change in your own words, or try “list all features” for a local search.</p> : null}
-      {turns?.map((turn) => <article className="review-panel" key={turn.id}>
-        <strong>You</strong><p className="record-text">{turn.text}</p>
-        <strong>{turn.reply.origin === 'IbmPlanning' ? (turn.reply.planningKind === 'question' ? 'AI · clarification needed' : 'AI · software planning')
-          : turn.reply.origin === 'LocalSearch' ? 'Local search' : turn.reply.origin === 'IbmDraft' ? 'IBM feature draft' : turn.reply.origin === 'Clarify' ? 'Prism' : 'Local draft'}</strong>
-        {turn.reply.guidance ? <p className="record-text">{turn.reply.guidance}</p> : null}
+      {turns?.length === 0 && !pending ? <div className="chat-empty"><span className="icon-tile"><Icon name="prism" /></span><strong>Start a conversation</strong><p>Ask a question or describe what you’d like to build.</p></div> : null}
+      {turns?.map((turn) => <article className="chat-turn" key={turn.id}>
+        <ChatUserMessage text={turn.text} />
+        <ChatAssistantMessage label={turn.reply.origin === 'IbmPlanning' ? (turn.reply.planningKind === 'question' ? 'Prism · clarification' : 'Prism · work item')
+          : turn.reply.origin === 'LocalSearch' ? 'Prism · local search' : turn.reply.origin === 'IbmDraft' || turn.reply.origin === 'LocalDraft' ? 'Prism · draft' : 'Prism'}>
+        {turn.reply.guidance ? <ChatReplyText text={turn.reply.guidance} /> : null}
+        {turn.id === latest?.id && turn.reply.origin === 'Clarify' && turn.reply.sourceRequest ? <button type="button" className="button button-secondary chat-edit-message" disabled={!canCompose || !!text} onClick={() => {
+          setText(turn.text)
+          requestId.current = null
+          composer.current?.focus()
+        }}>Edit message</button> : null}
+        {turn.reply.sources?.length ? <details className="chat-source-details"><summary>Sources used · {turn.reply.sources.length}</summary>
+          <ul aria-label="Provider context shared with IBM">{turn.reply.sources.map(source => <li key={source.url ?? source.label}>
+            {source.url ? <a href={source.url} target="_blank" rel="noreferrer">{source.label}</a> : source.label}
+            {source.revision ? <code title={source.revision}>{source.revision.slice(0, 10)}</code> : null}
+          </li>)}</ul>
+          <p className="secondary">Keep the sources checked to use them again. This reply is not reused as chat history.</p>
+        </details> : null}
         {turn.reply.origin === 'IbmPlanning' ? <PlanningSources projectId={projectId} sources={turn.reply.context ?? []} limited={!!turn.reply.contextLimited} /> : null}
+        {turn.reply.origin === 'IbmConversation' && turn.reply.contextLimited ? <p className="secondary">Older exchanges were outside the context limit for this reply.</p> : null}
         {turn.reply.plan ? <ProposalCard projectId={projectId} plan={turn.reply.plan} isLatest={turn.id === latest?.id}
+          path={path} model={enabled && !checkingAi ? ibmModel : null} coding={coding}
+          onRunning={running => { setCoding(running); onSending(running) }}
           receipt={history.data?.receipts?.find((receipt) => receipt.version === turn.reply.plan?.version)}
+          designUrl={turn.reply.sources?.find(source => source.label === 'Figma REST (PAT)' || source.label === 'Figma Remote MCP')?.url ?? undefined}
           disabled={!history.isSuccess || changingSession || send.isPending || execute.isPending}
           onReview={() => { execute.reset(); setConfirming(turn.reply.plan ?? undefined) }} /> : null}
-        {turn.reply.model ? <p className="secondary">Model: {turn.reply.model.modelId}</p> : null}
+        {turn.reply.model ? <p className="chat-model">{turn.reply.model.modelId}</p> : null}
         {turn.reply.origin === 'LocalSearch' ? <ChatMatches projectId={projectId} reply={turn.reply} /> : null}
         {turn.reply.draft ? <><p className="record-text">{turn.reply.draft.name} — proposed {kindLabel(turn.reply.draft.kind)}</p>
           {turn.reply.draft.description ? <p className="record-text">{turn.reply.draft.description}</p> : null}
           <button type="button" className="button button-secondary" disabled={send.isPending} aria-haspopup="dialog" onClick={() => setReviewing(turn.reply.draft ?? undefined)}>Open execution plan</button></> : null}
+        </ChatAssistantMessage>
       </article>)}
+      {pending ? <article className="chat-turn" key={pending.requestId}>
+        <ChatUserMessage text={pending.text} />
+        <ChatWaiting drafting={pending.intent === 'ai-plan'} />
+      </article> : null}
+    </div></div>
+    {showLatest ? <button className="button button-secondary chat-latest" type="button" onClick={jumpToLatest}>↓ Latest messages</button> : null}
     </div>
     {saved ? <div className="review-panel" role="region" aria-label="Execution results">
-      <p role="status">Execution finished: 1 of 3 steps completed.</p>
-      <ul className="compact-list">
-        <li><strong>Database — Created</strong> · <Link className="text-link" to={`/projects/${projectId}/features/${saved.id}`}>{saved.name}</Link></li>
-        <li><strong>GitHub — Blocked</strong> · No issue was created.</li>
-        <li><strong>Code — Blocked</strong> · No files were changed.</li>
-      </ul>
-      <p>The GitHub and Cline options below prepare text only.</p>
-      <div className="button-row">
-        <button type="button" className="button button-secondary" aria-haspopup="dialog" onClick={() => setHandoff('github')}>Prepare GitHub issue</button>
-        <button type="button" className="button button-secondary" aria-haspopup="dialog" onClick={() => setHandoff('cline')}>Prepare Cline task</button>
-      </div>
+      <p role="status">Created in PostgreSQL: <Link className="text-link" to={`/projects/${projectId}/features/${saved.id}`}>{saved.name}</Link></p>
+      <IssueDelivery key={saved.id} item={saved} projectId={projectId} />
     </div> : null}
+    {history.isSuccess ? <ChatMcpReads projectId={projectId} sessionPath={path} disabled={changingSession || send.isPending || execute.isPending} /> : null}
     {(turns?.length ?? 0) >= 50 ? <p className="notice">This session reached 50 exchanges. Start a new session to continue.</p> : null}
-    <form className="form-divider chat-composer" onSubmit={submit} aria-label="Send project chat message">
+    <form className="form-divider chat-composer" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); submit('ai-chat') }} aria-label="Send project chat message">
       {ibmModel ? <div className="form-field">
-        <label htmlFor={`${id}-ai`}><input id={`${id}-ai`} type="checkbox" checked={enabled} disabled={checkingAi || send.isPending || execute.isPending || changingSession}
+        <label className="check-row" htmlFor={`${id}-ai`}><input id={`${id}-ai`} type="checkbox" checked={enabled} disabled={checkingAi || send.isPending || execute.isPending || changingSession}
           aria-describedby={`${id}-ai-note`} onChange={(event) => { onConsentChange(event.target.checked); requestId.current = null; send.reset() }} /> Use IBM AI in this conversation</label>
-        <small id={`${id}-ai-note`}>Model: {ibmModel}. For planning replies, Send shares your message, up to four previous AI planning exchanges, the current proposal, and matching local work item titles and approved decision statements with OpenCode. Local search stays on this PC.</small>
+        <details className="chat-privacy" id={`${id}-ai-note`}><summary>What is shared with IBM?</summary><p>Send shares your message and up to 12 recent AI exchanges (within the context limit). Draft work item shares up to four AI exchanges, a previous unsaved proposal, and matching local titles and approved decisions.</p></details>
       </div> : null}
       <div className="form-field"><label htmlFor={`${id}-text`}>Message</label>
-        <textarea id={`${id}-text`} value={text} rows={3} maxLength={2200} required placeholder={enabled
-          ? 'e.g. I want restaurant owners to add dishes to their menu' : 'e.g. list all features'}
-          disabled={!canCompose}
+        <textarea ref={composer} id={`${id}-text`} value={text} rows={2} maxLength={2200} required placeholder={pending ? 'Waiting for Prism…' : 'Ask a question or describe a change…'}
+           disabled={!canCompose} aria-describedby={!enabled ? `${id}-send-note` : undefined}
+           onKeyDown={(event) => {
+             if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+               event.preventDefault()
+               submit('ai-chat')
+             }
+           }}
           onChange={(event) => { setText(event.target.value); requestId.current = null; send.reset() }} /></div>
-      <div className="button-row">
-        <button type="submit" className="button button-primary" disabled={!canSend}>{send.isPending ? 'Working…' : 'Send'}</button>
+      {!enabled ? <p id={`${id}-send-note`} className="secondary">
+        {checkingAi ? 'Checking AI status. You can write your message while you wait.' : !ibmModel ? <>
+          You can write a message now. To send it, check the OpenCode profile in{' '}
+          <Link to="/settings/ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab)</Link>,
+          then return here and select Refresh AI status.
+        </> : 'To send your message, select Use IBM AI in this conversation above.'}
+      </p> : null}
+      <div className="button-row chat-composer-actions">
+        <button type="submit" className="button button-primary" disabled={!canSend}><Icon name="send" /> {send.isPending && outgoing?.intent === 'ai-chat' ? 'Sending…' : 'Send'}</button>
+        <button type="button" className="button button-secondary" disabled={!canDraft} onClick={() => submit('ai-plan')}>{send.isPending && outgoing?.intent === 'ai-plan' ? 'Drafting…' : 'Draft work item'}</button>
+        <Link to={`/projects/${projectId}/features`} className="text-link">Local work items</Link>
       </div>
-      {send.error ? <p role="alert" className="notice error">{send.error.message}</p> : null}
+      {pending ? <p className="notice" role="status">{pending.intent === 'ai-plan' ? 'Preparing your draft…' : 'Working on your message…'}</p> : null}
+      {execute.data ? <div className="notice chat-submit-feedback">
+        <p role="status">Work item saved in Prism: <Link className="text-link" to={`/projects/${projectId}/features/${execute.data.featureId}`}>{execute.data.featureName}</Link></p>
+        <p>GitHub issue creation and coding are separate steps.</p>
+      </div> : null}
+      {blockedReply ? <div className="notice chat-submit-feedback" role="status">
+        <strong>{outgoing?.intent === 'ai-plan' ? 'Draft blocked by a source' : 'Request blocked by a source'}</strong>
+        <p>{blockedReply.guidance}</p>
+        {text.trim() === blockedTurn?.text ? <small>Your request is still in the message box.</small> : null}
+        {figmaBlocked ? <button type="button" className="button button-secondary" disabled={!canSubmit}
+          onClick={() => submit(outgoing?.intent ?? 'ai-plan', true)}>{outgoing ? 'Retry without Figma' : 'Draft without Figma'}</button> : null}
+      </div> : null}
+      {showDraftResult && !execute.data ? <div className="notice chat-submit-feedback">
+        <p role="status">{lastReply?.plan ? 'Draft ready to review.' : lastReply?.planningKind === 'question' ? 'Prism needs a detail before it can draft.' : 'Prism replied in the conversation.'}</p>
+        <button type="button" className="button button-secondary" onClick={jumpToLatest}>{lastReply?.plan ? 'See draft' : 'See reply'}</button>
+      </div> : null}
+      {canCompose && enabled && !text.trim() ? <p className="secondary">{priorRequest
+        ? 'Draft work item uses your last request if the message box is empty.' : 'Write a request to send it or draft a work item.'}</p> : null}
+      {send.error ? <p role="alert" className="notice error">{send.error.message} Your message is back in the composer.</p> : null}
     </form>
     {confirming ? <CreateDialog title="Create this work item?" description="Execute saves the displayed proposal in this project. The implementation tasks are recorded as suggestions, not jobs. No GitHub issue or code changes will be made."
       submitLabel="Execute" pendingLabel="Creating work item…" pending={execute.isPending} error={execute.error}
@@ -309,7 +452,6 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
       <ProposalDetails plan={confirming} />
     </CreateDialog> : null}
     {reviewing ? <FeatureCreateDialog projectId={projectId} draft={reviewing} onDismiss={() => setReviewing(undefined)} onSaved={setSaved} /> : null}
-    {saved && handoff ? <FeatureHandoff feature={saved} target={handoff} onDismiss={() => setHandoff(undefined)} /> : null}
   </>
 }
 
@@ -345,56 +487,27 @@ function ProposalDetails({ plan }: { plan: Plan }) {
 }
 
 /** A prior proposal is retained for context but cannot be executed after a newer turn. */
-function ProposalCard({ projectId, plan, receipt, isLatest, disabled, onReview }: {
-  projectId: string; plan: Plan; receipt?: PlanReceipt; isLatest: boolean; disabled: boolean; onReview: () => void
+function ProposalCard({ projectId, plan, receipt, designUrl, isLatest, disabled, path, model, coding, onRunning, onReview }: {
+  projectId: string; plan: Plan; receipt?: PlanReceipt; designUrl?: string; isLatest: boolean; disabled: boolean; onReview: () => void
+  path: string; model: string | null; coding: boolean; onRunning: (running: boolean) => void
 }) {
   return <div className="form-divider">
     <ProposalDetails plan={plan} />
-    {receipt ? <p role="status">Created in PostgreSQL: <Link className="text-link" to={`/projects/${projectId}/features/${receipt.featureId}`}>{receipt.featureName}</Link></p>
+    {plan.codingTarget ? <p>Code target: <code>{plan.codingTarget.repository}</code> · <code>{plan.codingTarget.commit.slice(0, 12)}</code></p> : null}
+    {receipt ? <>
+      <div className="chat-delivery-receipt">
+      <p><Badge tone="good">Saved in Prism</Badge> <Link className="text-link" to={`/projects/${projectId}/features/${receipt.featureId}`}>{receipt.featureName}</Link></p>
+      <p className="secondary">No GitHub issue, code change or pull request was created by saving this work item.</p>
+      <ChatCodingPilot path={path} projectId={projectId} version={receipt.version} target={plan.codingTarget} model={model} disabled={disabled || coding} onRunning={onRunning} />
+      <IssueDelivery projectId={projectId} designUrl={designUrl} showNextStep item={{ name: receipt.featureName, kind: plan.proposal.kind,
+        description: `${plan.proposal.description}\n\nAcceptance criteria:\n- ${plan.proposal.acceptanceCriteria.join('\n- ')}` }} />
+      </div>
+    </>
       : isLatest ? <>
-        <p className="secondary">Reply to refine this proposal. GitHub publishing and code execution are not available in this workspace.</p>
+        <p className="secondary">Review the proposal before saving it as a local work item.</p>
         <button type="button" className="button button-secondary" disabled={disabled} aria-haspopup="dialog" onClick={onReview}>Review and execute</button>
       </> : <p className="secondary">Previous proposal · not executable. Continue the conversation for a current plan.</p>}
   </div>
-}
-
-/** Prepares text from the saved record only. Opening GitHub sends no feature data; Cline is never launched here. */
-function FeatureHandoff({ feature, target, onDismiss }: { feature: SavedFeature; target: 'github' | 'cline'; onDismiss: () => void }) {
-  const id = useId()
-  const [repo, setRepo] = useState('')
-  const [copyStatus, setCopyStatus] = useState('')
-  const github = target === 'github'
-  const [owner, name, extra] = repo.trim().split('/')
-  const issueUrl = github && extra === undefined && /^[A-Za-z0-9-]{1,39}$/.test(owner) && name
-    && /^[A-Za-z0-9_.-]{1,100}$/.test(name) && name !== '.' && name !== '..'
-    ? `https://github.com/${owner}/${name}/issues/new` : null
-  const details = feature.description || 'No details yet. Confirm scope and acceptance criteria before implementation.'
-  const issueBody = `${kindLabel(feature.kind)} · ${feature.key}\n\n${details}`
-  const text = github ? issueBody : `Feature: ${feature.name}\n\n${issueBody}\n\nUse the intended repository. If requirements are unclear, ask before editing. Review the diff and test results before committing, pushing, or opening a pull request.`
-
-  /** Copies the preview only on request, with a manual fallback when the browser denies clipboard access. */
-  async function copy(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopyStatus('Copied to clipboard.')
-    } catch { setCopyStatus('Clipboard unavailable. Select and copy the text manually.') }
-  }
-
-  return <CreateDialog title={github ? 'Prepare GitHub issue' : 'Prepare Cline task'}
-    description={github ? 'GitHub Projects access is read-only. Choose the repository and submit the issue yourself on GitHub.'
-      : 'Review this text, then paste it into Cline in the intended workspace. Prism does not launch Cline or edit files.'}
-    submitLabel={github ? 'Copy issue body' : 'Copy task'} pendingLabel="Copying…" pending={false} error={null} onSubmit={copy} onDismiss={onDismiss}>
-    {github ? <>
-      <div className="form-field"><label htmlFor={`${id}-title`}>Issue title</label><input id={`${id}-title`} value={feature.name} readOnly /></div>
-      <div className="form-field"><label htmlFor={`${id}-repo`}>Target repository</label>
-        <input id={`${id}-repo`} value={repo} maxLength={140} placeholder="owner/repo" autoComplete="off" spellCheck={false} onChange={(event) => setRepo(event.target.value)} />
-        {issueUrl ? <a className="text-link" href={issueUrl} target="_blank" rel="noopener noreferrer">Open new issue on GitHub <Icon name="arrow" /></a> : null}</div>
-    </> : null}
-    <div className="form-field"><label htmlFor={`${id}-text`}>{github ? 'Issue body' : 'Task text'}</label>
-      <textarea id={`${id}-text`} value={text} rows={6} readOnly /></div>
-    {copyStatus ? <p className="notice" role="status">{copyStatus}</p> : null}
-  </CreateDialog>
 }
 
 /** Keeps historical results intact until the operator opts to browse current, paginated registry matches. */

@@ -47,7 +47,7 @@ internal static partial class ProjectChatEndpoints
         "search" => (null, Invalid("text", "Enter a search term of at most 120 characters.")),
         "draft-feature" => Draft(text),
         "auto" => await RouteMessage(projectId, text, db, ct),
-        "model" or IbmDraftIntent or PlanIntent => (null, Results.Problem(statusCode: 409, title: "Enable IBM AI in a saved project chat session first")),
+        "model" or IbmDraftIntent or PlanIntent or ConversationIntent => (null, Results.Problem(statusCode: 409, title: "Enable IBM AI in a saved project chat session first")),
         _ => (null, Invalid("intent", "Choose a supported chat action.")),
     };
 
@@ -152,5 +152,6 @@ internal static partial class ProjectChatEndpoints
     internal sealed record ModelUsage(string ModelId, long? ElapsedMs, int? InputTokens, int? OutputTokens);
     internal sealed record Reply(string Origin, Match[] Matches, bool Truncated, FeatureDraft? Draft, ModelUsage? Model = null,
         RegistryFilter? Filter = null, string? Guidance = null, bool OfferIbmDraft = false,
-        PlanRevision? Plan = null, string? PlanningKind = null, PlanningSource[]? Context = null, bool ContextLimited = false);
+        PlanRevision? Plan = null, string? PlanningKind = null, PlanningSource[]? Context = null, bool ContextLimited = false,
+        ChatSource[]? Sources = null, SourceOptions? SourceRequest = null);
 }

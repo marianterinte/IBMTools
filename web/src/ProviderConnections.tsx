@@ -35,9 +35,10 @@ async function request(path: string, init?: RequestInit) {
   return response
 }
 
-export function ProviderSourceLinks({ projectId, provider, active, renderReadCheck, onRemoved }: {
-  projectId: string; provider: Provider; active: boolean; renderReadCheck: (selectionId: string) => ReactNode
+export function ProviderSourceLinks({ projectId, provider, active, renderReadCheck, onRemoved, linkHint }: {
+  projectId: string; provider: Provider; active: boolean; renderReadCheck: (selectionId: string, sourceUrl: string) => ReactNode
   onRemoved?: (selectionId: string) => void
+  linkHint?: string
 }) {
   const api = `/api/v1/projects/${encodeURIComponent(projectId)}/source-selections`
   const queryKey = ['project', projectId, 'source-selections'] as const
@@ -86,7 +87,7 @@ export function ProviderSourceLinks({ projectId, provider, active, renderReadChe
         <label htmlFor={fieldId}>{title} URL</label>
         <input id={fieldId} type="url" value={url} onChange={(event) => setUrl(event.target.value)} required maxLength={2048}
           placeholder={placeholder} aria-describedby={`${fieldId}-hint`} disabled={change.isPending} autoComplete="off" spellCheck={false} />
-        <small id={`${fieldId}-hint`} className="secondary">{hint}</small>
+        <small id={`${fieldId}-hint`} className="secondary">{linkHint ?? hint}</small>
       </div>
       <button className="button button-primary" type="submit" disabled={change.isPending}>
         {change.isPending && change.variables && 'url' in change.variables ? 'Saving link…' : 'Save link'}
@@ -100,7 +101,7 @@ export function ProviderSourceLinks({ projectId, provider, active, renderReadChe
     {links.length ? <ul className="compact-list saved-source-links" aria-label={`Saved ${title} links`}>
       {links.map(({ id, sourceUrl }) => <li key={id}>
         <a className="text-link" href={sourceUrl} target="_blank" rel="noopener noreferrer">{sourceUrl}</a>
-        {renderReadCheck(id)}
+        {renderReadCheck(id, sourceUrl)}
         <button className="button button-secondary" type="button" disabled={change.isPending}
           aria-label={`Remove link ${sourceUrl}`} onClick={() => { setStatus(''); change.mutate({ remove: id }) }}>
           {change.isPending && change.variables && 'remove' in change.variables && change.variables.remove === id ? 'Removing…' : 'Remove'}

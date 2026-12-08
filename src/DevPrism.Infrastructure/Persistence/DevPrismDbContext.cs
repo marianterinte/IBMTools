@@ -47,6 +47,9 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         project.Property(row => row.Name).HasColumnName("name").HasMaxLength(160);
         project.Property(row => row.CreatedAt).HasColumnName("created_at");
         project.Property(row => row.Version).HasColumnName("version").IsConcurrencyToken();
+        project.Property(row => row.BackendStack).HasColumnName("backend_stack").HasMaxLength(30);
+        project.Property(row => row.FrontendStack).HasColumnName("frontend_stack").HasMaxLength(30);
+        project.Property(row => row.GitHubRepository).HasColumnName("github_repository").HasMaxLength(140);
         project.HasIndex(row => new { row.OwnerId, row.Slug }).IsUnique();
 
         var connection = modelBuilder.Entity<ConnectionRecord>();

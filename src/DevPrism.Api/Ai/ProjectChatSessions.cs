@@ -2,6 +2,7 @@
 namespace DevPrism.Api.Ai;
 
 using System.Text.Json;
+using DevPrism.Api.Mcp;
 using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -26,6 +27,16 @@ internal static partial class ProjectChatEndpoints
         sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/execute", ExecutePlan)
             .Produces<PlanReceipt>(201).Produces<PlanReceipt>().Produces(404)
             .ProducesValidationProblem().ProducesProblem(409).ProducesProblem(503);
+        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/coding-pilot", RunCodingPilot)
+            .Produces<RatingCodingPilot.Result>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/coding-pilot/branch", CreatePilotBranch)
+            .Produces<RatingCodingPilot.BranchResult>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        sessions.MapPost("/{sessionId:guid}/sources/{selectionId:guid}/read", ReadSource)
+            .Produces<McpReadObservation>().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        chat.MapPost("/repository/check", CheckRepository).Produces<RepositoryStatus>().Produces(404).ProducesProblem(503);
+        chat.MapGet("/coding-pilot", CodingPilotStatus).Produces<CodingPilotAvailability>().Produces(404).ProducesProblem(503);
+        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/repository-run", RunRepositoryPlan)
+            .Produces<LocalRepoCoding.RepoResult>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
     }
 
     /// <summary>Lists session metadata, newest activity first, without loading transcripts or contacting a provider.</summary>
@@ -75,21 +86,26 @@ internal static partial class ProjectChatEndpoints
 
     /// <summary>Records one exchange. AI sends require explicit approval for this message and support replay of completed results.</summary>
     private static Task<IResult> SaveTurn(Guid projectId, Guid sessionId, PostTurn input, DevPrismDbContext db, IConfiguration configuration,
-        IbmProfiles profiles, OpenCodeModelProbe probe, TimeProvider clock, CancellationToken ct) =>
+        IbmProfiles profiles, OpenCodeModelProbe probe, GitHubAuthorization github, McpSessionState mcp, FigmaPat pat, FigmaRest figma, GitHubRepoReader repos, LocalRepoCoding localRepo, GitHubRepositoryRun githubRun,
+        ILoggerFactory logs, TimeProvider clock, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
             var text = input.Text?.Trim();
             if (input.RequestId == Guid.Empty) return Invalid("requestId", "Supply a message ID.");
             if (text is not { Length: > 0 and <= 2200 } || text.Contains('\0')) return Invalid("text", "Enter a message of at most 2200 characters.");
-            if (input.Intent == PlanIntent)
+            if (input.Intent is PlanIntent or ConversationIntent)
             {
-                if (input.AllowIbm != true) return Invalid("allowIbm", "Enable IBM planning for this conversation before sending context.");
-                if (SearchFilter(text) is { } filter)
-                    return await PersistTurn(projectId, sessionId, input, text, db, clock, await Search(projectId, filter, db, ct), ct);
+                if (input.AllowIbm != true) return Invalid("allowIbm", "Enable IBM AI for this conversation before sending context.");
                 if (input.ExpectedModel is not { Length: > 0 and <= 160 } model)
-                    return Invalid("expectedModel", "Enable planning for the displayed OpenCode model before sending this message.");
-                return await SavePlanningTurn(projectId, sessionId, input, model, text, db, profiles, probe, clock, ct);
+                    return Invalid("expectedModel", "Enable AI for the displayed OpenCode model before sending this message.");
+                if (input.Sources is { } sources && (sources.Figma is not (null or "rest" or "mcp")
+                    || sources.Figma is null && sources.FigmaSelectionId is not null
+                    || sources.RepoCode is { } repo && (!GitHubRepoReader.ValidCommit(repo.Commit)
+                        || GitHubRepoRef.DeliveryTarget(repo.Repository) is not { } target || target != repo.Repository)))
+                    return Invalid("sources", "Choose a supported chat source.");
+                return await SaveAiTurn(projectId, sessionId, input, model, text, db, profiles, probe, new(github, mcp, pat, figma, repos, localRepo, githubRun, logs, clock), ct);
             }
+            if (input.Sources is not null) return Invalid("sources", "Sources are supported only by AI chat and planning.");
             if (input.Intent == IbmDraftIntent)
             {
                 if (input.AllowIbm != true) return Invalid("allowIbm", "Approve sending this message to IBM before drafting.");
@@ -109,7 +125,7 @@ internal static partial class ProjectChatEndpoints
         if (await Replay(projectId, sessionId, input, text, db, ct) is { } replay) return replay;
         if (session.TurnCount >= MaxTurns) return SessionFull();
         if (expectedTurnCount is int expected && expected != session.TurnCount)
-            return Conflict("The conversation changed during planning. Read the new messages and retry.");
+            return Conflict("The conversation changed while processing your message. Read the new messages and retry.");
         if (preparedReply?.Plan is { } plan && await db.ChatPlanReceipts.AsNoTracking().AnyAsync(row => row.ProjectId == projectId
             && row.SessionId == sessionId && row.PlanId == plan.Id, ct)) return Conflict("The previous plan was just executed. Send a new request.");
         if (preparedReply is null)
@@ -136,7 +152,8 @@ internal static partial class ProjectChatEndpoints
         var prior = await db.ChatTurns.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId
             && row.SessionId == sessionId && row.Id == input.RequestId, ct);
         if (prior is null) return null;
-        return prior.Text == text && prior.Intent == input.Intent ? Results.Ok(ToTurn(prior))
+        var turn = ToTurn(prior);
+        return prior.Text == text && prior.Intent == input.Intent && turn.Reply.SourceRequest == input.Sources ? Results.Ok(turn)
             : Conflict("The message ID was already used with different text or action.");
     }
 
@@ -166,7 +183,7 @@ internal static partial class ProjectChatEndpoints
     private static Turn ToTurn(ProjectChatTurnRecord row) => new(row.Id, row.Text, row.CreatedAt, JsonSerializer.Deserialize<Reply>(row.ReplyJson)!);
     private static IResult Conflict(string title) => Results.Problem(statusCode: 409, title: title);
 
-    internal sealed record PostTurn(Guid RequestId, string? Intent, string? Text, bool? AllowIbm = null, string? ExpectedModel = null);
+    internal sealed record PostTurn(Guid RequestId, string? Intent, string? Text, bool? AllowIbm = null, string? ExpectedModel = null, SourceOptions? Sources = null);
     internal sealed record Session(Guid Id, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int TurnCount);
     internal sealed record Sessions(Session[] Items);
     internal sealed record Turn(Guid Id, string Text, DateTimeOffset CreatedAt, Reply Reply);

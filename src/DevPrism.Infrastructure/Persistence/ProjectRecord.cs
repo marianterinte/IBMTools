@@ -10,4 +10,7 @@ public sealed class ProjectRecord
     public required string Name { get; set; }
     public DateTimeOffset CreatedAt { get; init; }
     public long Version { get; set; } = 1;
+    public string? BackendStack { get; set; }
+    public string? FrontendStack { get; set; }
+    public string? GitHubRepository { get; set; }
 }
