@@ -47,10 +47,11 @@ internal sealed class McpSessionState(TimeProvider clock) : IDisposable
     private sealed record Entry(McpProfile Profile, AccessToken? Token, Observation Observation);
 
     internal sealed record Observation(string State, DateTimeOffset? CheckedAt);
-    internal sealed class AccessToken(string value, DateTimeOffset expiresAt)
+    internal sealed class AccessToken(string value, DateTimeOffset expiresAt, bool canWriteProjects = false)
     {
         internal string Value { get; } = value;
         internal DateTimeOffset ExpiresAt { get; } = expiresAt;
+        internal bool CanWriteProjects { get; } = canWriteProjects;
     }
 
     internal sealed class AuthAttempt(Guid? routeProjectId, McpProfile profile, string state, string verifier)

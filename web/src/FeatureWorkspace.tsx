@@ -28,9 +28,11 @@ export function FeatureWorkspace({ projectId, featureId }: {
   const page = `/projects/${projectId}/features`
   const api = `/api/v1${page}`
   const [params] = useSearchParams()
+  const view = params.get('view')
+  const hasLocalFilter = ['search', 'kind', 'after'].some(key => params.has(key))
   if (featureId) return <FeatureDetail projectId={projectId} featureId={featureId} page={page} api={api} />
-  if (params.get('view') === 'board') return <>
-    <PageIntro eyebrow="Project / Features" title="Feature" accent="explorer" description="View the active tracker alongside your local features." hero />
+  if (view === 'board' || (view !== 'local' && !hasLocalFilter)) return <>
+    <PageIntro eyebrow="Project / Features" title="Project" accent="board" description="See work and status from the active project tracker." hero />
     <ExplorerViews page={page} board />
     <ProjectBoard key={projectId} projectId={projectId} />
   </>
@@ -40,8 +42,8 @@ export function FeatureWorkspace({ projectId, featureId }: {
 /** Links between views; only the Board view mounts a provider read. */
 function ExplorerViews({ page, board = false }: { page: string; board?: boolean }) {
   return <nav aria-label="Feature Explorer views" className="explorer-views">
-    <Link className={`button ${board ? 'button-secondary' : 'button-primary'}`} aria-current={board ? undefined : 'page'} to={page}><Icon name="layers" /> Features</Link>
-    <Link className={`button ${board ? 'button-primary' : 'button-secondary'}`} aria-current={board ? 'page' : undefined} to={`${page}?view=board`}><Icon name="boards" /> Board</Link>
+    <Link className={`button ${board ? 'button-primary' : 'button-secondary'}`} aria-current={board ? 'page' : undefined} to={page}><Icon name="boards" /> Board</Link>
+    <Link className={`button ${board ? 'button-secondary' : 'button-primary'}`} aria-current={board ? undefined : 'page'} to={`${page}?view=local`}><Icon name="layers" /> Local features</Link>
   </nav>
 }
 
@@ -62,12 +64,17 @@ function FeatureListView({ projectId, page, api }: {
     queryFn: ({ signal }) => requestFeature<RegistryPage>(`${api}?${registryParams(filter, after)}`, { signal }),
   })
 
+  function showLocal(params: URLSearchParams) {
+    params.set('view', 'local')
+    setParams(params)
+  }
+
   /** Searches only on form submission, avoiding requests for incomplete input. */
   function find(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
     const value = data.get('kind')
-    setParams(registryParams({ search: String(data.get('search') ?? '').trim(),
+    showLocal(registryParams({ search: String(data.get('search') ?? '').trim(),
       kind: value === 'feature' || value === 'user-story' ? value : null }))
   }
 
@@ -107,8 +114,8 @@ function FeatureListView({ projectId, page, api }: {
             </li>)}
           </ul> : null}
           {after || features.data?.nextCursor ? <nav className="button-row" aria-label="Registry pages">
-            {after ? <button type="button" className="button button-secondary" onClick={() => setParams(registryParams(filter))}>First page</button> : null}
-            {features.data?.nextCursor ? <button type="button" className="button button-secondary" onClick={() => setParams(registryParams(filter, features.data?.nextCursor))}>Next page</button> : null}
+            {after ? <button type="button" className="button button-secondary" onClick={() => showLocal(registryParams(filter))}>First page</button> : null}
+            {features.data?.nextCursor ? <button type="button" className="button button-secondary" onClick={() => showLocal(registryParams(filter, features.data?.nextCursor))}>Next page</button> : null}
           </nav> : null}
         </section>
       </WorkspaceColumns>
@@ -129,7 +136,7 @@ function FeatureDetail({ projectId, featureId, page, api }: {
   return (
     <>
       <PageIntro eyebrow="Project / Features / Detail" title={featureData?.name ?? 'Feature details'} description="A local feature and its versioned decision memory."
-        action={<Link className="button button-secondary" to={page}><Icon name="back" /> All features</Link>} />
+        action={<Link className="button button-secondary" to={`${page}?view=local`}><Icon name="back" /> Local features</Link>} />
       <WorkspaceColumns context={<>
         {featureData ? <>
           <ContextCard title="Feature record" icon="layers"><dl className="record-fields"><div><dt>Type</dt><dd>{kindLabel(featureData.kind)}</dd></div><div><dt>Key</dt><dd>{featureData.key}</dd></div><div><dt>Local revision</dt><dd>{featureData.version}</dd></div></dl></ContextCard>

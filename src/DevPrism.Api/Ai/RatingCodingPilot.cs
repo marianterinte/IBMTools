@@ -133,13 +133,23 @@ internal sealed partial class RatingCodingPilot(IConfiguration config)
     internal static async Task<CommandResult> Invoke(string executable, string[] args, string? input, CancellationToken ct)
         => await Run(executable, ["--connection", PodmanConnection, .. args], input, ct);
 
-    internal static async Task<CommandResult> Run(string executable, string[] args, string? input, CancellationToken ct, int outputLimit = 512)
+    internal static async Task<CommandResult> Run(string executable, string[] args, string? input, CancellationToken ct, int outputLimit = 512, bool utf8 = false, bool nonInteractiveGit = false)
     {
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardInput = true,
             RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
         foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("ConnectionStrings__", StringComparison.OrdinalIgnoreCase)
             || key.StartsWith("Mcp__", StringComparison.OrdinalIgnoreCase) || key.Contains("API_KEY", StringComparison.OrdinalIgnoreCase)
             || key.Contains("TOKEN", StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(key);
+        if (utf8)
+        {
+            start.StandardOutputEncoding = System.Text.Encoding.UTF8;
+            start.StandardErrorEncoding = System.Text.Encoding.UTF8;
+        }
+        if (nonInteractiveGit)
+        {
+            start.Environment["GIT_TERMINAL_PROMPT"] = "0";
+            start.Environment["GCM_INTERACTIVE"] = "never";
+        }
         foreach (var arg in args) start.ArgumentList.Add(arg);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Podman could not start.");
         var stdout = Drain(process.StandardOutput, outputLimit, ct);

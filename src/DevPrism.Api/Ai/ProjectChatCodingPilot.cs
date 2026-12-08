@@ -93,6 +93,7 @@ internal static partial class ProjectChatEndpoints
                 && row.SessionId == sessionId && row.Id == version && row.Intent == PlanIntent, ct);
             if (turn is null || ToTurn(turn).Reply.Plan is not { CodingTarget: { } target } plan || plan.PlaybookVersion != PlaybookVersion)
                 return Conflict("Draft a new plan with the checked, runnable Repo code source selected.");
+            if (plan.RunProfile == DotNetReactBootstrap.Profile) return Conflict("Use Run approved starter for this plan.");
             var settings = await db.Projects.AsNoTracking().Where(row => row.Id == projectId)
                 .Select(row => new { row.Version, row.GitHubRepository }).SingleAsync(ct);
             if (settings.Version != plan.ProjectVersion || settings.GitHubRepository != target.Repository

@@ -168,8 +168,8 @@ internal static partial class ProjectChatEndpoints
             try
             {
                 await using var transaction = await db.Database.BeginTransactionAsync(ct);
-                // Decision approval locks the same project exclusively, so the checked rules stay current through commit.
-                if (await db.Database.SqlQuery<Guid>($"SELECT id FROM projects WHERE id = {projectId} FOR SHARE").ToArrayAsync(ct) is not [_])
+                // Serialize approvals that might reuse the same starter work item, and hold decision revisions stable.
+                if (await db.Database.SqlQuery<Guid>($"SELECT id FROM projects WHERE id = {projectId} FOR UPDATE").ToArrayAsync(ct) is not [_])
                     return Results.NotFound();
                 var sessions = await db.ChatSessions.FromSql($"SELECT * FROM project_chat_sessions WHERE project_id = {projectId} AND id = {sessionId} FOR UPDATE").ToArrayAsync(ct);
                 if (sessions is not [var session]) return Results.NotFound();
@@ -194,12 +194,23 @@ internal static partial class ProjectChatEndpoints
                     + "\n\nProposed tasks:\n- " + string.Join("\n- ", proposal.Tasks.Select(task => task.Area + ": " + task.Title));
                 if (FeatureEndpoints.Validate(projectId, new(key, proposal.Title, description, proposal.Kind), clock, out var feature) is { } error) return error;
                 if (feature is null) throw new InvalidOperationException("Validated plan has no work item.");
+                if (plan.RunProfile == DotNetReactBootstrap.Profile)
+                {
+                    var existing = await db.Features.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId && row.Key == key, ct);
+                    if (existing is not null)
+                    {
+                        if (existing.Name != feature.Name || existing.Description != feature.Description || existing.Kind != feature.Kind)
+                            return Conflict("A different work item already uses the starter key.");
+                        feature = existing;
+                    }
+                    else db.Features.Add(feature);
+                }
+                else db.Features.Add(feature);
                 var receipt = new ChatPlanReceiptRecord
                 {
                     ProjectId = projectId, SessionId = sessionId, PlanId = plan.Id, PlanVersion = version,
                     FeatureId = feature.Id, FeatureName = feature.Name, CreatedAt = DatabaseTime(clock),
                 };
-                db.Features.Add(feature);
                 db.ChatPlanReceipts.Add(receipt);
                 await db.SaveChangesAsync(ct);
                 await transaction.CommitAsync(ct);
@@ -230,7 +241,7 @@ internal static partial class ProjectChatEndpoints
     internal sealed record PlanningSource(string Kind, Guid Id, Guid FeatureId, string Label, long Revision);
     private sealed record PlanningContext(PlanningSource[] Sources, PlanningFact[] Facts, bool Limited = false);
     internal sealed record PlanRevision(Guid Id, Guid Version, PlanningProposal Proposal, PlanningSource[] Sources, string PlaybookVersion,
-        long? ProjectVersion = null, RepoCodeSelection? CodingTarget = null);
+        long? ProjectVersion = null, RepoCodeSelection? CodingTarget = null, string? RunProfile = null);
     internal sealed record ExecutePlanInput(bool Approved);
     internal sealed record PlanReceipt(Guid PlanId, Guid Version, Guid FeatureId, string FeatureName, DateTimeOffset CreatedAt);
     private sealed class ContextLimitException : Exception;

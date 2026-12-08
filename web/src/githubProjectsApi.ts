@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 
 export const githubApi = '/api/v1/mcp/github'
 export const githubStatusKey = ['github-projects-status'] as const
-export type GitHubStatus = { configured: boolean; canEdit: boolean; source: 'Local' | 'External' | 'None' | 'Unreadable'; connected: boolean }
+export type GitHubStatus = { configured: boolean; canEdit: boolean; source: 'Local' | 'External' | 'None' | 'Unreadable'; connected: boolean; canWriteProjects?: boolean }
 
 export const githubAuthMessages: Record<string, string> = {
   connected: 'GitHub returned from sign-in. The current connection status for this PC is shown below.',

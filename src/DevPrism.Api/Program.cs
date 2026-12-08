@@ -37,6 +37,7 @@ builder.Services.AddSingleton<OpenCodeModelProbe>();
 builder.Services.AddSingleton<RatingCodingPilot>();
 builder.Services.AddSingleton<LocalRepoCoding>();
 builder.Services.AddSingleton<GitHubRepositoryRun>();
+builder.Services.AddSingleton<DotNetReactBootstrap>();
 builder.Services.AddSingleton<BoardItemProofs>();
 
 var app = builder.Build();

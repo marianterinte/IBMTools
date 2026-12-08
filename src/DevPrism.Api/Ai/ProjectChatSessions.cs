@@ -37,6 +37,12 @@ internal static partial class ProjectChatEndpoints
         chat.MapGet("/coding-pilot", CodingPilotStatus).Produces<CodingPilotAvailability>().Produces(404).ProducesProblem(503);
         sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/repository-run", RunRepositoryPlan)
             .Produces<LocalRepoCoding.RepoResult>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/bootstrap", RunBootstrap)
+            .Produces<DotNetReactBootstrap.Result>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        sessions.MapGet("/{sessionId:guid}/plans/{version:guid}/bootstrap/delivery", BootstrapDeliveryStatus)
+            .Produces<DotNetReactBootstrap.Artifact>().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/bootstrap/delivery", PublishBootstrap)
+            .Produces<DotNetReactBootstrap.DeliveryResult>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
     }
 
     /// <summary>Lists session metadata, newest activity first, without loading transcripts or contacting a provider.</summary>
@@ -87,7 +93,7 @@ internal static partial class ProjectChatEndpoints
     /// <summary>Records one exchange. AI sends require explicit approval for this message and support replay of completed results.</summary>
     private static Task<IResult> SaveTurn(Guid projectId, Guid sessionId, PostTurn input, DevPrismDbContext db, IConfiguration configuration,
         IbmProfiles profiles, OpenCodeModelProbe probe, GitHubAuthorization github, McpSessionState mcp, FigmaPat pat, FigmaRest figma, GitHubRepoReader repos, LocalRepoCoding localRepo, GitHubRepositoryRun githubRun,
-        ILoggerFactory logs, TimeProvider clock, CancellationToken ct) =>
+        DotNetReactBootstrap bootstrap, ILoggerFactory logs, TimeProvider clock, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
             var text = input.Text?.Trim();
@@ -95,6 +101,8 @@ internal static partial class ProjectChatEndpoints
             if (text is not { Length: > 0 and <= 2200 } || text.Contains('\0')) return Invalid("text", "Enter a message of at most 2200 characters.");
             if (input.Intent is PlanIntent or ConversationIntent)
             {
+                if (IsBootstrapRequest(text))
+                    return await DraftBootstrap(projectId, sessionId, input with { Intent = PlanIntent }, text, db, bootstrap, clock, ct);
                 if (input.AllowIbm != true) return Invalid("allowIbm", "Enable IBM AI for this conversation before sending context.");
                 if (input.ExpectedModel is not { Length: > 0 and <= 160 } model)
                     return Invalid("expectedModel", "Enable AI for the displayed OpenCode model before sending this message.");

@@ -29,7 +29,7 @@ internal static class GitHubProjectsEndpoints
     private static Status Describe(GitHubCredentials credentials, GitHubAuthorization auth)
     {
         var configuration = credentials.Describe();
-        return new(configuration.Configured, configuration.CanEdit, configuration.Source, auth.Token is not null);
+        return new(configuration.Configured, configuration.CanEdit, configuration.Source, auth.Token is not null, auth.Token?.CanWriteProjects == true);
     }
 
     private static async Task<IResult> SaveCredentials(HttpRequest request, GitHubCredentials credentials,
@@ -71,7 +71,7 @@ internal static class GitHubProjectsEndpoints
         {
             if (credentials.Current is null) return Results.Problem(statusCode: 409, title: "Set up a GitHub OAuth app on this PC first");
             if (input.ProjectId is Guid project && !await SourceSelectionEndpoints.OwnsProject(db, project, ct)) return Results.NotFound();
-            var (url, state) = auth.Start(input.ProjectId);
+            var (url, state) = auth.Start(input.ProjectId, input.WriteProjects);
             context.Response.Cookies.Append(GitHubAuthorization.Cookie, state, CallbackCookie());
             return Results.Ok(new AuthorizationStart(url));
         }
@@ -182,8 +182,8 @@ internal static class GitHubProjectsEndpoints
     };
 
     private static IResult DatabaseUnavailable() => Results.Problem(statusCode: 503, title: "The local project database is unavailable");
-    internal sealed record Status(bool Configured, bool CanEdit, string Source, bool Connected);
+    internal sealed record Status(bool Configured, bool CanEdit, string Source, bool Connected, bool CanWriteProjects);
     private sealed record CredentialInput(string? ClientId, string? ClientSecret);
-    private sealed record StartInput(Guid? ProjectId);
+    private sealed record StartInput(Guid? ProjectId, bool WriteProjects = false);
     private sealed record AuthorizationStart(string AuthorizationUrl);
 }

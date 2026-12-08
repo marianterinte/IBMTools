@@ -22,6 +22,11 @@
   </PropertyGroup>
 
   <!-- Publishing packages already-built assets; restore/build on either side stays independent. -->
+  <ItemGroup>
+    <Content Remove="Scaffold\DotNetReact\**\*" />
+    <EmbeddedResource Include="Scaffold\DotNetReact\**\*" LogicalName="DishRatingStarter/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <Target Name="IncludeReactAssets" BeforeTargets="ComputeFilesToPublish">
     <PropertyGroup>
       <ReactDist>$(MSBuildProjectDirectory)/../../web/dist</ReactDist>

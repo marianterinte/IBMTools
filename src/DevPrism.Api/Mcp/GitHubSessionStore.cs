@@ -30,7 +30,7 @@ internal sealed class GitHubSessionStore(string localData)
                 var saved = JsonSerializer.Deserialize<Grant>(plain);
                 return saved is { Value.Length: > 0 and <= 4096 } && saved.ExpiresAt > now && saved.App == AppIdentity(app)
                     && !saved.Value.Any(ch => char.IsControl(ch) || char.IsWhiteSpace(ch))
-                    ? new(saved.Value, saved.ExpiresAt) : null;
+                    ? new(saved.Value, saved.ExpiresAt, saved.CanWriteProjects) : null;
             }
             finally { CryptographicOperations.ZeroMemory(plain); }
         }
@@ -46,7 +46,7 @@ internal sealed class GitHubSessionStore(string localData)
     [SupportedOSPlatform("windows")]
     private static void SaveWindows(string path, LocalOAuthCredentials.Pair app, McpSessionState.AccessToken token)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Grant(AppIdentity(app), token.Value, token.ExpiresAt));
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Grant(AppIdentity(app), token.Value, token.ExpiresAt, token.CanWriteProjects));
         try
         {
             var encrypted = ProtectedData.Protect(bytes, Entropy, DataProtectionScope.CurrentUser);
@@ -74,5 +74,5 @@ internal sealed class GitHubSessionStore(string localData)
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
-    private sealed record Grant(string App, string Value, DateTimeOffset ExpiresAt);
+    private sealed record Grant(string App, string Value, DateTimeOffset ExpiresAt, bool CanWriteProjects = false);
 }

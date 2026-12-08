@@ -53,11 +53,13 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>()
   const state = status.data
   const connection = useMutation({
-    mutationFn: async (operation: 'connect' | 'disconnect') => {
+    mutationFn: async (operation: 'connect' | 'connect-write' | 'disconnect') => {
       if (operation === 'disconnect') {
         return request<GitHubStatus>(`${githubApi}/disconnect`, { method: 'POST' })
       }
-      const result = await request<{ authorizationUrl: string }>(`${githubApi}/connect`, json('POST', { projectId: projectId ?? null }))
+      const result = await request<{ authorizationUrl: string }>(`${githubApi}/connect`, json('POST', {
+        projectId: projectId ?? null, writeProjects: operation === 'connect-write',
+      }))
       const url = new URL(result.authorizationUrl)
       if (url.origin !== 'https://github.com' || url.pathname !== '/login/oauth/authorize') throw new Error('Unexpected GitHub sign-in address.')
       window.location.assign(url.href)
@@ -118,17 +120,19 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
   }
 
   return <>
-    <p>{connected ? 'Your GitHub account is connected. Boards are saved per DEV PRISM AI project and loaded read-only.'
-      : 'Connect your GitHub account to view GitHub Projects boards. DEV PRISM AI cannot create, edit, or move cards on GitHub.'}</p>
+    <p>{connected ? (state?.canWriteProjects ? 'Board writing is authorized for explicitly approved delivery actions.' : 'Your GitHub account is connected for reading project boards.')
+      : 'Connect your GitHub account to view GitHub Projects boards.'}</p>
     {!projectId ? <GitHubProjectPicker projects={projects} loading={projectsLoading} /> : null}
     {status.isError ? <p className="notice error" role="alert">Could not load the local GitHub setup status.</p> : null}
-    {state?.source === 'Local' && state.configured ? <p className="notice">OAuth credentials and verified read-only sessions are protected on this PC. Reconnect if the session expires or GitHub revokes access. Another PC needs its own setup.</p> : null}
+    {state?.source === 'Local' && state.configured ? <p className="notice">OAuth credentials and verified sessions are protected on this PC. Reconnect if the session expires or GitHub revokes access. Another PC needs its own setup.</p> : null}
     {state && !state.configured ? <p className="notice">This PC does not have a usable saved OAuth client. Set up the GitHub OAuth App credentials once; never enter your GitHub password here.</p> : null}
     <div className="button-row">
       {state?.canEdit ? <button type="button" className="button button-secondary" disabled={busy}
         aria-expanded={showSetup} aria-controls={setupId} onClick={() => setShowSetup(!showSetup)}>{state.configured ? 'Edit GitHub credentials' : 'Set up GitHub sign-in'}</button> : null}
       {!connected ? <button type="button" className="button button-primary" disabled={busy || status.isError || !state?.configured}
         onClick={() => { setNotice(undefined); connection.mutate('connect') }}>Connect GitHub</button> : null}
+      {state?.configured && !state.canWriteProjects ? <button type="button" className="button button-secondary" disabled={busy || status.isError}
+        onClick={() => { setNotice(undefined); connection.mutate('connect-write') }}>Authorize board writing</button> : null}
       {connected ? <button type="button" className="button button-secondary" disabled={busy}
         onClick={() => { setNotice(undefined); connection.mutate('disconnect') }}>Disconnect locally</button> : null}
     </div>

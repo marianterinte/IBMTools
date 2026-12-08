@@ -34,15 +34,15 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
         store.Clear();
     }
 
-    internal (string Url, string State) Start(Guid? projectId)
+    internal (string Url, string State) Start(Guid? projectId, bool writeProjects)
     {
         var credential = credentials.Current ?? throw new InvalidOperationException();
         var state = RandomValue();
         var verifier = RandomValue();
-        pending = new(state, verifier, projectId, clock.GetUtcNow().AddMinutes(10));
+        pending = new(state, verifier, projectId, clock.GetUtcNow().AddMinutes(10), writeProjects);
         return (QueryHelpers.AddQueryString(AuthorizeUrl, new Dictionary<string, string?>
         {
-            ["client_id"] = credential.ClientId, ["redirect_uri"] = Redirect, ["scope"] = Scope,
+            ["client_id"] = credential.ClientId, ["redirect_uri"] = Redirect, ["scope"] = writeProjects ? "project" : Scope,
             ["state"] = state, ["response_type"] = "code",
             ["code_challenge"] = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))),
             ["code_challenge_method"] = "S256",
@@ -81,7 +81,7 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
             || McpJson.Text(root, "access_token") is not { Length: > 0 and <= 4096 } token
             || token.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))) return null;
         var scopes = McpJson.Text(root, "scope")?.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (scopes is not [Scope]) return null;
+        if (attempt.WriteProjects ? scopes is not ["project"] : scopes is not [Scope]) return null;
         // GitHub OAuth apps can issue non-expiring tokens. Use a local lease without extending a provider expiry.
         var lifetime = 30 * 24 * 60 * 60;
         if (McpJson.Property(root, "expires_in", out var duration))
@@ -89,7 +89,7 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
             if (duration.ValueKind != JsonValueKind.Number || !duration.TryGetInt32(out var seconds) || seconds <= 0) return null;
             lifetime = Math.Min(lifetime, seconds);
         }
-        return new(token, clock.GetUtcNow().AddSeconds(lifetime));
+        return new(token, clock.GetUtcNow().AddSeconds(lifetime), attempt.WriteProjects);
     }
 
     internal void Accept(McpSessionState.AccessToken token)
@@ -101,5 +101,5 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
     private static bool Matches(string? value, string expected) => value?.Length == expected.Length
         && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(value), Encoding.ASCII.GetBytes(expected));
     private static string RandomValue() => WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-    internal sealed record Attempt(string State, string Verifier, Guid? ProjectId, DateTimeOffset ExpiresAt);
+    internal sealed record Attempt(string State, string Verifier, Guid? ProjectId, DateTimeOffset ExpiresAt, bool WriteProjects);
 }

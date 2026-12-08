@@ -5,6 +5,7 @@ import { Link } from 'react-router'
 import { ChatMcpReads } from './ChatMcpReads'
 import { ChatContext, type ChatContextSelection, type RepoCodeSelection } from './ChatContext'
 import { ChatCodingPilot } from './ChatCodingPilot'
+import { BootstrapPublish } from './BootstrapPublish'
 import { ChatAssistantMessage, ChatReplyText, ChatUserMessage, ChatWaiting } from './ChatPresentation'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
 import { IssueDelivery } from './IssueDelivery'
@@ -20,12 +21,13 @@ type Draft = { key: string; name: string; description: string; kind?: FeatureKin
 type PlanningSource = { kind: 'work-item' | 'approved-decision'; id: string; featureId: string; label: string; revision: number }
 type Plan = {
   id: string; version: string; playbookVersion: string; sources: PlanningSource[]
+  runProfile?: string | null
   codingTarget?: { repository: string; commit: string } | null
   proposal: { kind: FeatureKind; title: string; description: string; acceptanceCriteria: string[]; assumptions: string[]
     tasks: { id: string; area: 'backend' | 'frontend' | 'qa'; title: string; details: string; dependsOn: string[] }[] }
 }
 type Reply = {
-  origin: 'LocalSearch' | 'LocalDraft' | 'IbmDraft' | 'IbmPlanning' | 'IbmConversation' | 'Clarify'
+  origin: 'LocalSearch' | 'LocalDraft' | 'LocalBootstrap' | 'IbmDraft' | 'IbmPlanning' | 'IbmConversation' | 'Clarify'
   matches: { id: string; key: string; name: string; kind?: FeatureKind | null }[]
   filter?: RegistryFilter | null
   guidance?: string | null
@@ -44,6 +46,7 @@ type ProfileStatus = { id: string; client: string | null; testStatus: string; mo
 type Turn = { id: string; text: string; createdAt: string; reply: Reply }
 type Session = { id: string; createdAt: string; updatedAt: string; turnCount: number }
 type PlanReceipt = { planId: string; version: string; featureId: string; featureName: string; createdAt: string }
+type BootstrapResult = { status: string; message: string; branch?: string; commit?: string; output?: string }
 type History = { session: Session; turns: Turn[]; receipts: PlanReceipt[] }
 type MessageIntent = 'ai-chat' | 'ai-plan'
 type SendSources = { figma?: ChatContextSelection['figmaMode']; figmaSelectionId?: string; gitHub: boolean; repoCode?: ChatContextSelection['repoCode'] }
@@ -69,7 +72,7 @@ export function ProjectChat({ projectId }: { projectId: string }) {
     <Conversation key={projectId} projectId={projectId} fullPage scope={<ContextCard title="Project scope" icon="info">
       <p>Chat shares your message and recent exchanges that did not use provider context. Draft work item also shares the configured stack, matching local titles and approved decisions.</p>
       <p>Conversations are stored in the workspace database. Do not enter secrets.</p>
-      <p><Link to={`/projects/${projectId}/features`} className="text-link">Search local work items <Icon name="arrow" /></Link></p>
+      <p><Link to={`/projects/${projectId}/features?view=local`} className="text-link">Search local work items <Icon name="arrow" /></Link></p>
       <Link to="/settings/ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab) <Icon name="arrow" /></Link>
     </ContextCard>} />
   </>
@@ -291,8 +294,33 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
       await Promise.all([cache.invalidateQueries({ queryKey, exact: true }), cache.invalidateQueries({ queryKey: ['project', projectId, 'features'] })])
     },
     onError: () => { void cache.invalidateQueries({ queryKey, exact: true }) },
-    onSettled: () => onSending(false),
+    onSettled: (_receipt, error, plan) => {
+      if (error || plan.runProfile !== 'dotnet-react-starter-v1') onSending(false)
+    },
   })
+  const bootstrapRun = useMutation({
+    mutationFn: (plan: Plan) => chatRequest<BootstrapResult>(`${path}/plans/${plan.version}/bootstrap`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approved: true }),
+    }),
+    onSuccess: () => setConfirming(undefined),
+    onSettled: () => { setCoding(false); onSending(false) },
+  })
+
+  /** The starter uses one approval: save the exact plan and run its verification profile. */
+  async function approve(plan: Plan) {
+    if (execute.isPending || bootstrapRun.isPending) return
+    if (plan.runProfile !== 'dotnet-react-starter-v1') {
+      onSending(true)
+      execute.mutate(plan)
+      return
+    }
+    setCoding(true)
+    onSending(true)
+    try {
+      await execute.mutateAsync(plan)
+      bootstrapRun.mutate(plan)
+    } catch { setCoding(false) }
+  }
 
   const latest = turns?.at(-1)
   const lastReply = send.data?.reply
@@ -354,7 +382,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
       {turns?.length === 0 && !pending ? <div className="chat-empty"><span className="icon-tile"><Icon name="prism" /></span><strong>Start a conversation</strong><p>Ask a question or describe what you’d like to build.</p></div> : null}
       {turns?.map((turn) => <article className="chat-turn" key={turn.id}>
         <ChatUserMessage text={turn.text} />
-        <ChatAssistantMessage label={turn.reply.origin === 'IbmPlanning' ? (turn.reply.planningKind === 'question' ? 'Prism · clarification' : 'Prism · work item')
+        <ChatAssistantMessage label={turn.reply.origin === 'LocalBootstrap' ? 'Prism · starter' : turn.reply.origin === 'IbmPlanning' ? (turn.reply.planningKind === 'question' ? 'Prism · clarification' : 'Prism · work item')
           : turn.reply.origin === 'LocalSearch' ? 'Prism · local search' : turn.reply.origin === 'IbmDraft' || turn.reply.origin === 'LocalDraft' ? 'Prism · draft' : 'Prism'}>
         {turn.reply.guidance ? <ChatReplyText text={turn.reply.guidance} /> : null}
         {turn.id === latest?.id && turn.reply.origin === 'Clarify' && turn.reply.sourceRequest ? <button type="button" className="button button-secondary chat-edit-message" disabled={!canCompose || !!text} onClick={() => {
@@ -372,7 +400,12 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
         {turn.reply.origin === 'IbmPlanning' ? <PlanningSources projectId={projectId} sources={turn.reply.context ?? []} limited={!!turn.reply.contextLimited} /> : null}
         {turn.reply.origin === 'IbmConversation' && turn.reply.contextLimited ? <p className="secondary">Older exchanges were outside the context limit for this reply.</p> : null}
         {turn.reply.plan ? <ProposalCard projectId={projectId} plan={turn.reply.plan} isLatest={turn.id === latest?.id}
+          runId={`starter-run-${id}-${turn.reply.plan.version}`}
           path={path} model={enabled && !checkingAi ? ibmModel : null} coding={coding}
+          onResumeBootstrap={() => { setCoding(true); onSending(true); bootstrapRun.mutate(turn.reply.plan!) }}
+          bootstrapResult={bootstrapRun.variables?.version === turn.reply.plan.version ? bootstrapRun.data : undefined}
+          bootstrapPending={bootstrapRun.variables?.version === turn.reply.plan.version && bootstrapRun.isPending}
+          bootstrapError={bootstrapRun.variables?.version === turn.reply.plan.version ? bootstrapRun.error : null}
           onRunning={running => { setCoding(running); onSending(running) }}
           receipt={history.data?.receipts?.find((receipt) => receipt.version === turn.reply.plan?.version)}
           designUrl={turn.reply.sources?.find(source => source.label === 'Figma REST (PAT)' || source.label === 'Figma Remote MCP')?.url ?? undefined}
@@ -424,10 +457,21 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
       <div className="button-row chat-composer-actions">
         <button type="submit" className="button button-primary" disabled={!canSend}><Icon name="send" /> {send.isPending && outgoing?.intent === 'ai-chat' ? 'Sending…' : 'Send'}</button>
         <button type="button" className="button button-secondary" disabled={!canDraft} onClick={() => submit('ai-plan')}>{send.isPending && outgoing?.intent === 'ai-plan' ? 'Drafting…' : 'Draft work item'}</button>
-        <Link to={`/projects/${projectId}/features`} className="text-link">Local work items</Link>
+        <Link to={`/projects/${projectId}/features?view=local`} className="text-link">Local work items</Link>
       </div>
       {pending ? <p className="notice" role="status">{pending.intent === 'ai-plan' ? 'Preparing your draft…' : 'Working on your message…'}</p> : null}
-      {execute.data ? <div className="notice chat-submit-feedback">
+      {bootstrapRun.isPending ? <p className="notice" role="status">Prism is generating the starter, building both apps and running tests…</p> : null}
+      {bootstrapRun.data ? <div className="notice chat-submit-feedback" role="status">
+        <strong>{bootstrapRun.data.status === 'Passed' ? 'Starter created and verified' : 'Starter run needs attention'}</strong>
+        <p>{bootstrapRun.data.message}</p>
+        {bootstrapRun.data.branch ? <p>Local branch: <code>{bootstrapRun.data.branch}</code></p> : null}
+        <button className="button button-secondary" type="button" onClick={() => {
+          const run = document.getElementById(`starter-run-${id}-${bootstrapRun.variables?.version}`)
+          if (run) { run.scrollIntoView({ block: 'center' }); run.focus({ preventScroll: true }) }
+          else jumpToLatest()
+        }}>See run</button>
+      </div> : null}
+      {execute.data && execute.variables?.runProfile !== 'dotnet-react-starter-v1' ? <div className="notice chat-submit-feedback">
         <p role="status">Work item saved in Prism: <Link className="text-link" to={`/projects/${projectId}/features/${execute.data.featureId}`}>{execute.data.featureName}</Link></p>
         <p>GitHub issue creation and coding are separate steps.</p>
       </div> : null}
@@ -446,9 +490,11 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
         ? 'Draft work item uses your last request if the message box is empty.' : 'Write a request to send it or draft a work item.'}</p> : null}
       {send.error ? <p role="alert" className="notice error">{send.error.message} Your message is back in the composer.</p> : null}
     </form>
-    {confirming ? <CreateDialog title="Create this work item?" description="Execute saves the displayed proposal in this project. The implementation tasks are recorded as suggestions, not jobs. No GitHub issue or code changes will be made."
-      submitLabel="Execute" pendingLabel="Creating work item…" pending={execute.isPending} error={execute.error}
-      onDismiss={() => setConfirming(undefined)} onSubmit={(event) => { event.preventDefault(); if (!execute.isPending) { onSending(true); execute.mutate(confirming) } }}>
+    {confirming ? <CreateDialog title={confirming.runProfile ? 'Initialize DishRating?' : 'Create this work item?'}
+      description={confirming.runProfile ? 'Prism generates the .NET + React starter, runs build and tests in offline containers, and saves a local branch if they pass.'
+        : 'Execute saves the displayed proposal in this project. The implementation tasks are recorded as suggestions, not jobs. No GitHub issue or code changes will be made.'}
+      submitLabel={confirming.runProfile ? 'Initialize and verify' : 'Execute'} pendingLabel="Creating work item…" pending={execute.isPending} error={execute.error}
+      onDismiss={() => setConfirming(undefined)} onSubmit={(event) => { event.preventDefault(); void approve(confirming) }}>
       <ProposalDetails plan={confirming} />
     </CreateDialog> : null}
     {reviewing ? <FeatureCreateDialog projectId={projectId} draft={reviewing} onDismiss={() => setReviewing(undefined)} onSaved={setSaved} /> : null}
@@ -487,25 +533,43 @@ function ProposalDetails({ plan }: { plan: Plan }) {
 }
 
 /** A prior proposal is retained for context but cannot be executed after a newer turn. */
-function ProposalCard({ projectId, plan, receipt, designUrl, isLatest, disabled, path, model, coding, onRunning, onReview }: {
+function ProposalCard({ projectId, plan, receipt, designUrl, isLatest, disabled, path, model, coding, onRunning, onReview, runId,
+  onResumeBootstrap, bootstrapResult, bootstrapPending, bootstrapError }: {
   projectId: string; plan: Plan; receipt?: PlanReceipt; designUrl?: string; isLatest: boolean; disabled: boolean; onReview: () => void
   path: string; model: string | null; coding: boolean; onRunning: (running: boolean) => void
+  runId: string
+  onResumeBootstrap: () => void; bootstrapResult?: BootstrapResult; bootstrapPending?: boolean; bootstrapError?: Error | null
 }) {
+  const starter = plan.runProfile === 'dotnet-react-starter-v1'
   return <div className="form-divider">
     <ProposalDetails plan={plan} />
     {plan.codingTarget ? <p>Code target: <code>{plan.codingTarget.repository}</code> · <code>{plan.codingTarget.commit.slice(0, 12)}</code></p> : null}
     {receipt ? <>
       <div className="chat-delivery-receipt">
       <p><Badge tone="good">Saved in Prism</Badge> <Link className="text-link" to={`/projects/${projectId}/features/${receipt.featureId}`}>{receipt.featureName}</Link></p>
-      <p className="secondary">No GitHub issue, code change or pull request was created by saving this work item.</p>
+      {!starter ? <p className="secondary">No GitHub issue, code change or pull request was created by saving this work item.</p> : null}
+      <Link className="text-link" to={`/projects/${projectId}/features`}>View project board <Icon name="arrow" /></Link>
+      {starter ? <div id={runId} tabIndex={-1} className="form-divider" aria-label="Starter run">
+        {bootstrapPending ? <p role="status">Building and testing the starter…</p> : null}
+        {bootstrapError ? <p className="notice error" role="alert">{bootstrapError.message}</p> : null}
+        {bootstrapResult ? <>
+          <p><Badge tone={bootstrapResult.status === 'Passed' ? 'good' : 'warning'}>{bootstrapResult.status === 'Passed' ? 'Build and tests passed' : bootstrapResult.status}</Badge> {bootstrapResult.message}</p>
+          {bootstrapResult.branch ? <p>Local branch: <code>{bootstrapResult.branch}</code> · <code>{bootstrapResult.commit?.slice(0, 12)}</code></p> : null}
+          {bootstrapResult.output ? <details><summary>Build and test output</summary><pre className="record-text">{bootstrapResult.output}</pre></details> : null}
+        </> : null}
+        {!bootstrapPending && bootstrapResult?.status !== 'Passed' ? <button type="button" className="button button-secondary" disabled={disabled || coding} onClick={onResumeBootstrap}>Run approved starter</button> : null}
+        {plan.codingTarget ? <BootstrapPublish projectId={projectId} path={path} version={plan.version} repository={plan.codingTarget.repository}
+          disabled={disabled || coding} built={bootstrapResult?.branch && bootstrapResult.commit ? { branch: bootstrapResult.branch, commit: bootstrapResult.commit } : undefined} /> : null}
+      </div> : <>
       <ChatCodingPilot path={path} projectId={projectId} version={receipt.version} target={plan.codingTarget} model={model} disabled={disabled || coding} onRunning={onRunning} />
       <IssueDelivery projectId={projectId} designUrl={designUrl} showNextStep item={{ name: receipt.featureName, kind: plan.proposal.kind,
         description: `${plan.proposal.description}\n\nAcceptance criteria:\n- ${plan.proposal.acceptanceCriteria.join('\n- ')}` }} />
+      </>}
       </div>
     </>
       : isLatest ? <>
         <p className="secondary">Review the proposal before saving it as a local work item.</p>
-        <button type="button" className="button button-secondary" disabled={disabled} aria-haspopup="dialog" onClick={onReview}>Review and execute</button>
+        <button type="button" className="button button-secondary" disabled={disabled || coding} aria-haspopup="dialog" onClick={onReview}>{starter ? 'Review and initialize' : 'Review and execute'}</button>
       </> : <p className="secondary">Previous proposal · not executable. Continue the conversation for a current plan.</p>}
   </div>
 }
@@ -533,7 +597,7 @@ function ChatMatches({ projectId, reply }: { projectId: string; reply: Reply }) 
       {!live && filter ? <button className="button button-secondary" type="button" onClick={() => setLive(true)}>Browse current matches</button> : null}
       {live && after ? <button className="button button-secondary" type="button" onClick={() => setAfter(null)}>First page</button> : null}
       {live && query.data?.nextCursor ? <button className="button button-secondary" type="button" onClick={() => setAfter(query.data?.nextCursor ?? null)}>Next page</button> : null}
-      {filter ? <Link className="text-link" to={`${base}?${registryParams(filter)}`}>Open matching items in Feature Explorer <Icon name="arrow" /></Link> : null}
+      {filter ? <Link className="text-link" to={`${base}?view=local&${registryParams(filter)}`}>Open matching items in Feature Explorer <Icon name="arrow" /></Link> : null}
     </div>
   </>
 }
