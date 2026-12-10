@@ -1,6 +1,7 @@
 namespace DevPrism.Api.Mcp;
 
 using System.Globalization;
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -16,9 +17,10 @@ using Token = McpSessionState.AccessToken;
 internal static class McpRemote
 {
     internal static async Task<ProbeResult> Check(McpProfile profile, Token? token, SourceSelection? source, CancellationToken ct,
-        bool figmaMetadata = false)
+        bool figmaMetadata = false, bool figmaScreenshot = false)
     {
-        var expectedTool = profile.Provider == SourceSelection.Boards ? "wit_work_item" : figmaMetadata ? "get_metadata" : "get_design_context";
+        var expectedTool = profile.Provider == SourceSelection.Boards ? "wit_work_item" : figmaScreenshot ? "get_screenshot"
+            : figmaMetadata ? "get_metadata" : "get_design_context";
         var endpoint = new Uri(profile.Endpoint!);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(20));
@@ -44,10 +46,22 @@ internal static class McpRemote
             if (tool is null) return new("Connected", "ReadToolUnavailable");
             var arguments = BuildArguments(source, tool.InputSchema);
             if (arguments is null) return new("Connected", "UnsupportedReadSchema");
+            if (figmaScreenshot && McpJson.Property(tool.InputSchema, "properties", out var properties))
+            {
+                if (McpJson.Property(properties, "maxDimension", out var maximum) && McpJson.Text(maximum, "type") is "integer" or "number")
+                    arguments["maxDimension"] = 720;
+                if (McpJson.Property(properties, "enableBase64Response", out var inline) && McpJson.Text(inline, "type") == "boolean")
+                    arguments["enableBase64Response"] = true;
+            }
             var result = await client.CallToolAsync(expectedTool, arguments, cancellationToken: deadline.Token);
             if (result.IsError == true) return new("Connected", "ReadRejected");
             if (source.Provider == SourceSelection.Figma)
             {
+                if (figmaScreenshot)
+                {
+                    var png = ReadFigmaPng(result);
+                    return new("Connected", png is null ? "InlineImageUnavailable" : "ReadSucceeded", Png: png);
+                }
                 if (figmaMetadata)
                 {
                     var layers = ReadFigmaLayers(source, result, token);
@@ -149,6 +163,18 @@ internal static class McpRemote
         return null;
     }
 
+    /// <summary>Accepts only small PNG image blocks. Signed asset URLs and provider markup never reach the browser.</summary>
+    private static byte[]? ReadFigmaPng(CallToolResult result)
+    {
+        var image = result.Content.OfType<ImageContentBlock>().FirstOrDefault();
+        if (image is not { MimeType: "image/png", Data: { Length: >= 33 and <= 675_000 } data }) return null;
+        var bytes = data.Span;
+        if (!bytes[..8].SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })
+            || BinaryPrimitives.ReadUInt32BigEndian(bytes.Slice(8, 4)) != 13 || !bytes.Slice(12, 4).SequenceEqual("IHDR"u8)) return null;
+        return BinaryPrimitives.ReadUInt32BigEndian(bytes.Slice(16, 4)) is > 0 and <= 2048
+            && BinaryPrimitives.ReadUInt32BigEndian(bytes.Slice(20, 4)) is > 0 and <= 2048 ? data.ToArray() : null;
+    }
+
     /// <summary>Projects the selected Boards item out of the bounded MCP response without returning HTML fields.</summary>
     private static WorkItem? ReadWorkItem(SourceSelection source, CallToolResult result)
     {
@@ -187,7 +213,7 @@ internal static class McpRemote
     }
 
     internal sealed record WorkItem(int Id, string Title, string? State, int? Revision);
-    internal sealed record ProbeResult(string Status, string? SourceStatus, WorkItem? WorkItem = null, string[]? Layers = null);
+    internal sealed record ProbeResult(string Status, string? SourceStatus, WorkItem? WorkItem = null, string[]? Layers = null, byte[]? Png = null);
 }
 
 /// <summary>Restricts MCP requests to the endpoint selected by the caller's allowlist and bounds responses.</summary>

@@ -34,7 +34,7 @@ export type WorkspaceHealth = { label: string; tone: 'good' | 'warning' | 'neutr
 
 const sections = [
   ['features', 'Features', 'layers'],
-  ['chat', 'Project chat', 'chat'],
+  ['chat', 'Ask Prism', 'chat'],
   ['delivery', 'Delivery settings', 'boards'],
   ['connections', 'Connections', 'plug'],
   ['sync', 'Sync history', 'history'],

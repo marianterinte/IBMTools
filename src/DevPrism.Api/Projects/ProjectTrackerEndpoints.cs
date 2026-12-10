@@ -15,6 +15,7 @@ internal static class ProjectTrackerEndpoints
     {
         var tracker = api.MapGroup("/projects/{projectId:guid}/tracker");
         tracker.MapGet("", Get).Produces<Settings>().Produces(404).ProducesProblem(503);
+        tracker.MapGet("/{version:guid}/board/revision", BoardRevision).Produces<BoardCheckpoint>().Produces(404).ProducesProblem(409).ProducesProblem(503);
         tracker.MapPut("", Save).Produces<Settings>().ProducesValidationProblem().Produces(404)
             .ProducesProblem(409).ProducesProblem(503);
         tracker.MapPost("/{version:guid}/board/read", Read).Produces<GitHubProjectsRemote.Observation>()
@@ -22,6 +23,27 @@ internal static class ProjectTrackerEndpoints
             .Produces<GitHubProjectsRemote.Observation>(404).ProducesProblem(409).Produces<GitHubProjectsRemote.Observation>(429)
             .Produces<GitHubProjectsRemote.Observation>(500).ProducesProblem(501).Produces<GitHubProjectsRemote.Observation>(502)
             .ProducesProblem(503).Produces<GitHubProjectsRemote.Observation>(504);
+    }
+
+    /// <summary>Lets an open board detect local delivery changes without polling GitHub on every tick.</summary>
+    private static async Task<IResult> BoardRevision(Guid projectId, Guid version, DevPrismDbContext db, IConfiguration configuration, CancellationToken ct)
+    {
+        if (!Configured(configuration)) return Unavailable();
+        try
+        {
+            if (!await SourceSelectionEndpoints.OwnsProject(db, projectId, ct)) return Results.NotFound();
+            if ((await LoadActive(projectId, db, ct))?.Version != version) return Stale();
+            var revision = await db.Database.SqlQuery<string>($"""
+                SELECT md5(COALESCE(string_agg(concat_ws('|', "FeatureId"::text,
+                    "Publication" -> 'Result' ->> 'IssueUrl', "Publication" ->> 'BoardStatus'), ',' ORDER BY "FeatureId"), '')) AS "Value"
+                FROM feature_delivery_plans
+                WHERE "ProjectId" = {projectId} AND "FeatureId" IS NOT NULL
+                    AND "Snapshot" ->> 'TrackerVersion' = {version.ToString("D")}
+                    AND "Publication" -> 'Result' ->> 'IssueUrl' IS NOT NULL
+                """).SingleAsync(ct);
+            return Results.Ok(new BoardCheckpoint(revision));
+        }
+        catch (Exception error) when (DatabaseError(error)) { return Unavailable(); }
     }
 
     /// <summary>Reports the one active source, or no selection, without contacting any provider.</summary>
@@ -102,10 +124,21 @@ internal static class ProjectTrackerEndpoints
                 var items = board.Items.Select(item => item.Id).ToArray();
                 var linked = await db.FeatureBoardLinks.AsNoTracking().Where(row => row.ProjectId == projectId
                     && row.SelectionId == active.Id && items.Contains(row.ItemId)).ToDictionaryAsync(row => row.ItemId, row => row.FeatureId, ct);
+                var urls = board.Items.Where(item => !item.DetailsUnavailable && item.Url is not null).Select(item => item.Url!).Distinct().ToArray();
+                var delivered = await db.Database.SqlQuery<DeliveredCard>($"""
+                    SELECT "FeatureId" AS "FeatureId", "Publication" -> 'Result' ->> 'IssueUrl' AS "IssueUrl"
+                    FROM feature_delivery_plans
+                    WHERE "ProjectId" = {projectId} AND "FeatureId" IS NOT NULL
+                        AND "Snapshot" ->> 'Board' = {board.Url}
+                        AND ("Publication" -> 'Result' ->> 'IssueUrl') = ANY({urls})
+                    """).ToArrayAsync(ct);
+                var byIssue = delivered.GroupBy(row => row.IssueUrl, StringComparer.OrdinalIgnoreCase)
+                    .Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.First().FeatureId, StringComparer.OrdinalIgnoreCase);
                 var observed = time.GetUtcNow();
                 return board with
                 {
                     Items = board.Items.Select(item => linked.TryGetValue(item.Id, out var id) ? item with { LinkedFeatureId = id }
+                        : !item.DetailsUnavailable && item.Url is { } url && byIssue.TryGetValue(url, out var deliveredId) ? item with { LinkedFeatureId = deliveredId }
                         : item.DetailsUnavailable || item.Title.Contains('\0') ? item
                         : item with { LinkProof = proofs.Issue(projectId, active.Id, version, item, observed) }).ToArray(),
                 };
@@ -142,5 +175,7 @@ internal static class ProjectTrackerEndpoints
     internal sealed record Change(Guid? SelectionId, Guid? ExpectedVersion);
     internal sealed record Active(Guid SelectionId, Guid Version, string Provider, string SourceUrl, bool BoardReadSupported);
     internal sealed record Settings(Active? Active);
+    internal sealed record BoardCheckpoint(string Revision);
+    private sealed record DeliveredCard(Guid FeatureId, string IssueUrl);
     internal sealed record ActiveRow(Guid Id, Guid Version, string Provider, string ScopeKey);
 }

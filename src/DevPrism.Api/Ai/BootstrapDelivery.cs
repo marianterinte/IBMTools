@@ -55,7 +55,8 @@ internal sealed partial class DotNetReactBootstrap
     /// <summary>Returns a partial outcome when publication succeeds but GitHub has not added the issue to the board.</summary>
     internal async Task<DeliveryResult> Deliver(Guid projectId, Guid version, ProjectChatEndpoints.RepoCodeSelection approved,
         string branch, string reviewedCommit, GitHubProjectRef board, McpSessionState.AccessToken? boardToken, CancellationToken ct,
-        OpenCodeModelProbe.PlanningProposal? feature = null, Guid? featureId = null)
+        OpenCodeModelProbe.PlanningProposal? feature = null, Guid? featureId = null, string? branchIdentityTitle = null, bool setFeatureTodo = true,
+        Func<string, CancellationToken, Task>? progress = null, string? expectedIssue = null)
     {
         if (Target(projectId, approved.Repository, feature is not null) is not { } target)
             return new("Unavailable", "The configured bootstrap repository is unavailable.");
@@ -65,6 +66,7 @@ internal sealed partial class DotNetReactBootstrap
         var commit = "";
         string? branchUrl = null;
         string? issueUrl = null;
+        PullRequest? pull = null;
         var remote = "https://github.com/" + target.Repository + ".git";
         var reference = "refs/heads/" + branch;
         Task<CommandResult> Git(string[] args, string? input = null, int limit = 512) => Run(target.Git,
@@ -74,7 +76,7 @@ internal sealed partial class DotNetReactBootstrap
         {
             if (!await (feature is null ? CheckLocal(target, approved.Commit, token) : CheckOrigin(target, token)))
                 return new("StaleBase", "The reviewed repository is unavailable.");
-            var built = await Git(["rev-parse", "--verify", "refs/heads/" + (feature is null ? LocalBranch(version) : FeatureBranch(version, feature.Title)) + "^{commit}"]);
+            var built = await Git(["rev-parse", "--verify", "refs/heads/" + (feature is null ? LocalBranch(version) : FeatureBranch(version, branchIdentityTitle ?? feature.Title)) + "^{commit}"]);
             if (built.Exit != 0 || !GitHubRepoReader.ValidCommit(built.Output)) return new("BuildRequired", "Build and verify the starter before publishing it.");
             commit = built.Output;
             if (commit != reviewedCommit) return new("StaleBuild", "The local commit changed. Refresh the run before publishing.");
@@ -100,6 +102,7 @@ internal sealed partial class DotNetReactBootstrap
                 return new("MainMoved", MainMoved);
             if (head.Exit != 0 || head.Output.Split('\t')[0] != approved.Commit)
                 return new("StaleBase", "The default GitHub branch changed or could not be checked.");
+            if (progress is not null) await progress("PushingBranch", token);
             var existing = await Git(["ls-remote", remote, reference]);
             if (existing.Exit != 0) return new("Unavailable", "Could not check the destination branch.");
             var expectedRef = commit + "\t" + reference;
@@ -123,22 +126,99 @@ internal sealed partial class DotNetReactBootstrap
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
             http.DefaultRequestHeaders.UserAgent.ParseAdd("DevPrism/1.0");
             http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-            var endpoint = "https://api.github.com/repos/" + target.Repository + "/issues";
+            if (progress is not null) await progress("ConfirmingIssue", token);
+            var issue = await EnsureFeatureIssue(http, target.Repository, target.Directory, secret, feature, featureId, branchUrl, commit, token, expectedIssue);
+            issueUrl = issue.Url;
+            if (issueUrl is null || issue.Node is null) return new(issue.Status, issue.Message, branchUrl, issueUrl);
+            if (progress is not null) await progress("OpeningPullRequest", token);
+            pull = feature is null ? null : await EnsurePullRequest(http, target.Repository, secret, branch, commit, approved.Commit, feature.Title, issue.Number, token,
+                reportFailure: featureId is not null && !setFeatureTodo);
+            if (progress is not null) await progress("SyncingBoard", token);
+            if (issue.Node is not null && boardToken?.CanWriteProjects == true && await SetBoardStatus(http, board, issue.Node, boardToken.Value,
+                feature is null ? null : setFeatureTodo ? "Todo" : pull is null ? null : "Done", token) is { Confirmed: true } boardResult)
+                return new("Delivered", "Branch and issue published.", branchUrl, issueUrl, board.Url, pull, boardResult.Column);
+            if (boardToken?.CanWriteProjects != true)
+                return new("BoardPermissionRequired", "The branch and issue are online. Authorize board writing in GitHub Connections, then retry board synchronization.", branchUrl, issueUrl, PullRequest: pull);
+            return new("BoardUnconfirmed", "The branch and issue are online. GitHub did not confirm the requested board status.", branchUrl, issueUrl, PullRequest: pull);
+        }
+        catch (PullPublicationException error)
+        { return new("PullUnconfirmed", error.Message, branchUrl, issueUrl); }
+        catch (Exception error) when (!ct.IsCancellationRequested && error is (IOException or HttpRequestException or JsonException
+            or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException))
+        {
+            return new("DeliveryUnconfirmed", "Prism could not confirm every GitHub step. Retry with the same branch to resume.", branchUrl, issueUrl, PullRequest: pull);
+        }
+    }
+
+    /// <summary>Creates or verifies the approved task without pushing a branch or publishing any code.</summary>
+    internal async Task<DeliveryResult> PrepareFeatureTask(Guid projectId, string repo, Guid featureId, OpenCodeModelProbe.PlanningProposal proposal,
+        GitHubProjectRef board, McpSessionState.AccessToken? boardToken, string column, CancellationToken ct, string? expectedIssue = null)
+    {
+        if (Target(projectId, repo, feature: true) is not { } target || !await CheckOrigin(target, ct))
+            return new("IssueUnavailable", "The configured repository could not be verified.");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(32));
+        var token = deadline.Token;
+        string? issueUrl = null;
+        try
+        {
+            var login = await Run(target.Git, ["-C", target.Directory, "credential", "fill"],
+                $"protocol=https\nhost=github.com\npath={repo}.git\n\n", token, 8192, nonInteractiveGit: true);
+            var secret = login.Exit == 0 ? login.Output.Split('\n').Select(line => line.TrimEnd('\r'))
+                .FirstOrDefault(line => line.StartsWith("password=", StringComparison.Ordinal))?[9..] : null;
+            if (string.IsNullOrWhiteSpace(secret)) return new("IssueAuthRequired", "Sign in through Git to let Prism create the GitHub issue.");
+            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("DevPrism/1.0");
+            http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+            var issue = await EnsureFeatureIssue(http, repo, target.Directory, secret, proposal, featureId, null, null, token, expectedIssue);
+            issueUrl = issue.Url;
+            if (issue.Node is null) return new(issue.Status, issue.Message, IssueUrl: issueUrl);
+            if (boardToken?.CanWriteProjects != true)
+                return new("BoardPermissionRequired", "The GitHub task exists. Board status needs GitHub Projects write access.", IssueUrl: issueUrl);
+            var updated = await SetBoardStatus(http, board, issue.Node, boardToken.Value, column, token);
+            return updated.Confirmed ? new("IssueConfirmed", $"GitHub task confirmed in {updated.Column}.", IssueUrl: issueUrl, BoardUrl: board.Url, BoardColumn: updated.Column)
+                : new("BoardUnconfirmed", $"The GitHub task exists, but GitHub did not confirm {column} on the board.", IssueUrl: issueUrl);
+        }
+        catch (Exception error) when (!ct.IsCancellationRequested && error is (IOException or HttpRequestException or JsonException
+            or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException))
+        { return new("IssueUnconfirmed", "Prism could not confirm the task or board update. A retry checks for the existing task first.", IssueUrl: issueUrl); }
+    }
+
+    /// <summary>Resolves one issue by its stable marker or recorded identity before attempting creation.</summary>
+    private static async Task<IssueResult> EnsureFeatureIssue(HttpClient http, string repo, string directory, string secret,
+        OpenCodeModelProbe.PlanningProposal? feature, Guid? featureId, string? branchUrl, string? commit, CancellationToken token, string? expectedIssue = null)
+    {
+            var endpoint = "https://api.github.com/repos/" + repo + "/issues";
             var key = featureId is { } id ? "dishrating-feature-" + id.ToString("N") : "dishrating-starter-v1";
             var marker = $"<!-- devprism:{key} -->";
-            var ledger = Path.Combine(target.Directory, ".git", featureId is null ? "prism-dishrating-starter-issue" : "prism-" + key + "-issue");
+            if (expectedIssue is not null)
+            {
+                var prefix = $"https://github.com/{repo}/issues/";
+                if (!expectedIssue.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    || !int.TryParse(expectedIssue.AsSpan(prefix.Length), out var expectedNumber) || expectedNumber <= 0)
+                    return new("IssueUnconfirmed", "The recorded issue does not belong to this repository.");
+                using var found = await Send(http, HttpMethod.Get, endpoint + "/" + expectedNumber, secret, null, token);
+                if (!found.IsSuccessStatusCode) return new("IssueUnconfirmed", "GitHub could not read the recorded issue.", expectedIssue);
+                using var issue = await ReadJson(found, token);
+                var value = issue.RootElement;
+                if (!string.Equals(McpJson.Text(value, "html_url"), expectedIssue, StringComparison.OrdinalIgnoreCase)
+                    || McpJson.Property(value, "pull_request", out _) || McpJson.Text(value, "node_id") is not { } node)
+                    return new("IssueUnconfirmed", "GitHub could not verify the recorded issue identity.", expectedIssue);
+                return new("IssueConfirmed", "GitHub issue confirmed.", expectedIssue, expectedNumber, node);
+            }
+            var ledger = Path.Combine(directory, ".git", featureId is null ? "prism-dishrating-starter-issue" : "prism-" + key + "-issue");
             int issueNumber;
             string? nodeId = null;
             var known = File.Exists(ledger) ? (await File.ReadAllTextAsync(ledger, token)).Trim() : "";
             if (!int.TryParse(known, out issueNumber) || issueNumber <= 0)
             {
                 using var list = await Send(http, HttpMethod.Get, endpoint + "?state=all&per_page=100", secret, null, token);
-                if (!list.IsSuccessStatusCode) return new("IssueUnavailable", "The branch is online. GitHub did not allow Prism to look up an existing starter issue.", branchUrl);
+                if (!list.IsSuccessStatusCode) return new("IssueUnavailable", $"GitHub rejected the issue lookup (HTTP {(int)list.StatusCode}).");
                 using var issues = await ReadJson(list, token);
                 var matches = issues.RootElement.EnumerateArray().Where(issue => !issue.TryGetProperty("pull_request", out _)
                     && (McpJson.Text(issue, "body")?.Contains(marker, StringComparison.Ordinal) == true
                         || feature is not null && McpJson.Text(issue, "title") == feature.Title && MatchesManualIssue(issue, feature))).Take(2).ToArray();
-                if (matches.Length > 1) return new("IssueUnconfirmed", "More than one GitHub issue matches this work item. Prism did not create another issue.", branchUrl);
+                if (matches.Length > 1) return new("IssueUnconfirmed", "More than one GitHub issue matches this work item. Prism did not create another issue.");
                 var previous = matches.FirstOrDefault();
                 if (previous.ValueKind == JsonValueKind.Object)
                 {
@@ -147,19 +227,20 @@ internal sealed partial class DotNetReactBootstrap
                 }
                 else
                 {
-                    if (known == "attempted") return new("IssueUnconfirmed", "The branch is online. An earlier issue request was not confirmed; check GitHub Issues before creating another item.", branchUrl);
+                    if (known == "attempted") return new("IssueUnconfirmed", "An earlier issue request was not confirmed; Prism did not create another issue.");
                     await File.WriteAllTextAsync(ledger, "attempted", token);
                     using var created = await Send(http, HttpMethod.Post, endpoint, secret, new
                     {
                         title = feature?.Title ?? "Initialize DishRating (.NET + React)",
                         body = $"{marker}\n{(feature is null ? "Initial ASP.NET Core and React project. Both builds, two API smoke tests and two frontend tests passed."
                             : feature.Description + "\n\nAcceptance criteria:\n- " + string.Join("\n- ", feature.AcceptanceCriteria)
-                            + "\n\nVerified: .NET and React builds, API and frontend checks passed.")}\n\nBranch: {branchUrl}\nCommit: `{commit}`",
+                            + (commit is null ? "" : "\n\nVerified: .NET and React builds, API and frontend checks passed."))}"
+                            + (commit is null ? "" : $"\n\nBranch: {branchUrl}\nCommit: `{commit}`"),
                     }, token);
                     if (!created.IsSuccessStatusCode)
                     {
                         if ((int)created.StatusCode is 400 or 401 or 403 or 404 or 410 or 422 or 429) File.Delete(ledger);
-                        return new("IssueUnavailable", $"The branch is online. GitHub issue creation was not confirmed (HTTP {(int)created.StatusCode}).", branchUrl);
+                        return new("IssueUnavailable", $"GitHub issue creation was not confirmed (HTTP {(int)created.StatusCode}).");
                     }
                     using var issue = await ReadJson(created, token);
                     issueNumber = issue.RootElement.GetProperty("number").GetInt32();
@@ -167,7 +248,7 @@ internal sealed partial class DotNetReactBootstrap
                 }
                 await File.WriteAllTextAsync(ledger, issueNumber.ToString(System.Globalization.CultureInfo.InvariantCulture), token);
             }
-            issueUrl = $"https://github.com/{target.Repository}/issues/{issueNumber}";
+            var issueUrl = $"https://github.com/{repo}/issues/{issueNumber}";
             if (nodeId is null)
             {
                 using var found = await Send(http, HttpMethod.Get, endpoint + "/" + issueNumber, secret, null, token);
@@ -179,18 +260,8 @@ internal sealed partial class DotNetReactBootstrap
                         nodeId = McpJson.Text(issue.RootElement, "node_id");
                 }
             }
-            var pull = feature is null ? null : await EnsurePullRequest(http, target.Repository, secret, branch, commit, approved.Commit, feature.Title, issueNumber, token);
-            if (nodeId is not null && boardToken?.CanWriteProjects == true && await AddToBoard(http, board, nodeId, boardToken.Value, feature is not null, token))
-                return new("Delivered", "Branch published, issue created and added to the project board.", branchUrl, issueUrl, board.Url, pull);
-            if (boardToken?.CanWriteProjects != true)
-                return new("BoardPermissionRequired", "The branch and issue are online. Authorize board writing in GitHub Connections, then retry to add the same issue to the board.", branchUrl, issueUrl, PullRequest: pull);
-            return new("BoardUnconfirmed", "The branch and issue are online. GitHub did not confirm that the issue was added to the board.", branchUrl, issueUrl, PullRequest: pull);
-        }
-        catch (Exception error) when (!ct.IsCancellationRequested && error is (IOException or HttpRequestException or JsonException
-            or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException))
-        {
-            return new("DeliveryUnconfirmed", "Prism could not confirm every GitHub step. Retry with the same branch to resume.", branchUrl, issueUrl);
-        }
+            return nodeId is null ? new("IssueUnconfirmed", "GitHub could not verify the recorded issue identity.")
+                : new("IssueConfirmed", "GitHub issue confirmed.", issueUrl, issueNumber, nodeId);
     }
 
     /// <summary>Recognizes an issue created with the older prefilled GitHub link without matching on title alone.</summary>
@@ -202,43 +273,70 @@ internal sealed partial class DotNetReactBootstrap
         return body == expected || body?.StartsWith(expected + "\n\nDesign reference: ", StringComparison.Ordinal) == true;
     }
 
-    private static async Task<bool> AddToBoard(HttpClient http, GitHubProjectRef board, string issue, string secret, bool setTodo, CancellationToken ct)
+    private static async Task<BoardWrite> SetBoardStatus(HttpClient http, GitHubProjectRef board, string issue, string secret, string? column, CancellationToken ct)
     {
         const string endpoint = "https://api.github.com/graphql";
         var ownerType = board.OwnerType == "org" ? "organization" : "user";
         using var lookup = await Send(http, HttpMethod.Post, endpoint, secret, new
         {
-            query = $"query($owner:String!, $number:Int!) {{ {ownerType}(login:$owner) {{ projectV2(number:$number) {{ id viewerCanUpdate field(name:\"Status\") {{ ... on ProjectV2SingleSelectField {{ id options {{ id name }} }} }} }} }} }}",
+            query = $$"""
+                query($owner:String!, $number:Int!) {
+                  {{ownerType}}(login:$owner) {
+                    projectV2(number:$number) {
+                      id viewerCanUpdate
+                      field(name:"Status") { ... on ProjectV2SingleSelectField { id options { id name } } }
+                    }
+                  }
+                }
+                """,
             variables = new { owner = board.Owner, number = board.Number },
         }, ct);
-        if (!lookup.IsSuccessStatusCode) return false;
+        if (!lookup.IsSuccessStatusCode) return new(false);
         using var data = await ReadJson(lookup, ct);
         if (!McpJson.Property(data.RootElement, "data", out var root) || !McpJson.Property(root, ownerType, out var owner)
             || !McpJson.Property(owner, "projectV2", out var project) || McpJson.Text(project, "id") is not { } projectId
-            || !McpJson.Property(project, "viewerCanUpdate", out var write) || write.ValueKind != JsonValueKind.True) return false;
+            || !McpJson.Property(project, "viewerCanUpdate", out var write) || write.ValueKind != JsonValueKind.True) return new(false);
+        string? fieldId = null, optionId = null;
+        if (column is not null)
+        {
+            if (!McpJson.Property(project, "field", out var field) || (fieldId = McpJson.Text(field, "id")) is null
+                || !McpJson.Property(field, "options", out var options) || options.ValueKind != JsonValueKind.Array) return new(false);
+            var option = options.EnumerateArray().FirstOrDefault(entry => string.Equals(McpJson.Text(entry, "name"), column, StringComparison.OrdinalIgnoreCase));
+            if ((optionId = McpJson.Text(option, "id")) is null) return new(false);
+        }
         using var result = await Send(http, HttpMethod.Post, endpoint, secret, new
         {
             query = "mutation($project:ID!, $issue:ID!) { addProjectV2ItemById(input:{projectId:$project,contentId:$issue}) { item { id } } }",
             variables = new { project = projectId, issue },
         }, ct);
-        if (!result.IsSuccessStatusCode) return false;
+        if (!result.IsSuccessStatusCode) return new(false);
         using var json = await ReadJson(result, ct);
         if (!McpJson.Property(json.RootElement, "data", out var resultData) || !McpJson.Property(resultData, "addProjectV2ItemById", out var added)
-            || !McpJson.Property(added, "item", out var item) || McpJson.Text(item, "id") is not { } itemId) return false;
-        if (!setTodo) return true;
-        if (!McpJson.Property(project, "field", out var field) || McpJson.Text(field, "id") is not { } fieldId
-            || !McpJson.Property(field, "options", out var options) || options.ValueKind != JsonValueKind.Array) return false;
-        var todo = options.EnumerateArray().FirstOrDefault(option => string.Equals(McpJson.Text(option, "name"), "Todo", StringComparison.OrdinalIgnoreCase));
-        if (McpJson.Text(todo, "id") is not { } optionId) return false;
+            || !McpJson.Property(added, "item", out var item) || McpJson.Text(item, "id") is not { } itemId) return new(false);
+        if (column is null) return new(true);
+        string? ReadColumn(JsonElement entry) => McpJson.Property(entry, "fieldValueByName", out var status) ? McpJson.Text(status, "name") : null;
+        using var current = await Send(http, HttpMethod.Post, endpoint, secret, new
+        {
+            query = "query($item:ID!) { node(id:$item) { ... on ProjectV2Item { fieldValueByName(name:\"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } }",
+            variables = new { item = itemId },
+        }, ct);
+        if (!current.IsSuccessStatusCode) return new(false);
+        using var currentJson = await ReadJson(current, ct);
+        if (!McpJson.Property(currentJson.RootElement, "data", out var currentData) || !McpJson.Property(currentData, "node", out var currentItem)
+            || currentItem.ValueKind != JsonValueKind.Object) return new(false);
+        var currentColumn = ReadColumn(currentItem);
+        if (string.Equals(currentColumn, column, StringComparison.OrdinalIgnoreCase) || currentColumn == "Done" || (column == "Todo" && currentColumn is not null))
+            return new(true, currentColumn);
         using var updated = await Send(http, HttpMethod.Post, endpoint, secret, new
         {
-            query = "mutation($project:ID!, $item:ID!, $field:ID!, $option:String!) { updateProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,fieldId:$field,value:{singleSelectOptionId:$option}}) { projectV2Item { id } } }",
+            query = "mutation($project:ID!, $item:ID!, $field:ID!, $option:String!) { updateProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,fieldId:$field,value:{singleSelectOptionId:$option}}) { projectV2Item { id fieldValueByName(name:\"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } }",
             variables = new { project = projectId, item = itemId, field = fieldId, option = optionId },
         }, ct);
-        if (!updated.IsSuccessStatusCode) return false;
+        if (!updated.IsSuccessStatusCode) return new(false);
         using var updatedJson = await ReadJson(updated, ct);
         return McpJson.Property(updatedJson.RootElement, "data", out var dataRoot) && McpJson.Property(dataRoot, "updateProjectV2ItemFieldValue", out var changed)
-            && McpJson.Property(changed, "projectV2Item", out var updatedItem) && McpJson.Text(updatedItem, "id") == itemId;
+            && McpJson.Property(changed, "projectV2Item", out var updatedItem) && McpJson.Text(updatedItem, "id") == itemId
+            && string.Equals(ReadColumn(updatedItem), column, StringComparison.OrdinalIgnoreCase) ? new(true, column) : new(false);
     }
 
     private static async Task<HttpResponseMessage> Send(HttpClient http, HttpMethod method, string url, string credential, object? body, CancellationToken ct)
@@ -255,7 +353,10 @@ internal sealed partial class DotNetReactBootstrap
         return await JsonDocument.ParseAsync(body, cancellationToken: ct);
     }
 
-    internal sealed record DeliveryResult(string Status, string Message, string? BranchUrl = null, string? IssueUrl = null, string? BoardUrl = null, PullRequest? PullRequest = null);
+    private sealed record BoardWrite(bool Confirmed, string? Column = null);
+    private sealed record IssueResult(string Status, string Message, string? Url = null, int Number = 0, string? Node = null);
+    internal sealed record DeliveryResult(string Status, string Message, string? BranchUrl = null, string? IssueUrl = null, string? BoardUrl = null, PullRequest? PullRequest = null,
+        string? BoardColumn = null);
     private sealed record Publication(string Branch, string Commit, DeliveryResult Result);
     internal sealed record Artifact(string Branch, string Commit, string? PublishedBranch = null, DeliveryResult? Delivery = null);
 }

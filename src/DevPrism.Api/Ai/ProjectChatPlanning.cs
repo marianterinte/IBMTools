@@ -53,17 +53,24 @@ internal static partial class ProjectChatEndpoints
                      || EF.Functions.JsonContains(row.ReplyJson, """{"Origin":"IbmConversation"}"""))
                 // Answers can quote provider content. Never implicitly replay it into a later request.
                 && (EF.Functions.JsonContains(row.ReplyJson, """{"SourceRequest":null}""")
-                    || !EF.Functions.JsonExists(row.ReplyJson, "SourceRequest")));
+                    || !EF.Functions.JsonExists(row.ReplyJson, "SourceRequest"))
+                // Answers grounded in local feature evidence are rebuilt from current records rather than replayed.
+                && (EF.Functions.JsonContains(row.ReplyJson, """{"Origin":"IbmPlanning"}""")
+                    || EF.Functions.JsonContains(row.ReplyJson, """{"Context":null}""")
+                    || !EF.Functions.JsonExists(row.ReplyJson, "Context")));
             if (input.Intent == ConversationIntent)
             {
                 var recent = await aiTurns.OrderByDescending(row => row.Position).Take(MaxConversationExchanges + 1).ToArrayAsync(ct);
                 var (conversationHistory, limited) = ConversationHistory(recent);
-                var conversation = await probe.Converse(profile, expectedModel, text, conversationHistory, ct, external.Facts);
+                var local = await ReadPlanningContext(projectId, db, null, text, ct);
+                var delivery = await ReadAskDeliveryFacts(projectId, local.Sources, db, ct);
+                var conversation = await probe.Converse(profile, expectedModel, text, conversationHistory, ct, [.. external.Facts, .. local.Facts, .. delivery]);
                 if (conversation is not { State: TestState.Succeeded, Answer: { } response, ModelId: { } conversationModel })
                     return PlanningProblem(conversation.State, conversation: true);
                 var answerReply = new Reply("IbmConversation", [], false, null,
                     new(conversationModel, conversation.ElapsedMs, conversation.InputTokens, conversation.OutputTokens),
-                    Guidance: response.Message, ContextLimited: limited, Sources: external.References, SourceRequest: input.Sources);
+                    Guidance: response.Message, Context: local.Sources.Length == 0 ? null : local.Sources, ContextLimited: limited || local.Limited,
+                    Sources: external.References, SourceRequest: input.Sources);
                 return await PersistTurn(projectId, sessionId, input, text, db, services.Clock, answerReply, ct, count);
             }
 
@@ -98,6 +105,26 @@ internal static partial class ProjectChatEndpoints
         catch (ContextLimitException)
         { return Results.Problem(statusCode: 422, title: "Too many approved decisions match this request. Narrow the request before sending it to IBM."); }
         finally { DraftSlot.Release(); }
+    }
+
+    /// <summary>Adds only recorded check summaries for local feature matches, without reading GitHub or transmitting logs and diffs.</summary>
+    private static async Task<PlanningFact[]> ReadAskDeliveryFacts(Guid projectId, PlanningSource[] context,
+        DevPrismDbContext db, CancellationToken ct)
+    {
+        var features = context.Where(source => source.Kind == "work-item").ToDictionary(source => source.FeatureId);
+        if (features.Count == 0) return [];
+        var ids = features.Keys.ToArray();
+        var records = await db.FeatureDeliveryPlans.AsNoTracking()
+            .Where(row => row.ProjectId == projectId && row.FeatureId.HasValue && ids.Contains(row.FeatureId.Value))
+            .Select(row => new { FeatureId = row.FeatureId!.Value, row.State, row.Evidence }).ToArrayAsync(ct);
+        return records.Select(row =>
+        {
+            var evidence = row.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(row.Evidence);
+            var summary = evidence is null ? "No automated checks recorded yet." : $"{evidence.Run.Status}: {evidence.Run.Message}";
+            if (GitHubRepoReader.ValidCommit(evidence?.Run.Commit)) summary += $" Tested commit: {evidence!.Run.Commit}.";
+            return new PlanningFact("local-delivery", features[row.FeatureId].Label, null,
+                $"Last recorded Prism state: {row.State}. {summary} This is not a current GitHub observation.");
+        }).ToArray();
     }
 
     /// <summary>Keeps a contiguous recent window so a follow-up does not receive older turns with gaps in between.</summary>

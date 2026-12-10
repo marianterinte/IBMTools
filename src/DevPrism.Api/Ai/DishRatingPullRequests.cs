@@ -12,26 +12,52 @@ internal sealed partial class DotNetReactBootstrap
 
     /// <summary>Finds a matching PR before attempting to create one, so retries reuse its identity.</summary>
     private static async Task<PullRequest?> EnsurePullRequest(HttpClient http, string repo, string secret, string branch,
-        string commit, string basis, string title, int issue, CancellationToken ct)
+        string commit, string basis, string title, int issue, CancellationToken ct, bool reportFailure = false)
     {
         var endpoint = $"https://api.github.com/repos/{repo}/pulls";
         var head = Uri.EscapeDataString(repo.Split('/')[0] + ":" + branch);
         using var existing = await Send(http, HttpMethod.Get, $"{endpoint}?state=all&head={head}&base=main&per_page=20", secret, null, ct);
-        if (!existing.IsSuccessStatusCode) return null;
+        if (!existing.IsSuccessStatusCode)
+        {
+            if (reportFailure) throw new PullPublicationException($"GitHub rejected the PR lookup (HTTP {(int)existing.StatusCode}). The branch and issue can be reused.");
+            return null;
+        }
         using var list = await ReadJson(existing, ct);
         if (list.RootElement.ValueKind != JsonValueKind.Array) return null;
         if (list.RootElement.GetArrayLength() != 0)
-            return list.RootElement.EnumerateArray().Select(item => ReadPull(item, repo, branch, commit, basis)).FirstOrDefault(pull => pull is not null);
+        {
+            var match = list.RootElement.EnumerateArray().Select(item => ReadPull(item, repo, branch, commit, basis)).FirstOrDefault(pull => pull is not null);
+            if (match is null && reportFailure) throw new PullPublicationException("GitHub found an existing PR, but its state or commits do not match the reviewed changes. Check the PR before retrying.");
+            return match;
+        }
 
         using var created = await Send(http, HttpMethod.Post, endpoint, secret, new
         {
             title, head = branch, @base = "main",
             body = $"Closes #{issue}\n\nImplemented from the approved Prism plan. .NET and React builds and configured API/frontend checks passed.\n\nTested commit: `{commit}`",
         }, ct);
-        if (!created.IsSuccessStatusCode) return null;
+        if (!created.IsSuccessStatusCode)
+        {
+            if (reportFailure)
+            {
+                using var rejection = await ReadJson(created, ct);
+                var message = McpJson.Text(rejection.RootElement, "message") ?? "";
+                var reason = message.Contains("not permitted to create", StringComparison.OrdinalIgnoreCase)
+                    ? " GitHub policy prevents this credential from creating pull requests."
+                    : created.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized
+                        ? " Check whether the Git credential can create pull requests in this repository."
+                        : " Retry publishing to check for an existing PR before creating one.";
+                throw new PullPublicationException($"GitHub rejected PR creation (HTTP {(int)created.StatusCode}). The branch and issue are already online." + reason);
+            }
+            return null;
+        }
         using var body = await ReadJson(created, ct);
-        return ReadPull(body.RootElement, repo, branch, commit, basis);
+        var pull = ReadPull(body.RootElement, repo, branch, commit, basis);
+        if (pull is null && reportFailure) throw new PullPublicationException("GitHub returned a PR, but its head or base could not be verified. Retry publishing to reconcile it.");
+        return pull;
     }
+
+    private sealed class PullPublicationException(string message) : Exception(message);
 
     private static PullRequest? ReadPull(JsonElement value, string repo, string branch, string head, string basis)
     {

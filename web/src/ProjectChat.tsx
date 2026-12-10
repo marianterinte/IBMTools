@@ -14,6 +14,8 @@ import { kindLabel, registryParams, type FeatureKind, type RegistryFilter, type 
 import { githubCardStatus, useGitHubStatus } from './githubProjectsApi'
 import { rememberSources, savedRepoCheck, savedSources } from './chatSourcePreferences'
 import { omitFigma } from './chatFigmaChoice'
+import { useFeatureWizard } from './featureDeliveryApi'
+import { AskPrismSearch } from './AskPrismSearch'
 import type { DeliveryProject } from './ProjectDelivery'
 import './ProjectChat.css'
 
@@ -86,13 +88,13 @@ async function chatRequest<T>(path: string, options?: RequestInit): Promise<T> {
 /** The full-page chat uses the same sessions and permissions as the corner launcher. */
 export function ProjectChat({ projectId }: { projectId: string }) {
   return <>
-    <div className="chat-page-intro"><PageIntro eyebrow="Project / Chat" title="Project" accent="chat" description="Ask a question, explore a change, or draft a work item." hero /></div>
-    <Conversation key={projectId} projectId={projectId} fullPage scope={<ContextCard title="Project scope" icon="info">
-      <p>Chat shares your message and recent exchanges that did not use provider context. Draft work item also shares the configured stack, matching local titles and approved decisions.</p>
+    <div className="chat-page-intro"><PageIntro eyebrow="Project / Chat" title="Ask" accent="Prism" description="Ask about your project and explore the sources behind an answer." hero /></div>
+    <Conversation key={projectId} projectId={projectId} fullPage scope={<><AskPrismSearch projectId={projectId} /><ContextCard title="Project scope" icon="info">
+      <p>Chat shares your message, matching local feature evidence, selected sources and eligible recent exchanges.</p>
       <p>Conversations are stored in the workspace database. Do not enter secrets.</p>
       <p><Link to={`/projects/${projectId}/features?view=local`} className="text-link">Search local work items <Icon name="arrow" /></Link></p>
       <Link to="/settings/ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab) <Icon name="arrow" /></Link>
-    </ContextCard>} />
+    </ContextCard></>} />
   </>
 }
 
@@ -271,6 +273,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
   const tracker = useQuery({ queryKey: ['project', projectId, 'tracker'], enabled: !!turns?.some(turn => featureDeliveryTarget(turn.reply)), retry: false,
     queryFn: ({ signal }) => chatRequest<{ active: { provider: string; version: string; sourceUrl: string } | null }>(`/api/v1/projects/${projectId}/tracker`, { signal }) })
   const board = tracker.data?.active?.provider === 'GitHubProjects' ? tracker.data.active : null
+  const wizard = useFeatureWizard(projectId)
   const send = useMutation({
     mutationFn: ({ message }: { message: SendMessage; draft: string }) => chatRequest<Turn>(`${path}/messages`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(message),
@@ -442,8 +445,9 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
           </li>)}</ul>
           <p className="secondary">Keep the sources checked to use them again. This reply is not reused as chat history.</p>
         </details> : null}
-        {turn.reply.origin === 'IbmPlanning' ? <PlanningSources projectId={projectId} sources={turn.reply.context ?? []} limited={!!turn.reply.contextLimited} /> : null}
-        {turn.reply.origin === 'IbmConversation' && turn.reply.contextLimited ? <p className="secondary">Older exchanges were outside the context limit for this reply.</p> : null}
+        {turn.reply.origin === 'IbmPlanning' || !!turn.reply.context?.length ? <PlanningSources projectId={projectId} sources={turn.reply.context ?? []}
+          limited={turn.reply.origin === 'IbmPlanning' && !!turn.reply.contextLimited} /> : null}
+        {turn.reply.origin === 'IbmConversation' && turn.reply.contextLimited ? <p className="secondary">Some local matches or older exchanges were outside the context limit for this reply.</p> : null}
         {turn.reply.plan ? <ProposalCard projectId={projectId} plan={turn.reply.plan} isLatest={turn.id === latest?.id}
           runId={`starter-run-${id}-${turn.reply.plan.version}`}
           path={path} model={enabled && !checkingAi ? ibmModel : null} coding={coding}
@@ -484,7 +488,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
       {ibmModel ? <div className="form-field">
         <label className="check-row" htmlFor={`${id}-ai`}><input id={`${id}-ai`} type="checkbox" checked={enabled} disabled={checkingAi || send.isPending || execute.isPending || changingSession}
           aria-describedby={`${id}-ai-note`} onChange={(event) => { onConsentChange(event.target.checked); requestId.current = null; send.reset() }} /> Use IBM AI in this conversation</label>
-        <details className="chat-privacy" id={`${id}-ai-note`}><summary>What is shared with IBM?</summary><p>Send shares your message and up to 12 recent AI exchanges (within the context limit). Draft work item shares up to four AI exchanges, a previous unsaved proposal, and matching local titles and approved decisions.</p></details>
+        <details className="chat-privacy" id={`${id}-ai-note`}><summary>What is shared with IBM?</summary><p>Send shares your message, selected sources, matching feature titles, approved decisions, delivery summaries and up to 12 eligible recent exchanges.</p></details>
       </div> : null}
       <div className="form-field"><label htmlFor={`${id}-text`}>Message</label>
         <textarea ref={composer} id={`${id}-text`} value={text} rows={2} maxLength={2200} required placeholder={pending ? 'Waiting for Prism…' : 'Ask a question or describe a change…'}
@@ -505,7 +509,8 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
       </p> : null}
       <div className="button-row chat-composer-actions">
         <button type="submit" className="button button-primary" disabled={!canSend}><Icon name="send" /> {send.isPending && outgoing?.intent === 'ai-chat' ? 'Sending…' : 'Send'}</button>
-        <button type="button" className="button button-secondary" disabled={!canDraft} onClick={() => submit('ai-plan')}>{send.isPending && outgoing?.intent === 'ai-plan' ? 'Drafting…' : 'Draft work item'}</button>
+        {wizard.data?.enabled ? <Link className="button button-secondary" to={`/projects/${projectId}/features/new`} state={{ featureRequest: text.trim() }}>New feature</Link>
+          : <button type="button" className="button button-secondary" disabled={!canDraft} onClick={() => submit('ai-plan')}>{send.isPending && outgoing?.intent === 'ai-plan' ? 'Drafting…' : 'Draft work item'}</button>}
         <Link to={`/projects/${projectId}/features?view=local`} className="text-link">Local work items</Link>
       </div>
       {pending ? <p className="notice" role="status">{pending.intent === 'ai-plan' ? 'Preparing your draft…' : 'Working on your message…'}</p> : null}
@@ -536,7 +541,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
         <p role="status">{lastReply?.plan ? 'Draft ready to review.' : lastReply?.planningKind === 'question' ? 'Prism needs a detail before it can draft.' : 'Prism replied in the conversation.'}</p>
         <button type="button" className="button button-secondary" onClick={jumpToLatest}>{lastReply?.plan ? 'See draft' : 'See reply'}</button>
       </div> : null}
-      {canCompose && enabled && !text.trim() ? <p className="secondary">{priorRequest
+      {canCompose && enabled && !text.trim() && !wizard.data?.enabled ? <p className="secondary">{priorRequest
         ? 'Draft work item uses your last request if the message box is empty.' : 'Write a request to send it or draft a work item.'}</p> : null}
       {send.error ? <p role="alert" className="notice error">{send.error.message} Your message is back in the composer.</p> : null}
     </form>

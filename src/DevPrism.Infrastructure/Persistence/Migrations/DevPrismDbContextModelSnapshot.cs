@@ -239,6 +239,49 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                     b.ToTable("feature_board_links", (string)null);
                 });
 
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureDeliveryPlanRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ApprovedPlan")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("Evidence")
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid?>("FeatureId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Publication")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("Snapshot")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("State")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("ProjectId", "Id");
+
+                    b.HasIndex("ProjectId", "FeatureId")
+                        .IsUnique();
+
+                    b.HasIndex("State", "UpdatedAt");
+
+                    b.ToTable("feature_delivery_plans", (string)null);
+                });
+
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -624,6 +667,21 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_feature_board_links_scoped_connection");
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureDeliveryPlanRecord", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("DevPrism.Infrastructure.Persistence.FeatureRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "FeatureId")
+                        .HasPrincipalKey("ProjectId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade);
                 });
 
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureRecord", b =>

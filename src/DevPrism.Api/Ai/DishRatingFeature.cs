@@ -106,9 +106,14 @@ internal sealed partial class DotNetReactBootstrap
 
     internal const string MainMoved = "GitHub's main branch has advanced. Draft the request again to review a plan based on the current main.";
 
+    /// <summary>Returns the exact local change for review rather than the runner's diff summary.</summary>
+    internal Task<string?> ReadFeatureDiff(Guid projectId, string repo, string basis, string head, CancellationToken ct) =>
+        ReviewDiff(projectId, repo, new(0, "", head, basis, false), ct);
+
     /// <summary>Reads exact files from the reviewed main commit, checks the supported dependency set, and tests the model's bounded edit.</summary>
     internal async Task<FeatureRun> ImplementFeature(Guid projectId, Guid version, ProjectChatEndpoints.RepoCodeSelection approved,
-        OpenCodeModelProbe.PlanningProposal proposal, IbmProfiles.Profile profile, string model, OpenCodeModelProbe probe, CancellationToken ct)
+        OpenCodeModelProbe.PlanningProposal proposal, IbmProfiles.Profile profile, string model, OpenCodeModelProbe probe, CancellationToken ct,
+        string? branchIdentityTitle = null, Func<string, CancellationToken, Task>? progress = null)
     {
         if (Target(projectId, approved.Repository, feature: true) is not { } target || !await CheckOrigin(target, ct))
             return new(new("Unavailable", "The configured DishRating clone is unavailable."));
@@ -135,7 +140,7 @@ internal sealed partial class DotNetReactBootstrap
             || !Path.IsPathFullyQualified(podman) || !File.Exists(podman))
             return new(new("RunnerUnavailable", "The offline .NET + React verification profile is unavailable."));
         Dictionary<string, string>? edit = null;
-        var existing = await Run(target.Git, ["-C", target.Directory, "rev-parse", "--verify", "refs/heads/" + FeatureBranch(version, proposal.Title)], null, ct);
+        var existing = await Run(target.Git, ["-C", target.Directory, "rev-parse", "--verify", "refs/heads/" + FeatureBranch(version, branchIdentityTitle ?? proposal.Title)], null, ct);
         if (existing.Exit == 0 && GitHubRepoReader.ValidCommit(existing.Output))
         {
             // A partial delivery resumes the existing code instead of asking the model for a different commit.
@@ -154,6 +159,7 @@ internal sealed partial class DotNetReactBootstrap
         }
         else
         {
+            if (progress is not null) await progress("WritingCode", ct);
             var response = await probe.EditDishFeature(profile, model, proposal, FeaturePaths.Select(path => new GitHubRepoReader.Excerpt(path, files[path])).ToArray(), ct);
             if (response.Files is null) return new(new("NoImplementation", $"IBM did not return a valid feature edit ({response.State}). No files were published."));
             edit = response.Files;
@@ -166,13 +172,16 @@ internal sealed partial class DotNetReactBootstrap
         var delete = proposal.Title.Contains("Delete Dish", StringComparison.OrdinalIgnoreCase)
             || proposal.AcceptanceCriteria.Any(criterion => criterion.Contains("DELETE /api/dishes", StringComparison.OrdinalIgnoreCase));
         var creates = proposal.Title.StartsWith("New Dish", StringComparison.OrdinalIgnoreCase);
+        if (progress is not null) await progress("TestingApi", ct);
         var api = await Verify(podman, DotNetImage, files.Where(file => file.Key.StartsWith("api/")),
             delete ? DeleteDishApiChecks : creates ? NewDishApiChecks : ApiChecks, ct);
         if (api.Exit != 0) return new(new("ChecksFailed", "The .NET build or API tests failed.", Output: api.Output));
+        if (progress is not null) await progress("TestingWeb", ct);
         var web = await Verify(podman, configuration["Bootstrap:NodeImage"]!, files.Where(file => file.Key.StartsWith("web/")),
             creates ? NewDishWebChecks : WebChecks, ct);
         if (web.Exit != 0) return new(new("ChecksFailed", "The React build or frontend tests failed.", Output: web.Output));
-        var branch = await CreateBranch(target.Git, target.Directory, approved.Commit, version, edit, ct, featureTitle: proposal.Title);
+        if (progress is not null) await progress("SavingCommit", ct);
+        var branch = await CreateBranch(target.Git, target.Directory, approved.Commit, version, edit, ct, featureTitle: proposal.Title, branchIdentityTitle: branchIdentityTitle);
         if (branch is null) return new(new("BranchFailed", "Tests passed, but Prism could not save the verified commit."));
         var diff = await Run(target.Git, ["-C", target.Directory, "diff", "--stat", approved.Commit, branch.Commit], null, ct, 4096, utf8: true);
         return new(new("Passed", "Both builds and the offline API and frontend checks passed.", branch.Branch, branch.Commit,

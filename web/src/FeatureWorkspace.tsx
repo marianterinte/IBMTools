@@ -1,11 +1,14 @@
 // Spec: Documentation/dev-prism-ai-specs/03_UI_UX_SPEC.md (local Feature Explorer).
-// Uses local artifacts only. Provider content appears here only after an actual import.
+// Opens local feature records and their verified delivery, with explicit reads for linked provider content.
 import { useQuery } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { DecisionHighlights, DecisionMemory } from './DecisionMemory'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
 import { FeatureBoardLinks } from './FeatureBoardLinks'
+import { FeatureBrief, FeatureDeliveryView } from './FeatureDeliveryView'
+import { FeatureDesign } from './FeatureSourceDetails'
+import { useFeatureDelivery, useFeatureWizard } from './featureDeliveryApi'
 import { IssueDelivery } from './IssueDelivery'
 import { ProjectBoard } from './ProjectBoard'
 import { Badge, ContextCard, EmptyState, Icon, PageIntro, SourceContext, WorkspaceColumns } from './WorkspaceUi'
@@ -26,17 +29,19 @@ export function FeatureWorkspace({ projectId, featureId }: {
   projectId: string; featureId?: string
 }) {
   const page = `/projects/${projectId}/features`
+  const wizard = useFeatureWizard(projectId)
   const api = `/api/v1${page}`
   const [params] = useSearchParams()
   const view = params.get('view')
   const hasLocalFilter = ['search', 'kind', 'after'].some(key => params.has(key))
   if (featureId) return <FeatureDetail projectId={projectId} featureId={featureId} page={page} api={api} />
   if (view === 'board' || (view !== 'local' && !hasLocalFilter)) return <>
-    <PageIntro eyebrow="Project / Features" title="Project" accent="board" description="See work and status from the active project tracker." hero />
+    <PageIntro eyebrow="Project / Features" title="Project" accent="board" description="See work and status from the active project tracker." hero
+      action={wizard.data?.enabled ? <Link className="button button-primary" to={`${page}/new`}><Icon name="plus" /> New feature</Link> : undefined} />
     <ExplorerViews page={page} board />
     <ProjectBoard key={projectId} projectId={projectId} />
   </>
-  return <FeatureListView key={projectId} projectId={projectId} page={page} api={api} />
+  return <FeatureListView key={projectId} projectId={projectId} page={page} api={api} wizard={wizard.data?.enabled === true} />
 }
 
 /** Links between views; only the Board view mounts a provider read. */
@@ -48,8 +53,8 @@ function ExplorerViews({ page, board = false }: { page: string; board?: boolean 
 }
 
 /** Lists the requested page of features and accepts an explicit local create request. */
-function FeatureListView({ projectId, page, api }: {
-  projectId: string; page: string; api: string
+function FeatureListView({ projectId, page, api, wizard }: {
+  projectId: string; page: string; api: string; wizard: boolean
 }) {
   const [params, setParams] = useSearchParams()
   const search = params.get('search') ?? ''
@@ -84,10 +89,11 @@ function FeatureListView({ projectId, page, api }: {
   return (
     <>
       <PageIntro eyebrow="Project / Features" title="Feature" accent="explorer" description="Keep local features and the decisions behind them in one place." hero
-        action={<button type="button" className="button button-primary" aria-haspopup="dialog" onClick={(event) => {
+        action={<div className="button-row">{wizard ? <Link className="button button-primary" to={`${page}/new`}><Icon name="plus" /> New feature</Link> : null}
+        <button type="button" className={wizard ? 'button button-secondary' : 'button button-primary'} aria-haspopup="dialog" onClick={(event) => {
           event.currentTarget.focus()
           setCreating(true)
-        }}><Icon name="plus" /> New feature</button>} />
+        }}><Icon name="plus" /> {wizard ? 'Create local record' : 'New feature'}</button></div>} />
       <ExplorerViews page={page} />
       <WorkspaceColumns context={<>
         <SourceContext connectionPath={`${base}/connections`} />
@@ -133,10 +139,17 @@ function FeatureDetail({ projectId, featureId, page, api }: {
     queryFn: ({ signal }) => requestFeature<Feature>(`${api}/${encodeURIComponent(featureId)}`, { signal }),
   })
   const featureData = feature.isSuccess ? feature.data : undefined
+  const delivery = useFeatureDelivery(projectId, featureId)
+  const [params] = useSearchParams()
+  const deliveryTab = Boolean(delivery.data) && params.get('tab') === 'delivery'
+  const designTab = delivery.data?.hasDesign && params.get('tab') === 'design'
   return (
     <>
-      <PageIntro eyebrow="Project / Features / Detail" title={featureData?.name ?? 'Feature details'} description="A local feature and its versioned decision memory."
-        action={<Link className="button button-secondary" to={`${page}?view=local`}><Icon name="back" /> Local features</Link>} />
+      <PageIntro eyebrow="Project / Features / Detail" title={featureData?.name ?? 'Feature details'} description={delivery.data ? 'Approved intent, linked artifacts and delivery evidence.' : 'A local feature and its versioned decision memory.'}
+        action={<div className="button-row">
+          {delivery.data && !deliveryTab ? <Link className="button button-primary" to={`${page}/${featureId}?tab=delivery`}>{delivery.data.state === 'ReadyToPublish' ? 'Review delivery' : 'View delivery'}</Link> : null}
+          <Link className="button button-secondary" to={`${page}?view=local`}><Icon name="back" /> Local features</Link>
+        </div>} />
       <WorkspaceColumns context={<>
         {featureData ? <>
           <ContextCard title="Feature record" icon="layers"><dl className="record-fields"><div><dt>Type</dt><dd>{kindLabel(featureData.kind)}</dd></div><div><dt>Key</dt><dd>{featureData.key}</dd></div><div><dt>Local revision</dt><dd>{featureData.version}</dd></div></dl></ContextCard>
@@ -146,13 +159,24 @@ function FeatureDetail({ projectId, featureId, page, api }: {
       </>}>
         {feature.isPending ? <p className="panel" role="status">Loading feature…</p> : null}
         {feature.isError ? <p className="notice error" role="alert">{feature.error.message}</p> : null}
+        {delivery.error ? <p className="notice error" role="alert">{delivery.error.message}</p> : null}
         {featureData ? <>
-          <section className="panel" aria-labelledby="feature-overview-title"><div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="feature-overview-title">Feature overview</h2><p>Stored in this workspace only.</p></div><Badge tone="accent">Local record</Badge></div>
-            <p className="record-text">{featureData.description || 'No description has been recorded.'}</p>
-            <IssueDelivery key={featureId} item={featureData} projectId={projectId} />
-          </section>
-          <FeatureBoardLinks key={`board-links-${featureId}`} projectId={projectId} featureId={featureId} />
-          <DecisionMemory key={featureId} projectId={projectId} featureId={featureId} />
+          {delivery.data ? <nav className="explorer-views" aria-label="Feature views">
+            <Link className={`button ${deliveryTab || designTab ? 'button-secondary' : 'button-primary'}`} aria-current={!deliveryTab && !designTab ? 'page' : undefined} to={`${page}/${featureId}`}>Overview</Link>
+            <Link className={`button ${deliveryTab ? 'button-primary' : 'button-secondary'}`} aria-current={deliveryTab ? 'page' : undefined} to={`${page}/${featureId}?tab=delivery`}>Delivery</Link>
+            {delivery.data.hasDesign ? <Link className={`button ${designTab ? 'button-primary' : 'button-secondary'}`} aria-current={designTab ? 'page' : undefined} to={`${page}/${featureId}?tab=design`}>Design</Link> : null}
+          </nav> : null}
+          {deliveryTab && delivery.data ? <FeatureDeliveryView key={featureId} projectId={projectId} featureId={featureId} delivery={delivery.data} /> : designTab ? <FeatureDesign key={featureId} projectId={projectId} featureId={featureId} /> : <>
+            <section className="panel" aria-labelledby="feature-overview-title">
+              <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="feature-overview-title">Feature overview</h2><p>Stored in this workspace.</p></div><Badge tone="accent">Local record</Badge></div>
+              {delivery.data ? <FeatureBrief delivery={delivery.data} /> : <>
+                <p className="record-text">{featureData.description || 'No description has been recorded.'}</p>
+                {delivery.isSuccess ? <IssueDelivery key={featureId} item={featureData} projectId={projectId} /> : null}
+              </>}
+            </section>
+            <FeatureBoardLinks key={`board-links-${featureId}`} projectId={projectId} featureId={featureId} />
+            <DecisionMemory key={featureId} projectId={projectId} featureId={featureId} />
+          </>}
         </> : null}
       </WorkspaceColumns>
     </>

@@ -33,6 +33,7 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
     public DbSet<ProjectChatSessionRecord> ChatSessions => Set<ProjectChatSessionRecord>();
     public DbSet<ProjectChatTurnRecord> ChatTurns => Set<ProjectChatTurnRecord>();
     public DbSet<ChatPlanReceiptRecord> ChatPlanReceipts => Set<ChatPlanReceiptRecord>();
+    public DbSet<FeatureDeliveryPlanRecord> FeatureDeliveryPlans => Set<FeatureDeliveryPlanRecord>();
 
     /// <summary>Defines stable IDs, provider scope keys, and optimistic concurrency.</summary>
     /// <param name="modelBuilder">The EF Core schema builder.</param>
@@ -97,6 +98,25 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         ConfigureFeatureBoardLinks(modelBuilder);
         ConfigureDecisions(modelBuilder);
         ConfigureChat(modelBuilder);
+        ConfigureFeatureDelivery(modelBuilder);
+    }
+
+    /// <summary>Constrains delivery to a project and keeps one initial plan per feature in the pilot.</summary>
+    private static void ConfigureFeatureDelivery(ModelBuilder modelBuilder)
+    {
+        var plan = modelBuilder.Entity<FeatureDeliveryPlanRecord>();
+        plan.ToTable("feature_delivery_plans");
+        plan.HasKey(row => new { row.ProjectId, row.Id });
+        plan.HasIndex(row => new { row.ProjectId, row.FeatureId }).IsUnique();
+        plan.HasIndex(row => new { row.State, row.UpdatedAt });
+        plan.Property(row => row.Snapshot).HasColumnType("jsonb");
+        plan.Property(row => row.ApprovedPlan).HasColumnType("jsonb");
+        plan.Property(row => row.Evidence).HasColumnType("jsonb");
+        plan.Property(row => row.Publication).HasColumnType("jsonb");
+        plan.Property(row => row.State).HasMaxLength(24).IsConcurrencyToken();
+        plan.HasOne<ProjectRecord>().WithMany().HasForeignKey(row => row.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        plan.HasOne<FeatureRecord>().WithMany().HasForeignKey(row => new { row.ProjectId, row.FeatureId })
+            .HasPrincipalKey(row => new { row.ProjectId, row.Id }).OnDelete(DeleteBehavior.Cascade);
     }
 
     /// <summary>Scopes turns by project and session, with deterministic order and cascading deletion of a session's history.</summary>

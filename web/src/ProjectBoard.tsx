@@ -1,6 +1,6 @@
 // Spec: 03_UI_UX_SPEC and 06_CONNECTORS_AND_SYNC. One explicit tracker, read on Board tab entry only.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type FormEvent, useId, useState } from 'react'
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { GitHubBoard } from './GitHubProjects'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
@@ -12,6 +12,8 @@ type Sources = { items: Source[]; truncated: boolean }
 type Active = { selectionId: string; version: string; provider: 'GitHubProjects' | 'AzureDevOpsBoards'; sourceUrl: string; boardReadSupported: boolean }
 type Settings = { active: Active | null }
 type BoardRead = { status: 'Connected'; board: Parameters<typeof GitHubBoard>[0]['board'] }
+
+class BoardReadBusy extends Error {}
 
 const readErrors: Record<string, string> = {
   SignInRequired: 'Connect GitHub again to read this board.',
@@ -35,6 +37,8 @@ async function readBoard(url: string, signal: AbortSignal): Promise<BoardRead> {
   const response = await fetch(url, { method: 'POST', cache: 'no-store', signal, redirect: 'error' })
   const data = await response.json().catch(() => null)
   if (response.ok && data?.status === 'Connected' && data.board) return data
+  if (response.status === 409 && data?.title === 'Another MCP operation is in progress')
+    throw new BoardReadBusy('The board is being checked by another operation. Prism will retry shortly.')
   if (response.status === 409) throw new Error('The tracker changed or another read is running. Reload settings before trying again.')
   throw new Error(typeof data?.status === 'string' && Object.hasOwn(readErrors, data.status)
     ? readErrors[data.status] : 'The selected board could not be read. Check the provider under Connections.')
@@ -104,20 +108,32 @@ export function ProjectBoard({ projectId }: { projectId: string }) {
   </section>
 }
 
-/** Loads only while the tab is mounted. No background polling, automatic retries, imports or writes. */
+/** Refreshes the live board when a local delivery checkpoint changes. */
 function ConnectedBoard({ projectId, version, api }: { projectId: string; version: string; api: string }) {
+  const cache = useQueryClient()
+  const seen = useRef<string>(undefined)
   const [review, setReview] = useState<{ action: 'create' | 'link'; id: string; title: string; proof: string }>()
   const board = useQuery({ queryKey: ['project', projectId, 'board', version],
     queryFn: ({ signal }) => readBoard(`${api}/tracker/${version}/board/read`, signal),
-    retry: false, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false })
+    retry: (failures, error) => error instanceof BoardReadBusy && failures < 2,
+    retryDelay: 800, gcTime: 0, refetchOnWindowFocus: true, refetchOnReconnect: true })
+  const checkpoint = useQuery({ queryKey: ['project', projectId, 'board-revision', version], retry: false,
+    queryFn: ({ signal }) => configuration<{ revision: string }>(`${api}/tracker/${version}/board/revision`, signal), refetchInterval: 2500 })
+  const revision = checkpoint.data?.revision
+  useEffect(() => {
+    if (revision === undefined || revision === seen.current) return
+    const previous = seen.current
+    seen.current = revision
+    if (previous !== undefined) void cache.invalidateQueries({ queryKey: ['project', projectId, 'board', version], exact: true })
+  }, [cache, projectId, version, revision])
   return <div className="form-divider">
     <div className="button-row"><button type="button" className="button button-secondary" disabled={board.isFetching} onClick={() => void board.refetch()}>
       <Icon name="refresh" /> {board.isFetching ? 'Reading GitHub…' : 'Refresh board'}
     </button></div>
     {board.isPending ? <p role="status">Loading the active GitHub board…</p> : null}
     {board.isError ? <p role="alert" className="notice error">{board.error.message}</p> : null}
-    {!board.isError && board.data ? <>
-      <p className="secondary">Read at {new Date(board.dataUpdatedAt).toLocaleTimeString()}. Card links are saved only in Prism.</p>
+    {board.data && (!board.isError || board.error instanceof BoardReadBusy) ? <>
+      <p className="secondary">Read at {new Date(board.dataUpdatedAt).toLocaleTimeString()}. Refreshes when Prism delivery changes the board.</p>
       <GitHubBoard board={board.data.board} renderCardActions={(card) => card.linkedFeatureId
         ? <div className="button-row"><Link className="text-link" to={`/projects/${projectId}/features/${card.linkedFeatureId}`}>Open linked feature <Icon name="arrow" /></Link></div>
         : card.linkProof && !board.isFetching ? <div className="button-row board-card-actions">

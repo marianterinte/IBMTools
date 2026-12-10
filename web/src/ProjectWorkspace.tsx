@@ -1,6 +1,6 @@
 // Spec: Documentation/dev-prism-ai-specs/03_UI_UX_SPEC.md and 11_API_AND_EVENTS.md.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type FormEvent, useEffect, useState } from 'react'
+import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useMatch, useNavigate, useParams } from 'react-router'
 import { AiSettings } from './AiSettings'
 import { ProjectChat, ProjectChatLauncher } from './ProjectChat'
@@ -16,6 +16,7 @@ type Project = DeliveryProject
 type ProjectList = { items: Project[] }
 const api = '/api/v1/projects'
 const projectsKey = ['operator-projects'] as const
+const FeatureWizard = lazy(() => import('./FeatureWizard').then(module => ({ default: module.FeatureWizard })))
 
 async function readJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { cache: 'no-store', ...init })
@@ -52,6 +53,7 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
         </WorkspaceColumns>
       </WorkspaceFrame>} />
       <Route path="/settings/ai" element={<WorkspaceFrame {...frame} project={active}><SettingsScope project={active} ai /><AiSettings /></WorkspaceFrame>} />
+      <Route path="/projects/:projectId/features/new" element={<ProjectView frame={frame} wizard />} />
       <Route path="/projects/:projectId/features/:featureId" element={<ProjectView frame={frame} />} />
       <Route path="/projects/:projectId/:section?" element={<ProjectView frame={frame} />} />
       <Route path="*" element={<WorkspaceFrame {...frame}>
@@ -126,7 +128,7 @@ function ProjectPicker({ projects }: { projects: { data?: ProjectList; isSuccess
   )
 }
 
-function ProjectView({ frame }: { frame: { health: WorkspaceHealth; projects?: ProjectOption[]; projectsLoading: boolean } }) {
+function ProjectView({ frame, wizard }: { frame: { health: WorkspaceHealth; projects?: ProjectOption[]; projectsLoading: boolean }; wizard?: boolean }) {
   const { projectId, featureId, section } = useParams()
   const project = useQuery({
     queryKey: ['project', projectId],
@@ -138,11 +140,13 @@ function ProjectView({ frame }: { frame: { health: WorkspaceHealth; projects?: P
   </WorkspaceFrame>
 
   const base = `/projects/${project.data.id}`
-  const current = featureId ? 'features' : section
+  const current = wizard || featureId ? 'features' : section
   if (!current) return <Navigate to={`${base}/features`} replace />
   return (
     <WorkspaceFrame {...frame} project={project.data}>
-      {current === 'features' ? <FeatureWorkspace projectId={project.data.id} featureId={featureId} /> : null}
+      {current === 'features' ? wizard ? <Suspense fallback={<p role="status">Opening the feature wizard…</p>}>
+        <FeatureWizard key={project.data.id} projectId={project.data.id} />
+      </Suspense> : <FeatureWorkspace projectId={project.data.id} featureId={featureId} /> : null}
       {current === 'chat' ? <ProjectChat key={project.data.id} projectId={project.data.id} /> : null}
       {current === 'delivery' ? <ProjectDelivery key={project.data.id} project={project.data} /> : null}
       {current === 'sync' ? <>

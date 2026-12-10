@@ -22,6 +22,7 @@ builder.Services.AddOpenApi("v1");
 builder.Services.AddDbContext<DevPrismDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DevPrism")));
 builder.Services.AddHostedService<SyncRunRecovery>();
+builder.Services.AddHostedService<FeatureWizardWorker>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<McpSessionState>();
 builder.Services.AddSingleton<FigmaCredentials>();
@@ -56,6 +57,7 @@ api.MapFigmaRest();
 api.MapGitHubProjects(app);
 api.MapIbmProfiles();
 api.MapProjectChat();
+api.MapFeatureWizard();
 api.MapPost("/mcp/figma-desktop/check", FigmaDesktopCheck.Run)
     .Produces<FigmaDesktopCheck.Observation>().ProducesProblem(409);
 McpOperations.MapCallbacks(app);
