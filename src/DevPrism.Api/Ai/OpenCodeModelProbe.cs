@@ -62,7 +62,8 @@ internal sealed partial class OpenCodeModelProbe : IDisposable
     }
 
     /// <summary>Uses one shared slot, timeout and response limit; never exposes an upstream error body.</summary>
-    private async Task<Exchange<T>> Send<T>(HttpRequestMessage request, string key, Func<JsonElement, T> parse, CancellationToken ct) where T : class
+    private async Task<Exchange<T>> Send<T>(HttpRequestMessage request, string key, Func<JsonElement, T> parse, CancellationToken ct,
+        TimeSpan? requestDeadline = null) where T : class
     {
         if (Interlocked.Exchange(ref running, 1) != 0) return new(null, TestState.Busy, null);
         var started = Stopwatch.GetTimestamp();
@@ -70,7 +71,7 @@ internal sealed partial class OpenCodeModelProbe : IDisposable
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(Deadline);
+            timeout.CancelAfter(requestDeadline ?? Deadline);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeout.Token);

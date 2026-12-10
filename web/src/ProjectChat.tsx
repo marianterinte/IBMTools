@@ -23,6 +23,7 @@ type Plan = {
   id: string; version: string; playbookVersion: string; sources: PlanningSource[]
   runProfile?: string | null
   codingTarget?: { repository: string; commit: string } | null
+  featureBase?: RepoCodeSelection | null
   proposal: { kind: FeatureKind; title: string; description: string; acceptanceCriteria: string[]; assumptions: string[]
     tasks: { id: string; area: 'backend' | 'frontend' | 'qa'; title: string; details: string; dependsOn: string[] }[] }
 }
@@ -36,7 +37,7 @@ type Reply = {
   context?: PlanningSource[] | null
   contextLimited?: boolean
   sources?: { label: string; url: string | null; revision?: string | null }[] | null
-  sourceRequest?: { figma?: string | null; gitHub: boolean } | null
+  sourceRequest?: { figma?: string | null; gitHub: boolean; repoCode?: RepoCodeSelection | null } | null
   truncated: boolean
   draft: Draft | null
   model?: { modelId: string; elapsedMs: number | null; inputTokens: number | null; outputTokens: number | null } | null
@@ -47,6 +48,23 @@ type Turn = { id: string; text: string; createdAt: string; reply: Reply }
 type Session = { id: string; createdAt: string; updatedAt: string; turnCount: number }
 type PlanReceipt = { planId: string; version: string; featureId: string; featureName: string; createdAt: string }
 type BootstrapResult = { status: string; message: string; branch?: string; commit?: string; output?: string }
+type FeatureResult = {
+  run: BootstrapResult; diff?: string; review?: { head: string; notes: string }
+  delivery?: { status: string; message: string; branchUrl?: string; issueUrl?: string; boardUrl?: string
+    pullRequest?: { number: number; url: string; head: string; base: string; merged: boolean } }
+}
+
+/** Prefers the server-verified base; older saved plans use their original repo selection. */
+function featureDeliveryTarget(reply?: Reply) {
+  if (!reply?.plan || reply.plan.runProfile || !reply.sourceRequest?.gitHub) return null
+  if (reply.plan.featureBase) return reply.plan.featureBase
+  const selected = reply.sourceRequest.repoCode
+  return selected?.repository.toLowerCase() === 'marianterinte/dishrating' ? selected : null
+}
+
+function featureBranch(plan: Plan) {
+  return `prism/${/^New Dish/i.test(plan.proposal.title) ? 'new-dish' : 'feature'}-${plan.version.replaceAll('-', '').slice(0, 12)}`
+}
 type History = { session: Session; turns: Turn[]; receipts: PlanReceipt[] }
 type MessageIntent = 'ai-chat' | 'ai-plan'
 type SendSources = { figma?: ChatContextSelection['figmaMode']; figmaSelectionId?: string; gitHub: boolean; repoCode?: ChatContextSelection['repoCode'] }
@@ -250,6 +268,9 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
   const [showLatest, setShowLatest] = useState(false)
   const history = useQuery({ queryKey, queryFn: ({ signal }) => chatRequest<History>(path, { signal }), retry: false, gcTime: 0 })
   const turns = history.data?.turns
+  const tracker = useQuery({ queryKey: ['project', projectId, 'tracker'], enabled: !!turns?.some(turn => featureDeliveryTarget(turn.reply)), retry: false,
+    queryFn: ({ signal }) => chatRequest<{ active: { provider: string; version: string; sourceUrl: string } | null }>(`/api/v1/projects/${projectId}/tracker`, { signal }) })
+  const board = tracker.data?.active?.provider === 'GitHubProjects' ? tracker.data.active : null
   const send = useMutation({
     mutationFn: ({ message }: { message: SendMessage; draft: string }) => chatRequest<Turn>(`${path}/messages`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(message),
@@ -295,7 +316,8 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     },
     onError: () => { void cache.invalidateQueries({ queryKey, exact: true }) },
     onSettled: (_receipt, error, plan) => {
-      if (error || plan.runProfile !== 'dotnet-react-starter-v1') onSending(false)
+      if (error || (plan.runProfile !== 'dotnet-react-starter-v1' && !featureDeliveryTarget(turns?.find(turn => turn.id === plan.version)?.reply)))
+        onSending(false)
     },
   })
   const bootstrapRun = useMutation({
@@ -305,11 +327,31 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     onSuccess: () => setConfirming(undefined),
     onSettled: () => { setCoding(false); onSending(false) },
   })
+  const featureRun = useMutation({
+    mutationFn: ({ version, expectedModel, trackerVersion }: { version: string; expectedModel: string; trackerVersion: string }) =>
+      chatRequest<FeatureResult>(`${path}/plans/${version}/feature-delivery`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approved: true, expectedModel, trackerVersion }),
+      }),
+    onSuccess: (data, input) => {
+      cache.setQueryData(['feature-delivery', path, input.version], data)
+      if (data.delivery?.issueUrl) void cache.invalidateQueries({ queryKey: ['project', projectId, 'board'] })
+    },
+    onSettled: () => { setCoding(false); onSending(false) },
+  })
+
+  function runFeature(version: string) {
+    if (!board || !ibmModel || !enabled || featureRun.isPending) return
+    setCoding(true)
+    onSending(true)
+    featureRun.mutate({ version, expectedModel: ibmModel, trackerVersion: board.version })
+  }
 
   /** The starter uses one approval: save the exact plan and run its verification profile. */
   async function approve(plan: Plan) {
-    if (execute.isPending || bootstrapRun.isPending) return
-    if (plan.runProfile !== 'dotnet-react-starter-v1') {
+    if (execute.isPending || bootstrapRun.isPending || featureRun.isPending) return
+    const feature = featureDeliveryTarget(turns?.find(turn => turn.id === plan.version)?.reply)
+    if (feature && (!board || !ibmModel || !enabled)) return
+    if (plan.runProfile !== 'dotnet-react-starter-v1' && !feature) {
       onSending(true)
       execute.mutate(plan)
       return
@@ -318,11 +360,13 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     onSending(true)
     try {
       await execute.mutateAsync(plan)
-      bootstrapRun.mutate(plan)
+      if (feature) runFeature(plan.version)
+      else bootstrapRun.mutate(plan)
     } catch { setCoding(false) }
   }
 
   const latest = turns?.at(-1)
+  const confirmingFeature = confirming ? featureDeliveryTarget(turns?.find(turn => turn.id === confirming.version)?.reply) : null
   const lastReply = send.data?.reply
   const blockedTurn = !send.isPending && !send.isError ? send.data ?? latest : undefined
   const blockedReply = blockedTurn?.reply.origin === 'Clarify' && blockedTurn.reply.sourceRequest ? blockedTurn.reply : undefined
@@ -331,7 +375,8 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     && /^(?:figma|this figma|which figma|use one valid figma|paste one figma|save that figma|that figma|connect figma|the figma|an mcp operation)/i.test(blockedReply.guidance ?? '')
   const showDraftResult = send.isSuccess && outgoing?.intent === 'ai-plan' && !blockedReply
   // A draft can use the prior user request without copying model output into the composer.
-  const priorRequest = turns?.findLast(turn => turn.reply.origin === 'IbmConversation' || turn.reply.origin === 'IbmPlanning')?.text
+  const priorRequest = (blockedReply ? blockedTurn?.text : undefined)
+    ?? turns?.findLast(turn => turn.reply.origin === 'IbmConversation' || turn.reply.origin === 'IbmPlanning')?.text
   const canCompose = history.isSuccess && !changingSession && !send.isPending && !execute.isPending && !coding && (turns?.length ?? 0) < 50
   const canSubmit = canCompose && enabled && !checkingAi && !!ibmModel
   const canSend = canSubmit && !!text.trim()
@@ -406,6 +451,10 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
           bootstrapResult={bootstrapRun.variables?.version === turn.reply.plan.version ? bootstrapRun.data : undefined}
           bootstrapPending={bootstrapRun.variables?.version === turn.reply.plan.version && bootstrapRun.isPending}
           bootstrapError={bootstrapRun.variables?.version === turn.reply.plan.version ? bootstrapRun.error : null}
+          feature={featureDeliveryTarget(turn.reply)} boardUrl={board?.sourceUrl} onRunFeature={() => runFeature(turn.reply.plan!.version)}
+          featureResult={featureRun.variables?.version === turn.reply.plan.version ? featureRun.data : undefined}
+          featurePending={featureRun.variables?.version === turn.reply.plan.version && featureRun.isPending}
+          featureError={featureRun.variables?.version === turn.reply.plan.version ? featureRun.error : null}
           onRunning={running => { setCoding(running); onSending(running) }}
           receipt={history.data?.receipts?.find((receipt) => receipt.version === turn.reply.plan?.version)}
           designUrl={turn.reply.sources?.find(source => source.label === 'Figma REST (PAT)' || source.label === 'Figma Remote MCP')?.url ?? undefined}
@@ -461,6 +510,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
       </div>
       {pending ? <p className="notice" role="status">{pending.intent === 'ai-plan' ? 'Preparing your draft…' : 'Working on your message…'}</p> : null}
       {bootstrapRun.isPending ? <p className="notice" role="status">Prism is generating the starter, building both apps and running tests…</p> : null}
+      {featureRun.isPending ? <p className="notice" role="status">Prism is implementing, testing and publishing the feature…</p> : null}
       {bootstrapRun.data ? <div className="notice chat-submit-feedback" role="status">
         <strong>{bootstrapRun.data.status === 'Passed' ? 'Starter created and verified' : 'Starter run needs attention'}</strong>
         <p>{bootstrapRun.data.message}</p>
@@ -471,7 +521,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
           else jumpToLatest()
         }}>See run</button>
       </div> : null}
-      {execute.data && execute.variables?.runProfile !== 'dotnet-react-starter-v1' ? <div className="notice chat-submit-feedback">
+      {execute.data && execute.variables?.runProfile !== 'dotnet-react-starter-v1' && !featureDeliveryTarget(turns?.find(turn => turn.id === execute.data.version)?.reply) ? <div className="notice chat-submit-feedback">
         <p role="status">Work item saved in Prism: <Link className="text-link" to={`/projects/${projectId}/features/${execute.data.featureId}`}>{execute.data.featureName}</Link></p>
         <p>GitHub issue creation and coding are separate steps.</p>
       </div> : null}
@@ -490,11 +540,15 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
         ? 'Draft work item uses your last request if the message box is empty.' : 'Write a request to send it or draft a work item.'}</p> : null}
       {send.error ? <p role="alert" className="notice error">{send.error.message} Your message is back in the composer.</p> : null}
     </form>
-    {confirming ? <CreateDialog title={confirming.runProfile ? 'Initialize DishRating?' : 'Create this work item?'}
-      description={confirming.runProfile ? 'Prism generates the .NET + React starter, runs build and tests in offline containers, and saves a local branch if they pass.'
+    {confirming ? <CreateDialog title={confirming.runProfile ? 'Initialize DishRating?' : confirmingFeature ? 'Implement and publish feature?' : 'Create this work item?'}
+      description={confirmingFeature ? 'Execute saves the plan, runs the .NET and React checks, pushes a branch from main, creates or reuses the GitHub issue, and opens a pull request.' : confirming.runProfile ? 'Prism generates the .NET + React starter, runs build and tests in offline containers, and saves a local branch if they pass.'
         : 'Execute saves the displayed proposal in this project. The implementation tasks are recorded as suggestions, not jobs. No GitHub issue or code changes will be made.'}
       submitLabel={confirming.runProfile ? 'Initialize and verify' : 'Execute'} pendingLabel="Creating work item…" pending={execute.isPending} error={execute.error}
       onDismiss={() => setConfirming(undefined)} onSubmit={(event) => { event.preventDefault(); void approve(confirming) }}>
+      {confirmingFeature ? <>
+        <p><code>{confirmingFeature.repository}</code> · <code>main @ {confirmingFeature.commit.slice(0, 12)}</code> → <code>{featureBranch(confirming)}</code></p>
+        <p>{board?.sourceUrl}</p>
+      </> : null}
       <ProposalDetails plan={confirming} />
     </CreateDialog> : null}
     {reviewing ? <FeatureCreateDialog projectId={projectId} draft={reviewing} onDismiss={() => setReviewing(undefined)} onSaved={setSaved} /> : null}
@@ -534,20 +588,45 @@ function ProposalDetails({ plan }: { plan: Plan }) {
 
 /** A prior proposal is retained for context but cannot be executed after a newer turn. */
 function ProposalCard({ projectId, plan, receipt, designUrl, isLatest, disabled, path, model, coding, onRunning, onReview, runId,
-  onResumeBootstrap, bootstrapResult, bootstrapPending, bootstrapError }: {
+  onResumeBootstrap, bootstrapResult, bootstrapPending, bootstrapError, feature, boardUrl, onRunFeature, featureResult: currentFeatureResult, featurePending, featureError }: {
   projectId: string; plan: Plan; receipt?: PlanReceipt; designUrl?: string; isLatest: boolean; disabled: boolean; onReview: () => void
   path: string; model: string | null; coding: boolean; onRunning: (running: boolean) => void
   runId: string
   onResumeBootstrap: () => void; bootstrapResult?: BootstrapResult; bootstrapPending?: boolean; bootstrapError?: Error | null
+  feature?: RepoCodeSelection | null; boardUrl?: string; onRunFeature: () => void
+  featureResult?: FeatureResult; featurePending?: boolean; featureError?: Error | null
 }) {
   const starter = plan.runProfile === 'dotnet-react-starter-v1'
+  const [reviewDelivery, setReviewDelivery] = useState(false)
+  const [confirmMerge, setConfirmMerge] = useState(false)
+  const cache = useQueryClient()
+  const featureReady = !!(boardUrl && model)
+  const previousFeature = useQuery<FeatureResult | null>({ queryKey: ['feature-delivery', path, plan.version], enabled: !!feature && !!receipt,
+    queryFn: async ({ signal }) => {
+      const response = await fetch(`${path}/plans/${plan.version}/feature-delivery`, { signal, cache: 'no-store' })
+      if (response.status === 404) return null
+      if (!response.ok) throw new Error('Could not load the last delivery result.')
+      return response.json()
+    }, retry: false })
+  const featureResult = previousFeature.data ?? currentFeatureResult
+  const mainMoved = featureResult?.run.status === 'MainMoved' || featureResult?.delivery?.status === 'MainMoved'
+  const pull = featureResult?.delivery?.pullRequest
+  const review = featureResult?.review
+  const prAction = useMutation({
+    mutationFn: ({ action, body }: { action: 'review' | 'merge'; body: object }) =>
+      chatRequest<FeatureResult>(`${path}/plans/${plan.version}/feature-delivery/${action}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      }),
+    onSuccess: result => { cache.setQueryData(['feature-delivery', path, plan.version], result) },
+  })
   return <div className="form-divider">
     <ProposalDetails plan={plan} />
-    {plan.codingTarget ? <p>Code target: <code>{plan.codingTarget.repository}</code> · <code>{plan.codingTarget.commit.slice(0, 12)}</code></p> : null}
+    {feature ? <p>Feature base: <code>{feature.repository}</code> · <code>main @ {feature.commit.slice(0, 12)}</code></p>
+      : plan.codingTarget ? <p>Code target: <code>{plan.codingTarget.repository}</code> · <code>{plan.codingTarget.commit.slice(0, 12)}</code></p> : null}
     {receipt ? <>
       <div className="chat-delivery-receipt">
       <p><Badge tone="good">Saved in Prism</Badge> <Link className="text-link" to={`/projects/${projectId}/features/${receipt.featureId}`}>{receipt.featureName}</Link></p>
-      {!starter ? <p className="secondary">No GitHub issue, code change or pull request was created by saving this work item.</p> : null}
+      {!starter && !feature ? <p className="secondary">No GitHub issue, code change or pull request was created by saving this work item.</p> : null}
       <Link className="text-link" to={`/projects/${projectId}/features`}>View project board <Icon name="arrow" /></Link>
       {starter ? <div id={runId} tabIndex={-1} className="form-divider" aria-label="Starter run">
         {bootstrapPending ? <p role="status">Building and testing the starter…</p> : null}
@@ -560,7 +639,49 @@ function ProposalCard({ projectId, plan, receipt, designUrl, isLatest, disabled,
         {!bootstrapPending && bootstrapResult?.status !== 'Passed' ? <button type="button" className="button button-secondary" disabled={disabled || coding} onClick={onResumeBootstrap}>Run approved starter</button> : null}
         {plan.codingTarget ? <BootstrapPublish projectId={projectId} path={path} version={plan.version} repository={plan.codingTarget.repository}
           disabled={disabled || coding} built={bootstrapResult?.branch && bootstrapResult.commit ? { branch: bootstrapResult.branch, commit: bootstrapResult.commit } : undefined} /> : null}
-      </div> : <>
+        </div> : feature ? <section aria-label="Feature execution" className="form-divider">
+        {featurePending ? <p role="status">Implementing, testing and publishing the feature…</p> : null}
+        {featureError ? <p role="alert" className="notice error">{featureError.message}</p> : null}
+        {previousFeature.error && !featureResult ? <p role="alert" className="notice error">{previousFeature.error.message}</p> : null}
+        {featureResult ? <div role="status" className="chat-submit-feedback notice">
+          <p>{featureResult.run.message}</p>
+          {featureResult.delivery ? <p>{featureResult.delivery.message}</p> : null}
+          {featureResult.delivery?.branchUrl ? <a href={featureResult.delivery.branchUrl} target="_blank" rel="noreferrer">Open branch on GitHub</a> : null}
+          {featureResult.delivery?.issueUrl ? <a href={featureResult.delivery.issueUrl} target="_blank" rel="noreferrer">Open GitHub issue</a> : null}
+          {pull ? <a href={pull.url} target="_blank" rel="noreferrer">Open PR #{pull.number} on GitHub</a> : null}
+          {featureResult.delivery?.status === 'BoardPermissionRequired' ? <Link to={`/projects/${projectId}/connections?provider=github`}>Authorize board writing</Link> : null}
+          {featureResult.run.output || featureResult.diff ? <details><summary>Changes and verification</summary><pre className="record-text">{[featureResult.diff, featureResult.run.output].filter(Boolean).join('\n\n')}</pre></details> : null}
+        </div> : null}
+        {pull ? <div className="chat-submit-feedback">
+          {pull.merged ? <p role="status"><Badge tone="good">Merged into main</Badge></p> : <>
+            <div className="button-row">
+              <button className="button button-secondary" type="button" disabled={disabled || coding || !model || prAction.isPending}
+                onClick={() => prAction.mutate({ action: 'review', body: { expectedModel: model } })}>{prAction.isPending && prAction.variables.action === 'review' ? 'Reviewing…' : 'Review PR'}</button>
+              <button className="button button-primary" type="button" disabled={disabled || coding || prAction.isPending || review?.head !== pull.head || featureResult?.delivery?.status !== 'Delivered'}
+                onClick={() => setConfirmMerge(true)}>{prAction.isPending && prAction.variables.action === 'merge' ? 'Merging…' : 'Merge into main'}</button>
+            </div>
+            {review?.head !== pull.head ? <p className="secondary">Review the tested commit to enable merge.</p> : null}
+            {featureResult?.delivery?.status !== 'Delivered' ? <p className="secondary">Confirm the GitHub issue on the project board before merging.</p> : null}
+          </>}
+          {review?.head === pull.head ? <><strong>Prism review · {pull.head.slice(0, 12)}</strong><ChatReplyText text={review.notes} /></> : null}
+          {prAction.error ? <p role="alert" className="notice error">{prAction.error.message}</p> : null}
+          {confirmMerge ? <CreateDialog title={`Merge PR #${pull.number} into main?`}
+            description="Confirm that you reviewed this PR. Prism will verify the head and base commits and respect GitHub's merge policies."
+            submitLabel="Confirm merge" pendingLabel="Merging…" pending={prAction.isPending} error={null}
+            onDismiss={() => setConfirmMerge(false)} onSubmit={event => {
+              event.preventDefault()
+              setConfirmMerge(false)
+              prAction.mutate({ action: 'merge', body: { approved: true, number: pull.number, head: pull.head, base: pull.base } })
+            }}><p>Head: <code>{pull.head.slice(0, 12)}</code> · main: <code>{pull.base.slice(0, 12)}</code></p></CreateDialog> : null}
+        </div> : null}
+        {!featurePending && !previousFeature.isLoading && !mainMoved && (!pull || featureResult?.delivery?.status !== 'Delivered') ? <button type="button" className="button button-primary" disabled={disabled || coding || !featureReady}
+          onClick={() => setReviewDelivery(true)}>{featureResult ? 'Retry execute' : 'Execute'}</button> : null}
+        {!featureReady ? <p className="secondary">Enable IBM AI and select an active GitHub board.</p> : null}
+        {reviewDelivery ? <CreateDialog title="Implement and publish feature?" description="Prism will run the approved plan, verify it, publish the branch and issue, and open the pull request."
+          submitLabel="Execute" pendingLabel="Executing…" pending={false} error={null} onDismiss={() => setReviewDelivery(false)} onSubmit={event => {
+            event.preventDefault(); setReviewDelivery(false); onRunFeature()
+          }}><p>{feature.repository} · <code>main @ {feature.commit.slice(0, 12)}</code> → <code>{featureBranch(plan)}</code></p><p>{boardUrl}</p></CreateDialog> : null}
+      </section> : <>
       <ChatCodingPilot path={path} projectId={projectId} version={receipt.version} target={plan.codingTarget} model={model} disabled={disabled || coding} onRunning={onRunning} />
       <IssueDelivery projectId={projectId} designUrl={designUrl} showNextStep item={{ name: receipt.featureName, kind: plan.proposal.kind,
         description: `${plan.proposal.description}\n\nAcceptance criteria:\n- ${plan.proposal.acceptanceCriteria.join('\n- ')}` }} />
@@ -568,8 +689,8 @@ function ProposalCard({ projectId, plan, receipt, designUrl, isLatest, disabled,
       </div>
     </>
       : isLatest ? <>
-        <p className="secondary">Review the proposal before saving it as a local work item.</p>
-        <button type="button" className="button button-secondary" disabled={disabled || coding} aria-haspopup="dialog" onClick={onReview}>{starter ? 'Review and initialize' : 'Review and execute'}</button>
+        <p className="secondary">{feature ? 'Execute will implement, test and publish the work item.' : 'Review the proposal before saving it as a local work item.'}</p>
+        <button type="button" className="button button-secondary" disabled={disabled || coding || (!!feature && !featureReady)} aria-haspopup="dialog" onClick={onReview}>{starter ? 'Review and initialize' : 'Review and execute'}</button>
       </> : <p className="secondary">Previous proposal · not executable. Continue the conversation for a current plan.</p>}
   </div>
 }

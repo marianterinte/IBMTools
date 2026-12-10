@@ -4,6 +4,7 @@ namespace DevPrism.Api.Ai;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DevPrism.Api.Features;
+using DevPrism.Api.Mcp;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -88,7 +89,7 @@ internal static partial class ProjectChatEndpoints
             var result = await probe.Plan(profile, expectedModel, text, exchanges, [.. context.Facts, .. stackFacts, .. external.Facts], ct);
             if (result is not { State: TestState.Succeeded, Answer: { } answer, ModelId: { } model }) return PlanningProblem(result.State);
             var plan = answer.Proposal is { } proposal ? new PlanRevision(previousPlan?.Id ?? input.RequestId, input.RequestId,
-                proposal, context.Sources, PlaybookVersion, stack.Version, external.CodingTarget) : null;
+                proposal, context.Sources, PlaybookVersion, stack.Version, external.CodingTarget, FeatureBase: external.FeatureBase) : null;
             var reply = new Reply("IbmPlanning", [], false, null, new(model, result.ElapsedMs, result.InputTokens, result.OutputTokens),
                 Guidance: answer.Message, Plan: plan, PlanningKind: answer.Kind, Context: context.Sources, ContextLimited: context.Limited,
                 Sources: external.References, SourceRequest: input.Sources);
@@ -161,12 +162,24 @@ internal static partial class ProjectChatEndpoints
 
     /// <summary>Approves the exact latest plan, then writes one feature and its idempotent receipt atomically.</summary>
     private static Task<IResult> ExecutePlan(Guid projectId, Guid sessionId, Guid version, ExecutePlanInput input,
-        DevPrismDbContext db, IConfiguration configuration, TimeProvider clock, CancellationToken ct) =>
+        DevPrismDbContext db, IConfiguration configuration, DotNetReactBootstrap runner, GitHubRepoReader reader, TimeProvider clock, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
             if (!input.Approved || version == Guid.Empty) return Invalid("approved", "Approve the displayed plan before executing it.");
             try
             {
+                var priorReceipt = await db.ChatPlanReceipts.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId
+                    && row.SessionId == sessionId && row.PlanVersion == version, ct);
+                if (priorReceipt is not null) return Results.Ok(Receipt(priorReceipt));
+                // Check GitHub outside the transaction. The runner rechecks before editing and again before publishing.
+                var candidate = await db.ChatTurns.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId
+                    && row.SessionId == sessionId && row.Id == version && row.Intent == PlanIntent, ct);
+                if (candidate is not null && FeatureTarget(ToTurn(candidate).Reply) is { } target && runner.IsFeatureConfigured(projectId, target.Repository))
+                {
+                    var main = await reader.CheckMain(target.Repository, ct);
+                    if (main is not { Status: "Ready" }) return Conflict($"Prism could not verify GitHub's main branch ({main.Status}). Try Execute again when the repository is available.");
+                    if (main.Commit != target.Commit) return Conflict(DotNetReactBootstrap.MainMoved);
+                }
                 await using var transaction = await db.Database.BeginTransactionAsync(ct);
                 // Serialize approvals that might reuse the same starter work item, and hold decision revisions stable.
                 if (await db.Database.SqlQuery<Guid>($"SELECT id FROM projects WHERE id = {projectId} FOR UPDATE").ToArrayAsync(ct) is not [_])
@@ -241,7 +254,7 @@ internal static partial class ProjectChatEndpoints
     internal sealed record PlanningSource(string Kind, Guid Id, Guid FeatureId, string Label, long Revision);
     private sealed record PlanningContext(PlanningSource[] Sources, PlanningFact[] Facts, bool Limited = false);
     internal sealed record PlanRevision(Guid Id, Guid Version, PlanningProposal Proposal, PlanningSource[] Sources, string PlaybookVersion,
-        long? ProjectVersion = null, RepoCodeSelection? CodingTarget = null, string? RunProfile = null);
+        long? ProjectVersion = null, RepoCodeSelection? CodingTarget = null, string? RunProfile = null, RepoCodeSelection? FeatureBase = null);
     internal sealed record ExecutePlanInput(bool Approved);
     internal sealed record PlanReceipt(Guid PlanId, Guid Version, Guid FeatureId, string FeatureName, DateTimeOffset CreatedAt);
     private sealed class ContextLimitException : Exception;

@@ -24,8 +24,20 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
     internal Task<Observation> ReadPinnedFiles(string repository, string expectedCommit, string[] paths, CancellationToken ct) =>
         Observe(repository, expectedCommit, null, paths, ct);
 
-    /// <summary>Verifies the advertised HEAD, fetches bounded blobs, and rejects a branch change during the read.</summary>
-    private async Task<Observation> Observe(string repository, string? expected, string? topic, string[]? paths, CancellationToken ct)
+    private const string MainRef = "refs/heads/main";
+
+    /// <summary>Verifies the current main snapshot for a feature approval, independently of the remote default branch.</summary>
+    internal Task<Observation> CheckMain(string repository, CancellationToken ct) => Observe(repository, null, null, null, ct, MainRef);
+
+    /// <summary>Reads context from the latest main without using a cached browser commit.</summary>
+    internal Task<Observation> ReadMain(string repository, string topic, CancellationToken ct) => Observe(repository, null, topic, null, ct, MainRef);
+
+    /// <summary>Reads the exact main snapshot approved for implementation, and refuses a moved base.</summary>
+    internal Task<Observation> ReadPinnedMainFiles(string repository, string expectedCommit, string[] paths, CancellationToken ct) =>
+        Observe(repository, expectedCommit, null, paths, ct, MainRef);
+
+    /// <summary>Verifies the advertised ref, fetches bounded blobs, and rejects a branch change during the read.</summary>
+    private async Task<Observation> Observe(string repository, string? expected, string? topic, string[]? paths, CancellationToken ct, string reference = "HEAD")
     {
         if (GitHubRepoRef.Parse(repository) is not { } target) return new("RepositoryRequired");
         var git = GitPath();
@@ -39,9 +51,9 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
         try
         {
             Directory.CreateDirectory(directory);
-            var advertised = await Run(git, directory, ["ls-remote", remote, "HEAD"], 4096, cancel);
+            var advertised = await Run(git, directory, ["ls-remote", remote, reference], 4096, cancel);
             if (advertised.Exit != 0) return new(Failure(advertised));
-            if (advertised.Output.Length == 0) return new("EmptyRepository");
+            if (advertised.Output.Length == 0) return new(reference == MainRef ? "MainMissing" : "EmptyRepository");
             var commit = advertised.Output.Split('\t')[0];
             if (!ValidCommit(commit)) return new("UnverifiedResponse");
             if (expected is not null && !expected.Equals(commit, StringComparison.OrdinalIgnoreCase)) return new("Changed");
@@ -49,7 +61,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
             var init = await Run(git, directory, ["init", "--bare", "--quiet", "--template="], 4096, cancel);
             if (init.Exit != 0) return new("Unavailable");
             var fetch = await Run(git, directory, ["fetch", "--quiet", "--no-auto-maintenance", "--depth=1", "--no-tags",
-                "--no-recurse-submodules", $"--filter=blob:limit={MaxFileBytes + 1}", remote, "HEAD"], 4096, cancel);
+                "--no-recurse-submodules", $"--filter=blob:limit={MaxFileBytes + 1}", remote, reference], 4096, cancel);
             if (fetch.Exit != 0) return new(Failure(fetch));
             // Do not accept an unfiltered fetch when a server declines partial clone filtering.
             if (fetch.Error.Contains("filtering not recognized", StringComparison.OrdinalIgnoreCase)) return new("FilterUnavailable");

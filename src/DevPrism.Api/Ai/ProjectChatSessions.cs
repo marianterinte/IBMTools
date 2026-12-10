@@ -43,6 +43,12 @@ internal static partial class ProjectChatEndpoints
             .Produces<DotNetReactBootstrap.Artifact>().Produces(404).ProducesProblem(409).ProducesProblem(503);
         sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/bootstrap/delivery", PublishBootstrap)
             .Produces<DotNetReactBootstrap.DeliveryResult>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/feature-delivery", RunFeatureDelivery)
+            .Produces<FeatureExecution>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        sessions.MapGet("/{sessionId:guid}/plans/{version:guid}/feature-delivery", FeatureDeliveryStatus)
+            .Produces<FeatureExecution>().Produces(404).ProducesProblem(503);
+        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/feature-delivery/review", ReviewFeatureDelivery);
+        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/feature-delivery/merge", MergeFeatureDelivery);
     }
 
     /// <summary>Lists session metadata, newest activity first, without loading transcripts or contacting a provider.</summary>
@@ -111,7 +117,7 @@ internal static partial class ProjectChatEndpoints
                     || sources.RepoCode is { } repo && (!GitHubRepoReader.ValidCommit(repo.Commit)
                         || GitHubRepoRef.DeliveryTarget(repo.Repository) is not { } target || target != repo.Repository)))
                     return Invalid("sources", "Choose a supported chat source.");
-                return await SaveAiTurn(projectId, sessionId, input, model, text, db, profiles, probe, new(github, mcp, pat, figma, repos, localRepo, githubRun, logs, clock), ct);
+                return await SaveAiTurn(projectId, sessionId, input, model, text, db, profiles, probe, new(github, mcp, pat, figma, repos, localRepo, githubRun, bootstrap, logs, clock), ct);
             }
             if (input.Sources is not null) return Invalid("sources", "Sources are supported only by AI chat and planning.");
             if (input.Intent == IbmDraftIntent)

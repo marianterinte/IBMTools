@@ -39,11 +39,11 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
         """;
 
     /// <summary>Resolves the local clone only for the project and remote configured by the operator.</summary>
-    private (string Git, string Directory, string Repository)? Target(Guid projectId, string? repository)
+    private (string Git, string Directory, string Repository)? Target(Guid projectId, string? repository, bool feature = false)
     {
         var repo = GitHubRepoRef.Parse(repository);
         var git = configuration["Bootstrap:GitPath"];
-        var directory = configuration["Bootstrap:RepositoryPath"];
+        var directory = configuration[feature ? "Bootstrap:FeatureRepositoryPath" : "Bootstrap:RepositoryPath"];
         return Guid.TryParse(configuration["Bootstrap:ProjectId"], out var allowed) && allowed == projectId && repo is not null
             && string.Equals(repo, GitHubRepoRef.Parse(configuration["Bootstrap:Repository"]), StringComparison.OrdinalIgnoreCase)
             && git is not null && Path.IsPathFullyQualified(git) && File.Exists(git)
@@ -64,6 +64,10 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
 
     /// <summary>Checks a pinned base without relying on local HEAD or changing the working tree.</summary>
     private static async Task<bool> CheckLocal((string Git, string Directory, string Repository) target, string commit, CancellationToken ct)
+        => await CheckOrigin(target, ct) && await Run(target.Git, ["-C", target.Directory, "ls-tree", "--name-only", commit], null, ct, 1024)
+            is { Exit: 0, Output: "README.md" };
+
+    private static async Task<bool> CheckOrigin((string Git, string Directory, string Repository) target, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(8));
@@ -71,8 +75,7 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
         var expected = "https://github.com/" + target.Repository;
         if (origin.Exit != 0 || (!origin.Output.Equals(expected, StringComparison.OrdinalIgnoreCase)
             && !origin.Output.Equals(expected + ".git", StringComparison.OrdinalIgnoreCase))) return false;
-        var tree = await Run(target.Git, ["-C", target.Directory, "ls-tree", "--name-only", commit], null, deadline.Token, 1024);
-        return tree is { Exit: 0, Output: "README.md" };
+        return true;
     }
 
     /// <summary>Runs fixed checks with no network, host mounts or model-generated commands before creating a local commit.</summary>
@@ -157,18 +160,24 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
 
     /// <summary>Builds Git trees directly and creates one new branch; the user's checkout and main are untouched.</summary>
     private static async Task<BranchResult?> CreateBranch(string git, string directory, string basis, Guid version,
-        Dictionary<string, string> files, CancellationToken ct)
+        Dictionary<string, string> files, CancellationToken ct, string? featureTitle = null)
     {
         Task<CommandResult> Git(string[] args, string? input = null) => Run(git, ["-C", directory, "-c", "user.name=Prism",
             "-c", "user.email=prism@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", .. args], input, ct);
-        var readme = await Git(["ls-tree", basis, "--", "README.md"]);
-        if (readme.Exit != 0 || !readme.Output.StartsWith("100644 blob ", StringComparison.Ordinal)) return null;
-        var entries = new Dictionary<string, string> { ["README.md"] = readme.Output };
+        var listed = await Run(git, ["-C", directory, "ls-tree", "-r", basis], null, ct, 8192);
+        if (listed.Exit != 0) return null;
+        var entries = new Dictionary<string, string>();
+        foreach (var line in listed.Output.Split('\n'))
+        {
+            var parts = line.TrimEnd('\r').Split('\t');
+            if (parts.Length != 2 || !parts[0].StartsWith("100644 blob ", StringComparison.Ordinal)) return null;
+            entries.Add(parts[1], parts[0] + "\t" + parts[1].Split('/')[^1]);
+        }
         foreach (var (path, content) in files)
         {
             var blob = await Git(["hash-object", "-w", "--stdin"], content);
             if (blob.Exit != 0 || !GitHubRepoReader.ValidCommit(blob.Output)) return null;
-            entries.Add(path, $"100644 blob {blob.Output}\t{path.Split('/')[^1]}");
+            entries[path] = $"100644 blob {blob.Output}\t{path.Split('/')[^1]}";
         }
         async Task<string?> Tree(string prefix)
         {
@@ -183,7 +192,7 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
             return result.Exit == 0 && GitHubRepoReader.ValidCommit(result.Output) ? result.Output : null;
         }
         if (await Tree("") is not { } tree) return null;
-        var branch = LocalBranch(version);
+        var branch = featureTitle is null ? LocalBranch(version) : FeatureBranch(version, featureTitle);
         var reference = "refs/heads/" + branch;
         var prior = await Git(["rev-parse", "--verify", reference]);
         if (prior.Exit == 0 && GitHubRepoReader.ValidCommit(prior.Output))
@@ -191,7 +200,7 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
             var shape = await Git(["show", "-s", "--format=%P %T", prior.Output]);
             return shape.Exit == 0 && shape.Output == $"{basis} {tree}" ? new(branch, prior.Output) : null;
         }
-        var commit = await Git(["commit-tree", tree, "-p", basis, "-m", "Bootstrap DishRating .NET and React starter"]);
+        var commit = await Git(["commit-tree", tree, "-p", basis, "-m", featureTitle is null ? "Bootstrap DishRating .NET and React starter" : "Implement " + featureTitle]);
         if (commit.Exit != 0 || !GitHubRepoReader.ValidCommit(commit.Output)) return null;
         return (await Git(["update-ref", reference, commit.Output, new string('0', 40)])).Exit == 0 ? new(branch, commit.Output) : null;
     }

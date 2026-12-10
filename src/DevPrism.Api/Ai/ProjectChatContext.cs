@@ -12,7 +12,7 @@ internal static partial class ProjectChatEndpoints
 {
     /// <summary>Checks the configured project target explicitly, without sharing files or calling the model.</summary>
     private static Task<IResult> CheckRepository(Guid projectId, DevPrismDbContext db, IConfiguration configuration,
-        GitHubRepoReader reader, LocalRepoCoding localRepo, GitHubRepositoryRun githubRun, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
+        GitHubRepoReader reader, LocalRepoCoding localRepo, GitHubRepositoryRun githubRun, DotNetReactBootstrap featureRunner, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
     {
         var target = await Repository(projectId, db, ct);
         if (target is null) return Results.Ok(new RepositoryStatus("RepositoryRequired", null, null));
@@ -24,12 +24,13 @@ internal static partial class ProjectChatEndpoints
                 return Results.Ok(new RepositoryStatus("Changed", target, null));
             return Results.Ok(new RepositoryStatus(snapshot is null ? "LocalProfileInvalid" : "Ready", target, snapshot?.Commit, snapshot is not null));
         }
-        var result = await reader.Check(target, ct);
+        var useMain = featureRunner.IsFeatureConfigured(projectId, target);
+        var result = useMain ? await reader.CheckMain(target, ct) : await reader.Check(target, ct);
         if (!string.Equals(target, await Repository(projectId, db, ct), StringComparison.OrdinalIgnoreCase))
             return Results.Ok(new RepositoryStatus("Changed", target, null));
         var runnable = result is { Status: "Ready", Commit: { } commit }
             && await githubRun.Load(projectId, target, commit, ct) is not null;
-        return Results.Ok(new RepositoryStatus(result.Status, target, result.Commit, runnable));
+        return Results.Ok(new RepositoryStatus(result.Status, target, result.Commit, runnable, useMain));
     });
 
     /// <summary>Resolves selected provider reads server-side. Missing sources produce a local clarification, not an IBM call.</summary>
@@ -79,6 +80,7 @@ internal static partial class ProjectChatEndpoints
 
         string? repo = null;
         RepoCodeSelection? codingTarget = null;
+        RepoCodeSelection? featureBase = null;
         if (options.RepoCode is { } selection)
         {
             repo = await Repository(projectId, db, ct);
@@ -99,12 +101,20 @@ internal static partial class ProjectChatEndpoints
             }
             else
             {
-                var observation = await services.Repos.Read(repo, selection.Commit, text, ct);
+                var useMain = services.FeatureRunner.IsFeatureConfigured(projectId, repo);
+                var observation = useMain ? await services.Repos.ReadMain(repo, text, ct)
+                    : await services.Repos.Read(repo, selection.Commit, text, ct);
                 if (observation is not { Status: "Ready", Commit: { } verifiedCommit, Excerpts: { Length: > 0 } excerpts })
+                {
+                    if (useMain) return new([], [], observation.Status == "Changed"
+                        ? "GitHub's main branch changed while Prism was reading it. Send the request again to use the current main."
+                        : $"Prism could not read GitHub's main branch ({observation.Status}). Check repository access and try again.");
                     return new([], [], observation.Status == "Changed"
                         ? "The repository's default branch changed. Use Check repository to review the new commit, or uncheck Repo code."
                         : $"Repo code could not read the selected repository ({observation.Status}). Check the repository or uncheck Repo code.");
+                }
 
+                if (useMain && options.GitHub) featureBase = new(repo, verifiedCommit);
                 if (services.GitHubRun.IsConfigured(projectId, repo, verifiedCommit)) codingTarget = new(repo, verifiedCommit);
 
                 foreach (var file in excerpts)
@@ -167,7 +177,7 @@ internal static partial class ProjectChatEndpoints
             return new([], [], "That Figma frame was removed from this project. Choose a saved frame before retrying.");
         if (repo is not null && !string.Equals(repo, await Repository(projectId, db, ct), StringComparison.OrdinalIgnoreCase))
             return new([], [], "The project's target repository changed. Check the new repository before retrying.");
-        return new(facts.ToArray(), references.ToArray(), CodingTarget: codingTarget);
+        return new(facts.ToArray(), references.ToArray(), CodingTarget: codingTarget, FeatureBase: featureBase);
     }
 
     private static async Task<string?> Repository(Guid projectId, DevPrismDbContext db, CancellationToken ct) =>
@@ -179,10 +189,11 @@ internal static partial class ProjectChatEndpoints
 
     internal sealed record SourceOptions(string? Figma, Guid? FigmaSelectionId, bool GitHub, RepoCodeSelection? RepoCode = null);
     internal sealed record RepoCodeSelection(string Repository, string Commit);
-    internal sealed record RepositoryStatus(string Status, string? Repository, string? Commit, bool CanRun = false);
+    internal sealed record RepositoryStatus(string Status, string? Repository, string? Commit, bool CanRun = false, bool UsesCurrentMain = false);
     internal sealed record ChatSource(string Label, string? Url, string? Revision);
-    private sealed record TurnContext(PlanningFact[] Facts, ChatSource[] References, string? Clarification = null, RepoCodeSelection? CodingTarget = null);
+    private sealed record TurnContext(PlanningFact[] Facts, ChatSource[] References, string? Clarification = null,
+        RepoCodeSelection? CodingTarget = null, RepoCodeSelection? FeatureBase = null);
     /// <summary>Dependencies for resolving selected external read contexts.</summary>
     internal sealed record ChatContextServices(GitHubAuthorization GitHub, McpSessionState Mcp, FigmaPat Pat, FigmaRest Figma, GitHubRepoReader Repos,
-        LocalRepoCoding LocalRepo, GitHubRepositoryRun GitHubRun, ILoggerFactory Logs, TimeProvider Clock);
+        LocalRepoCoding LocalRepo, GitHubRepositoryRun GitHubRun, DotNetReactBootstrap FeatureRunner, ILoggerFactory Logs, TimeProvider Clock);
 }

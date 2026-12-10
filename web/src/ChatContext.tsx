@@ -12,10 +12,10 @@ export type RepoCodeSelection = { repository: string; commit: string }
 export type ChatContextSelection = { figma: boolean; figmaMode: 'rest' | 'mcp'; figmaSelectionId: string; gitHub: boolean; repoCode?: RepoCodeSelection }
 
 type Availability = { label: string; tone: 'good' | 'warning' | 'neutral' }
-type RepositoryCheck = { status: string; repository: string | null; commit: string | null; canRun?: boolean }
+type RepositoryCheck = { status: string; repository: string | null; commit: string | null; canRun?: boolean; usesCurrentMain?: boolean }
 
 const repoStatusLabels: Record<string, string> = {
-  EmptyRepository: 'No commits', NoReadableFiles: 'No supported files', IncompleteTree: 'File list incomplete',
+  EmptyRepository: 'No commits', MainMissing: 'No main branch', NoReadableFiles: 'No supported files', IncompleteTree: 'File list incomplete',
   AccessRequired: 'Git access required', GitRequired: 'Git not available', Busy: 'Git is busy',
   FilterUnavailable: 'Shallow read unavailable', RateLimited: 'Rate limited', TimedOut: 'Check timed out',
   LocalSetupRequired: 'Local setup required', LocalProfileInvalid: 'Invalid test profile',
@@ -24,6 +24,7 @@ const repoStatusLabels: Record<string, string> = {
 
 const repoDetails: Record<string, string> = {
   EmptyRepository: 'Add a first commit with a README or source file to the default branch, then check again.',
+  MainMissing: 'The feature runner needs a main branch on GitHub.',
   NoReadableFiles: 'No eligible README or source file was found on the default branch.',
   AccessRequired: 'Check the repository name. For private repos, enable the local Git credential helper and sign in from Git first.',
   GitRequired: 'Install Git on the Prism machine or set the absolute Git executable path.',
@@ -81,7 +82,7 @@ export function ChatContext({ projectId, value, onChange, onRepoCheck, verifiedR
   }, onSuccess: check => {
     cache.setQueryData(checkKey, check)
     const verified = check.status === 'Ready' && check.repository && check.commit
-      ? { repository: check.repository, commit: check.commit, canRun: check.canRun } : undefined
+      ? { repository: check.repository, commit: check.commit, canRun: check.canRun, usesCurrentMain: check.usesCurrentMain } : undefined
     // Busy means no new observation; do not erase a known commit while another read is in progress.
     if (check.status !== 'Busy') {
       rememberRepoCheck(projectId, verified)
@@ -127,8 +128,9 @@ export function ChatContext({ projectId, value, onChange, onRepoCheck, verifiedR
             : checkedRepo ? { label: repoStatusLabels[checkedRepo.status] ?? 'Check failed', tone: 'warning' }
               : repoCheck.isError ? { label: 'Check failed', tone: 'warning' } : { label: 'Check needed', tone: 'neutral' }
   const repoDetail = !repo ? 'Set the target repository in Delivery settings.'
-    : readyRepo ? (checkedRepo?.canRun ? `Last checked commit ${readyRepo.commit.slice(0, 8)} · Draft work item pins this snapshot for an approved coding run.`
-      : `Last checked commit ${readyRepo.commit.slice(0, 8)} · shares up to three excerpts with IBM. Read-only.`)
+    : readyRepo ? (checkedRepo?.usesCurrentMain ? 'Prism reads the current GitHub main when you send or draft.'
+      : checkedRepo?.canRun ? `Last checked commit ${readyRepo.commit.slice(0, 8)} · Draft work item pins this snapshot for an approved coding run.`
+      : `Last checked commit ${readyRepo.commit.slice(0, 8)} · Prism verifies repo context when you send or draft.`)
       : checkedRepo ? repoDetails[checkedRepo.status] ?? 'Check the target and try again.'
         : 'Verify that the default branch has readable files before sharing code with IBM.'
 

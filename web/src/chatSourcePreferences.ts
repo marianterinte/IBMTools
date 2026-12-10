@@ -2,7 +2,7 @@
 import type { RepoCodeSelection } from './ChatContext'
 
 type SourceChoice = { gitHub: boolean; repoCode?: RepoCodeSelection }
-type VerifiedRepo = RepoCodeSelection & { canRun?: boolean; checkedAt: number }
+type VerifiedRepo = RepoCodeSelection & { canRun?: boolean; usesCurrentMain?: boolean; checkedAt: number }
 
 /** Reads only metadata. A saved check is not permission and the server still verifies the ref on use. */
 function read<T>(key: string): T | undefined {
@@ -34,6 +34,6 @@ export function savedRepoCheck(projectId: string) {
   return check && validRepo(check) && Date.now() - check.checkedAt >= 0 && Date.now() - check.checkedAt < 24 * 60 * 60 * 1000 ? check : undefined
 }
 
-export function rememberRepoCheck(projectId: string, check?: RepoCodeSelection & { canRun?: boolean }) {
+export function rememberRepoCheck(projectId: string, check?: Omit<VerifiedRepo, 'checkedAt'>) {
   write(`devprism.chat.repo-check.${projectId}`, check && { ...check, checkedAt: Date.now() })
 }
