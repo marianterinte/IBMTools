@@ -1,4 +1,4 @@
-// Spec: 03_UI_UX_SPEC and 06_CONNECTORS_AND_SYNC. One explicit tracker, read on Board tab entry only.
+// Spec: 03_UI_UX_SPEC and 06_CONNECTORS_AND_SYNC. Refreshes the active tracker while the board is visible.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router'
@@ -7,12 +7,14 @@ import { FeatureCreateDialog } from './FeatureCreateDialog'
 import { LinkExistingFeatureDialog } from './FeatureBoardLinks'
 import { Badge, EmptyState, Icon } from './WorkspaceUi'
 import { trackerKey, useTrackerSettings, type TrackerSettings } from './projectTrackerApi'
+import { useGitHubStatus } from './githubProjectsApi'
 
 type Source = { id: string; provider: 'GitHubProjects' | 'AzureDevOpsBoards' | 'Figma'; sourceUrl: string }
 type Sources = { items: Source[]; truncated: boolean }
 type BoardRead = { status: 'Connected'; board: Parameters<typeof GitHubBoard>[0]['board'] }
 
 class BoardReadBusy extends Error {}
+class BoardReadPaused extends Error {}
 
 const readErrors: Record<string, string> = {
   SignInRequired: 'Connect GitHub again to read this board.',
@@ -39,8 +41,10 @@ async function readBoard(url: string, signal: AbortSignal): Promise<BoardRead> {
   if (response.status === 409 && data?.title === 'Another MCP operation is in progress')
     throw new BoardReadBusy('The board is being checked by another operation. Prism will retry shortly.')
   if (response.status === 409) throw new Error('The tracker changed or another read is running. Open Active tracker and reload settings before trying again.')
-  throw new Error(typeof data?.status === 'string' && Object.hasOwn(readErrors, data.status)
-    ? readErrors[data.status] : 'The selected board could not be read. Check the provider under Connections.')
+  const message = typeof data?.status === 'string' && Object.hasOwn(readErrors, data.status)
+    ? readErrors[data.status] : 'The selected board could not be read. Check the provider under Connections.'
+  if (['RateLimited', 'AccessDenied', 'SignInRequired', 'BoardNotAccessible'].includes(data?.status)) throw new BoardReadPaused(message)
+  throw new Error(message)
 }
 
 /** Shows the active board without loading saved source choices. */
@@ -140,14 +144,19 @@ export function ProjectTrackerSettings({ projectId }: { projectId: string }) {
 /** Refreshes the live board when a local delivery checkpoint changes. */
 function ConnectedBoard({ projectId, version }: { projectId: string; version: string }) {
   const cache = useQueryClient()
+  const github = useGitHubStatus()
+  const connected = github.isSuccess && github.data.connected
   const api = `/api/v1/projects/${projectId}`
   const seen = useRef<string>(undefined)
   const [review, setReview] = useState<{ action: 'create' | 'link'; id: string; title: string; proof: string }>()
-  const board = useQuery({ queryKey: ['project', projectId, 'board', version],
+  const board = useQuery({ queryKey: ['project', projectId, 'board', version], enabled: connected, gcTime: 0,
     queryFn: ({ signal }) => readBoard(`${api}/tracker/${version}/board/read`, signal),
     retry: (failures, error) => error instanceof BoardReadBusy && failures < 2,
-    retryDelay: 800, gcTime: 0, refetchOnWindowFocus: true, refetchOnReconnect: true })
-  const checkpoint = useQuery({ queryKey: ['project', projectId, 'board-revision', version], retry: false,
+    retryDelay: 800,
+    refetchInterval: query => query.state.error instanceof BoardReadPaused ? false : query.state.error ? 270_000 : 90_000,
+    refetchOnWindowFocus: query => !(query.state.error instanceof BoardReadPaused),
+    refetchOnReconnect: query => !(query.state.error instanceof BoardReadPaused) })
+  const checkpoint = useQuery({ queryKey: ['project', projectId, 'board-revision', version], retry: false, enabled: connected && !(board.error instanceof BoardReadPaused),
     queryFn: ({ signal }) => configuration<{ revision: string }>(`${api}/tracker/${version}/board/revision`, signal), refetchInterval: 2500 })
   const revision = checkpoint.data?.revision
   useEffect(() => {
@@ -156,6 +165,9 @@ function ConnectedBoard({ projectId, version }: { projectId: string; version: st
     seen.current = revision
     if (previous !== undefined) void cache.invalidateQueries({ queryKey: ['project', projectId, 'board', version], exact: true })
   }, [cache, projectId, version, revision])
+  if (!connected) return github.isPending ? <p role="status">Checking GitHub connection…</p> : <p className="notice">
+    GitHub connection not verified. <Link to={`/projects/${projectId}/connections?provider=github`}>Check connection</Link>
+  </p>
   return <div className="project-board-content">
     <div className="button-row project-board-toolbar">
       <button type="button" className="button button-secondary" disabled={board.isFetching} onClick={() => void board.refetch()}>
@@ -167,7 +179,7 @@ function ConnectedBoard({ projectId, version }: { projectId: string; version: st
     {board.isError ? <p role="alert" className="notice error">{board.error.message}</p> : null}
     {board.data && (!board.isError || board.error instanceof BoardReadBusy) ? (
       <GitHubBoard board={board.data.board} featurePath={`/projects/${projectId}/features`} renderCardActions={(card) => card.linkedFeatureId
-        ? card.url ? <div className="button-row board-card-actions"><a className="button button-secondary" href={card.url} target="_blank" rel="noreferrer">Open in GitHub <Icon name="arrow" /></a></div> : null
+        ? <div className="button-row board-card-actions"><Link className="button button-secondary" to={`/projects/${projectId}/features/${card.linkedFeatureId}`}>Open in Prism <Icon name="arrow" /></Link></div>
         : card.linkProof && !board.isFetching ? <div className="button-row board-card-actions">
           <button className="button button-secondary" type="button" aria-haspopup="dialog" onClick={() => setReview({ action: 'link', id: card.id, title: card.title, proof: card.linkProof! })}>Link existing feature</button>
           <button className="button button-secondary" type="button" aria-haspopup="dialog" onClick={() => setReview({ action: 'create', id: card.id, title: card.title, proof: card.linkProof! })}>Add Prism details</button>

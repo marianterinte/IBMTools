@@ -15,6 +15,32 @@ export type Delivery = {
 export const implementationStages = ['Queued', 'Implementing', 'PreparingTask', 'StartingTask', 'WritingCode', 'TestingApi', 'TestingWeb', 'SavingCommit']
 export const publicationStages = ['Publishing', 'PushingBranch', 'ConfirmingIssue', 'OpeningPullRequest', 'SyncingBoard']
 
+type Pull = { status: string; pull?: { number: number; title: string; state: string; head: string; base: string; currentMain: string | null; observedAt: string; draft: boolean; mergeable: boolean | null } }
+const pauseRefresh = ['AccessDenied', 'AccessUnconfirmed', 'SignInRequired', 'RateLimited', 'ContentHidden', 'TargetUnconfirmed']
+const mcpBusy = 'Another MCP operation is in progress'
+
+/** Checks only linked records on the current page; slows or pauses polling on provider failures. */
+export function useLiveGitHubArtifact<T extends { status: string }>(projectId: string, featureId: string, artifact: 'issue' | 'pull' | 'board', enabled: boolean, interval = 60_000, identity?: number) {
+  return useQuery({
+    queryKey: ['project', projectId, 'delivery-source', featureId, artifact, identity ?? null], enabled, gcTime: 0,
+    retry: (attempt, error) => artifact === 'board' && error.message === mcpBusy && attempt < 2,
+    retryDelay: attempt => 1500 * (attempt + 1),
+    queryFn: ({ signal }) => featureDeliveryRequest<T>(`/api/v1/projects/${projectId}/features/${featureId}/delivery/${artifact}/read`, { method: 'POST', signal }),
+    refetchInterval: query => {
+      const { data } = query.state
+      if (data && pauseRefresh.includes(data.status)) return false
+      return query.state.status === 'error' || (data && !['ReadSucceeded', 'NotOnBoard'].includes(data.status)) ? interval * 3 : interval
+    },
+    refetchOnWindowFocus: query => !pauseRefresh.includes(query.state.data?.status ?? ''),
+    refetchOnReconnect: query => !pauseRefresh.includes(query.state.data?.status ?? ''),
+  })
+}
+
+/** Shares the current PR observation between the status card and the merge controls. */
+export function useLivePull(projectId: string, featureId: string, number?: number) {
+  return useLiveGitHubArtifact<Pull>(projectId, featureId, 'pull', number !== undefined, 60_000, number)
+}
+
 /** Reports same-origin validation errors without losing the operator's edits. */
 export async function featureDeliveryRequest<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...options, cache: 'no-store', redirect: 'error' })

@@ -22,6 +22,11 @@ const icons = {
   send: 'm21 3-7 18-3.5-7.5L3 10 21 3ZM21 3l-10.5 10.5',
   chevron: 'm9 18 6-6-6-6',
   play: 'M7 4v16l13-8L7 4Z',
+  check: 'm5 12 4 4L19 6',
+  close: 'm6 6 12 12M18 6 6 18',
+  code: 'm8 6-6 6 6 6m8-12 6 6-6 6m-3-16-2 20',
+  file: 'M6 3h8l4 4v14H6Zm8 0v5h4M9 13h6m-6 4h6',
+  branch: 'M6 9v6m0-6a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm0 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm12-9a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm0 0a7 7 0 0 1-7 7H8',
 } as const
 
 type IconName = keyof typeof icons
@@ -124,9 +129,9 @@ export function PageIntro({ eyebrow, title, accent, description, action, hero }:
 }
 
 /** A mounted form opens modally and uses the browser's focus and background isolation. */
-export function CreateDialog({ title, description, submitLabel, pendingLabel, pending, error, onSubmit, onDismiss, children, destructive = false, submitDisabled = false }: {
+export function CreateDialog({ title, description, submitLabel, cancelLabel = 'Cancel', pendingLabel, pending, error, onSubmit, onDismiss, children, destructive = false, submitDisabled = false }: {
   title: string; description: string; submitLabel: string; pendingLabel: string; pending: boolean; error: Error | null
-  destructive?: boolean; submitDisabled?: boolean
+  cancelLabel?: string; destructive?: boolean; submitDisabled?: boolean
   onSubmit: (event: FormEvent<HTMLFormElement>) => void; onDismiss: () => void; children: ReactNode
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -157,7 +162,7 @@ export function CreateDialog({ title, description, submitLabel, pendingLabel, pe
         {children}
         {error ? <p className="notice error" role="alert">{error.message}</p> : null}
         <div className="create-dialog-actions">
-          <button type="button" className="button button-secondary" disabled={pending} onClick={onDismiss}>Cancel</button>
+          <button type="button" className="button button-secondary" disabled={pending} onClick={onDismiss}>{cancelLabel}</button>
           <button type="submit" className={`button ${destructive ? 'button-danger' : 'button-primary'}`} disabled={pending || submitDisabled}>
             {!destructive ? <Icon name="plus" /> : null}{pending ? pendingLabel : submitLabel}
           </button>

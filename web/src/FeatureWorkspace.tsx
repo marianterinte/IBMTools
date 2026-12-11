@@ -1,8 +1,8 @@
 // Spec: Documentation/dev-prism-ai-specs/03_UI_UX_SPEC.md (local Feature Explorer).
-// Opens local feature records and their verified delivery, with explicit reads for linked provider content.
+// Opens local feature records and their verified delivery, with current state for linked GitHub artifacts.
 import { useQuery } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { DecisionHighlights, DecisionMemory } from './DecisionMemory'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
 import { FeatureDeleteDialog } from './FeatureDeleteDialog'
@@ -12,6 +12,7 @@ import { FeatureDesign, FeatureIssue } from './FeatureSourceDetails'
 import { useFeatureDelivery } from './featureDeliveryApi'
 import { IssueDelivery } from './IssueDelivery'
 import { ProjectBoard, ProjectTrackerSettings } from './ProjectBoard'
+import { OpenPullRequests } from './OpenPullRequests'
 import { useTrackerSettings } from './projectTrackerApi'
 import { Badge, ContextCard, EmptyState, Icon, PageIntro, SourceContext, WorkspaceColumns } from './WorkspaceUi'
 
@@ -36,6 +37,7 @@ export function FeatureWorkspace({ projectId, featureId }: {
   const [params] = useSearchParams()
   const view = params.get('view')
   if (featureId) return <FeatureDetail key={`${projectId}:${featureId}`} projectId={projectId} featureId={featureId} page={page} api={api} prismOnly={tracker.isSuccess && !tracker.data.active} />
+  if (view === 'pulls') return <OpenPullRequests key={projectId} projectId={projectId} page={page} />
   if (view === 'tracker') return <>
     <PageIntro eyebrow="Project / Features" title="Active tracker" description="Choose the source for this project's board." />
     <Link className="button button-secondary" to={page}><Icon name="back" /> Features</Link>
@@ -47,8 +49,9 @@ export function FeatureWorkspace({ projectId, featureId }: {
   return <>
     <PageIntro eyebrow="Project / Features" title="Features" description={source ? 'Work and status come from your active tracker. Open a linked feature for its details and decisions in Prism.' : 'See work and status from the active project tracker.'}
       action={<div className="button-row">
+         <DeliveryWizardLink page={page} />
+         {source?.provider === 'GitHubProjects' ? <Link className="button button-secondary" to={`${page}?view=pulls`}>Open pull requests</Link> : null}
         {source ? <a className="button button-secondary" href={source.sourceUrl} target="_blank" rel="noreferrer">{source.provider === 'GitHubProjects' ? 'Open GitHub board' : 'Open Azure DevOps'}</a> : null}
-        <DeliveryWizardLink page={page} />
         <Link className="button button-secondary" to={`${page}?view=prism`}>Prism features</Link>
         <Link className="button button-secondary" to={`${page}?view=tracker`}><Icon name="plug" /> Tracker settings</Link>
       </div>} />
@@ -58,7 +61,8 @@ export function FeatureWorkspace({ projectId, featureId }: {
 
 /** Opens delivery setup even if the workstation is not ready to implement. */
 function DeliveryWizardLink({ page }: { page: string }) {
-  return <Link className="button button-primary" to={`${page}/new`}><Icon name="plus" /> Feature delivery wizard</Link>
+  const { search } = useLocation()
+  return <Link className="button button-primary" to={`${page}/new`} state={{ featureListSearch: search }}><Icon name="plus" /> New feature</Link>
 }
 
 /** Lists the PostgreSQL registry and provides explicitly confirmed work item actions. */
@@ -101,9 +105,9 @@ function FeatureListView({ projectId, page, api, showBoard }: {
   return (
     <>
       <PageIntro eyebrow="Project / Features" title="Features" description="Manage Prism work items independently of your remote tracker." hero
-        action={<div className="button-row">{showBoard ? <Link className="button button-secondary" to={page}>Back to tracker</Link> : null}
+        action={<div className="button-row"><DeliveryWizardLink page={page} />
+        {showBoard ? <Link className="button button-secondary" to={page}>Back to tracker</Link> : null}
         <Link className="button button-secondary" to={`${page}?view=tracker`}><Icon name="plug" /> Tracker settings</Link>
-        <DeliveryWizardLink page={page} />
         <button type="button" className="button button-secondary" aria-haspopup="dialog" onClick={(event) => {
           event.currentTarget.focus()
           setCreating(true)
@@ -162,15 +166,18 @@ function FeatureDetail({ projectId, featureId, page, api, prismOnly }: {
   const [deleting, setDeleting] = useState<Feature>()
   const delivery = useFeatureDelivery(projectId, featureId)
   const [params] = useSearchParams()
-  const deliveryTab = Boolean(delivery.data && !delivery.data.state.startsWith('Brief')) && params.get('tab') === 'delivery'
+  const selectedTab = params.get('tab')
+  const deliveryTab = Boolean(delivery.data && !delivery.data.state.startsWith('Brief'))
+    && (selectedTab === 'delivery' || (!selectedTab && Boolean(delivery.data?.publication?.pullRequest)))
   const designTab = delivery.data?.hasDesign && params.get('tab') === 'design'
   return (
     <>
       <PageIntro eyebrow="Project / Features / Detail" title={featureData?.name ?? 'Feature details'} description="Feature brief, linked sources and decisions."
         action={<div className="button-row">
-          {delivery.data?.publication?.issueUrl ? <a className="button button-primary" href={delivery.data.publication.issueUrl} target="_blank" rel="noreferrer">Open GitHub issue</a> : null}
-          {delivery.data?.state === 'BriefPublished' ? <Link className="button button-secondary" to={`${page}/new?brief=${featureId}`}>Implement feature</Link> : null}
-          {delivery.data && !delivery.data.state.startsWith('Brief') && !deliveryTab ? <Link className="button button-secondary" to={`${page}/${featureId}?tab=delivery`}>{delivery.data.state === 'ReadyToPublish' ? 'Review delivery' : 'View delivery'}</Link> : null}
+          {delivery.data?.state === 'BriefPublished' && delivery.data.publication?.issueUrl ? <a className="text-link" href={delivery.data.publication.issueUrl} target="_blank" rel="noreferrer">Open original issue</a> : null}
+          {delivery.data?.state === 'BriefPublished' ? <Link className="button button-primary" to={`${page}/new?brief=${featureId}`}>Implement feature <Icon name="arrow" /></Link> : null}
+          {delivery.data && !delivery.data.state.startsWith('Brief') && !deliveryTab ? <Link className={`button ${delivery.data.state === 'ReadyToPublish' ? 'button-primary' : 'button-secondary'}`} to={`${page}/${featureId}?tab=delivery`}>{delivery.data.state === 'ReadyToPublish' ? 'Review delivery' : 'View delivery'}</Link> : null}
+          {deliveryTab ? <Link className="button button-secondary" to={`${page}/new`}><Icon name="plus" /> New feature</Link> : null}
           {featureData ? <button type="button" className="button button-secondary" aria-haspopup="dialog"
             onClick={event => { event.currentTarget.focus(); setDeleting(featureData) }}>Delete {featureData.kind === 'user-story' ? 'user story' : 'feature'}</button> : null}
           <Link className="button button-secondary" to={page}><Icon name="back" /> Features</Link>
@@ -187,7 +194,7 @@ function FeatureDetail({ projectId, featureId, page, api, prismOnly }: {
         {delivery.error ? <p className="notice error" role="alert">{delivery.error.message}</p> : null}
         {featureData ? <>
           {delivery.data && !delivery.data.state.startsWith('Brief') ? <nav className="explorer-views" aria-label="Feature views">
-            <Link className={`button ${deliveryTab || designTab ? 'button-secondary' : 'button-primary'}`} aria-current={!deliveryTab && !designTab ? 'page' : undefined} to={`${page}/${featureId}`}>Overview</Link>
+            <Link className={`button ${deliveryTab || designTab ? 'button-secondary' : 'button-primary'}`} aria-current={!deliveryTab && !designTab ? 'page' : undefined} to={`${page}/${featureId}?tab=overview`}>Overview</Link>
             <Link className={`button ${deliveryTab ? 'button-primary' : 'button-secondary'}`} aria-current={deliveryTab ? 'page' : undefined} to={`${page}/${featureId}?tab=delivery`}>Delivery</Link>
             {delivery.data.hasDesign ? <Link className={`button ${designTab ? 'button-primary' : 'button-secondary'}`} aria-current={designTab ? 'page' : undefined} to={`${page}/${featureId}?tab=design`}>Design</Link> : null}
           </nav> : null}

@@ -160,7 +160,7 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
 
     /// <summary>Builds Git trees directly and creates one new branch; the user's checkout and main are untouched.</summary>
     private static async Task<BranchResult?> CreateBranch(string git, string directory, string basis, Guid version,
-        Dictionary<string, string> files, CancellationToken ct, string? featureTitle = null, string? branchIdentityTitle = null)
+        Dictionary<string, string> files, CancellationToken ct, string? featureTitle = null, string? approvedBranch = null)
     {
         Task<CommandResult> Git(string[] args, string? input = null) => Run(git, ["-C", directory, "-c", "user.name=Prism",
             "-c", "user.email=prism@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", .. args], input, ct);
@@ -192,7 +192,7 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
             return result.Exit == 0 && GitHubRepoReader.ValidCommit(result.Output) ? result.Output : null;
         }
         if (await Tree("") is not { } tree) return null;
-        var branch = featureTitle is null ? LocalBranch(version) : FeatureBranch(version, branchIdentityTitle ?? featureTitle);
+        var branch = approvedBranch ?? (featureTitle is null ? LocalBranch(version) : FeatureBranch(version, featureTitle));
         var reference = "refs/heads/" + branch;
         var prior = await Git(["rev-parse", "--verify", reference]);
         if (prior.Exit == 0 && GitHubRepoReader.ValidCommit(prior.Output))

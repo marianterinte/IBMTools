@@ -51,12 +51,13 @@ internal static partial class ProjectChatEndpoints
             var main = await reader.CheckMain(target.Repo, ct);
             if (main is not { Status: "Ready", Commit: { } basis }) return Conflict($"GitHub main could not be verified ({main.Status}). Try again.");
             var id = Guid.NewGuid();
+            var branch = DotNetReactBootstrap.WizardFeatureBranch(row.Id, view.Proposal.Title);
             var next = target with { Base = basis, Model = credential.ModelId, Proposal = view.Proposal,
-                CanWriteBoard = github.Token?.CanWriteProjects == true, TrackDuringExecution = true, BriefFeatureId = featureId };
+                CanWriteBoard = github.Token?.CanWriteProjects == true, TrackDuringExecution = true, BriefFeatureId = featureId, Branch = branch };
             db.FeatureDeliveryPlans.Add(new() { ProjectId = projectId, Id = id, Snapshot = JsonSerializer.Serialize(next), State = "Draft", UpdatedAt = clock.GetUtcNow() });
             await db.SaveChangesAsync(ct);
             return Results.Ok(new WizardDraft("proposal", "Implement this brief on the existing feature and issue.", id, target.Repo, basis,
-                target.Board, DotNetReactBootstrap.FeatureBranch(row.Id, "Feature"), next.CanWriteBoard, view.Proposal));
+                target.Board, branch, next.CanWriteBoard, view.Proposal));
         });
 
     /// <summary>Persists a reviewed brief and reconciles one issue; it cannot queue a coding job.</summary>

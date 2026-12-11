@@ -126,7 +126,7 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
             await SaveWizardStage(db, job, "Implementing", clock, ct);
         }
         var result = await runner.ImplementFeature(job.ProjectId, job.Id, new(target.Repo, target.Base), proposal, profile, target.Model, model, ct,
-            branchIdentityTitle: "Feature", progress: (stage, token) => SaveWizardStage(db, job, stage, clock, token));
+            approvedBranch: WizardBranch(job.Id, target), progress: (stage, token) => SaveWizardStage(db, job, stage, clock, token));
         if (result.Result is not { Status: "Passed", Commit: { } head }) return new(result.Result);
         var diff = await runner.ReadFeatureDiff(job.ProjectId, target.Repo, target.Base, head, ct);
         return diff is null ? new(result.Result with { Status = "DiffUnavailable", Message = "The verified diff could not be loaded for approval." })

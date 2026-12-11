@@ -34,6 +34,7 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
   const frame = { health, projects: projects.data?.items, projectsLoading: projects.isPending }
   const routeProjectId = useMatch('/projects/:projectId/*')?.params.projectId
   const onProjectChat = !!useMatch('/projects/:projectId/chat')
+  const onFeatureWizard = !!useMatch('/projects/:projectId/features/new')
   const onProjectDirectory = !!useMatch('/projects')
   const location = useLocation()
   const keepProject = onProjectDirectory || location.pathname.startsWith('/settings/') || location.pathname === '/'
@@ -66,7 +67,7 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
         <PageIntro eyebrow="Local workspace" title="Page unavailable" description="Return to the project directory to continue." action={<Link className="button button-secondary" to="/projects"><Icon name="back" /> All projects</Link>} />
       </WorkspaceFrame>} />
     </Routes>
-    {!onProjectChat ? <ProjectChatLauncher key={location.key} project={active} projects={frame.projects ?? []} /> : null}
+    {!onProjectChat && !onFeatureWizard ? <ProjectChatLauncher key={location.key} project={active} projects={frame.projects ?? []} /> : null}
   </>
 }
 
@@ -155,13 +156,14 @@ function ProjectView({ frame, wizard }: { frame: { health: WorkspaceHealth; proj
   </WorkspaceFrame>
 
   const base = `/projects/${project.data.id}`
-  const current = wizard || featureId ? 'features' : section
+  if (wizard) return <Suspense fallback={<main className="workspace-main"><p role="status">Opening the feature wizard…</p></main>}>
+    <FeatureWizard key={project.data.id} projectId={project.data.id} projectName={project.data.name} />
+  </Suspense>
+  const current = featureId ? 'features' : section
   if (!current) return <Navigate to={`${base}/features`} replace />
   return (
     <WorkspaceFrame {...frame} project={project.data}>
-      {current === 'features' ? wizard ? <Suspense fallback={<p role="status">Opening the feature wizard…</p>}>
-        <FeatureWizard key={project.data.id} projectId={project.data.id} />
-      </Suspense> : <FeatureWorkspace projectId={project.data.id} featureId={featureId} /> : null}
+      {current === 'features' ? <FeatureWorkspace projectId={project.data.id} featureId={featureId} /> : null}
       {current === 'chat' ? <ProjectChat key={project.data.id} projectId={project.data.id} /> : null}
       {current === 'preview' ? <AppPreview key={project.data.id} projectId={project.data.id} /> : null}
       {current === 'delivery' ? <ProjectDelivery key={project.data.id} project={project.data} /> : null}

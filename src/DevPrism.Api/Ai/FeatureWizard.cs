@@ -39,6 +39,7 @@ internal static partial class ProjectChatEndpoints
         project.MapPost("/features/{featureId:guid}/delivery/design/read", ReadWizardDesign).Produces<WizardDesign>().Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapPost("/features/{featureId:guid}/delivery/issue/read", ReadWizardIssue).Produces<DotNetReactBootstrap.IssueObservation>().Produces(404).ProducesProblem(503);
         project.MapPost("/features/{featureId:guid}/delivery/pull/read", ReadWizardPull).Produces<DotNetReactBootstrap.PullObservation>().Produces(404).ProducesProblem(503);
+        project.MapPost("/features/open-pulls/read", ReadOpenWizardPulls).Produces<DotNetReactBootstrap.OpenPulls>().Produces(404).ProducesProblem(503);
         project.MapPost("/features/{featureId:guid}/delivery/board/read", ReadWizardBoard).Produces<WizardBoardObservation>().Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapPost("/features/{featureId:guid}/delivery/review", ReviewWizardChanges).Produces<WizardDelivery>().Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapPost("/features/{featureId:guid}/delivery/publish", PublishWizardDelivery).Produces<WizardDelivery>()
@@ -103,12 +104,12 @@ internal static partial class ProjectChatEndpoints
                 return Results.Ok(new WizardDraft(result.Kind == "question" && !string.IsNullOrWhiteSpace(answer) ? "answer" : result.Kind,
                     result.Kind == "question" && !string.IsNullOrWhiteSpace(answer) ? "Prism still needs more detail. Update the original request and try again." : result.Message));
             var id = Guid.NewGuid();
+            var branch = DotNetReactBootstrap.WizardFeatureBranch(id, proposal.Title);
             var snapshot = new WizardSnapshot(text, repo, basis, tracker.Version, board.Url, project.Version, credential.ModelId,
-                context.Sources, github.Token?.CanWriteProjects == true, proposal, input.DesignId, TrackDuringExecution: true);
+                context.Sources, github.Token?.CanWriteProjects == true, proposal, input.DesignId, TrackDuringExecution: true, Branch: branch);
             db.FeatureDeliveryPlans.Add(new() { Id = id, ProjectId = projectId, Snapshot = JsonSerializer.Serialize(snapshot), State = "Draft", UpdatedAt = clock.GetUtcNow() });
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new WizardDraft("proposal", result.Message, id, repo, basis, board.Url,
-                DotNetReactBootstrap.FeatureBranch(id, "Feature"), snapshot.CanWriteBoard, proposal));
+            return Results.Ok(new WizardDraft("proposal", result.Message, id, repo, basis, board.Url, branch, snapshot.CanWriteBoard, proposal));
         }
         catch (ContextLimitException) { return Results.Problem(statusCode: 422, title: "Too many approved decisions matched this feature. Narrow the request."); }
         finally { DraftSlot.Release(); }
@@ -292,8 +293,32 @@ internal static partial class ProjectChatEndpoints
         var row = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
         var view = row is null ? await ReadLegacyFeatureDelivery(projectId, featureId, db, runner, ct) : WizardView(row);
         if (view?.Publication?.PullRequest is not { } pull || view.Evidence?.Run.Branch is not { } branch) return Results.NotFound();
-        return Results.Ok(await runner.ReadDeliveredPull(projectId, view.Repository, branch, pull.Number, ct));
+        return Results.Ok(await runner.ReadDeliveredPull(projectId, view.Repository, branch, pull.Number, ct, verifyMain: true));
     });
+
+    /// <summary>Shows repository PRs even if a local feature was deleted, and links matching deliveries without recreating them.</summary>
+    private static Task<IResult> ReadOpenWizardPulls(Guid projectId, DevPrismDbContext db, IConfiguration configuration,
+        DotNetReactBootstrap runner, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
+    {
+        var saved = await db.Projects.AsNoTracking().Where(row => row.Id == projectId).Select(row => row.GitHubRepository).SingleAsync(ct);
+        if (GitHubRepoRef.Parse(saved) is not { } repo || !runner.IsFeatureConfigured(projectId, repo))
+            return Results.Ok(new DotNetReactBootstrap.OpenPulls("RepositoryNotConfigured"));
+        var result = await runner.ReadOpenPulls(projectId, repo, ct);
+        if (result.Items is not { Length: > 0 } pulls) return Results.Ok(result);
+        var urls = pulls.Select(pull => pull.Url).ToArray();
+        var links = await db.Database.SqlQuery<ReviewQueueLink>($"""
+            SELECT "FeatureId" AS "FeatureId", "Publication" -> 'Result' -> 'PullRequest' ->> 'Url' AS "Url"
+            FROM feature_delivery_plans
+            WHERE "ProjectId" = {projectId} AND "FeatureId" IS NOT NULL
+                AND ("Publication" -> 'Result' -> 'PullRequest' ->> 'Url') = ANY({urls})
+            """).ToArrayAsync(ct);
+        var unique = links.GroupBy(link => link.Url).Where(group => group.Count() == 1)
+            .ToDictionary(group => group.Key, group => group.First().FeatureId);
+        return Results.Ok(result with { Items = pulls.Select(pull => unique.TryGetValue(pull.Url, out var feature)
+            ? pull with { FeatureId = feature } : pull).ToArray() });
+    });
+
+    private sealed record ReviewQueueLink(Guid FeatureId, string Url);
 
     /// <summary>Verifies a confirmed issue against the current configured board, without moving or adding the card.</summary>
     private static Task<IResult> ReadWizardBoard(Guid projectId, Guid featureId, DevPrismDbContext db, IConfiguration configuration,
@@ -343,10 +368,11 @@ internal static partial class ProjectChatEndpoints
                     || profiles.Find(IbmProfiles.CodingAgents) is not { } profile) return Conflict("The tested diff or IBM profile is not available.");
                 var checks = evidence.Run.Message + "\n" + string.Join('\n', (evidence.Run.Output ?? "").Split('\n')
                     .Where(line => line.StartsWith("Prism: ", StringComparison.Ordinal)));
-                var notes = await model.ReviewFeature(profile, ReadWizardSnapshot(row).Model, diff,
+                var review = await model.ReadFeatureReview(profile, expectedModel: null, diff,
                     string.Join('\n', view.Proposal.AcceptanceCriteria), checks, ct);
-                if (notes is null) return Conflict("IBM did not return a usable review for this commit.");
-                row.Evidence = JsonSerializer.Serialize(evidence with { Review = new(head, notes) });
+                if (review.Answer is not { } answer)
+                    return Conflict($"IBM review was not available ({review.State}). You can still review the tested diff in Prism.");
+                row.Evidence = JsonSerializer.Serialize(evidence with { Review = new(head, answer.Message) });
                 row.UpdatedAt = clock.GetUtcNow();
                 await db.SaveChangesAsync(ct);
                 return Results.Ok(WizardView(row));
@@ -400,7 +426,7 @@ internal static partial class ProjectChatEndpoints
             }
             else
                 result = await runner.Deliver(projectId, row.Id, new(target.Repo, target.Base), branch, head, board,
-                    github.Token, token, view.Proposal, featureId, branchIdentityTitle: "Feature", setFeatureTodo: false,
+                    github.Token, token, view.Proposal, featureId, approvedBranch: WizardBranch(row.Id, target), setFeatureTodo: false,
                     progress: (stage, cancel) => SaveWizardStage(db, row, stage, clock, cancel), expectedIssue: view.Publication?.IssueUrl);
             result = result with { BranchUrl = result.BranchUrl ?? view.Publication?.BranchUrl, IssueUrl = result.IssueUrl ?? view.Publication?.IssueUrl,
                 PullRequest = result.PullRequest ?? view.Publication?.PullRequest, BoardUrl = result.BoardUrl ?? view.Publication?.BoardUrl };
@@ -436,7 +462,9 @@ internal static partial class ProjectChatEndpoints
                 if (result.PullRequest is not null && result.Status != "MainMoved")
                     result = result with { BoardColumn = observedStatus, Message = observedStatus == "Done"
                         ? "The pull request is confirmed and the issue is in Done."
-                        : "The pull request is confirmed. GitHub Projects did not confirm Done. Retry board synchronization for the same issue." };
+                         : result.Status is "BoardUnconfirmed" or "BoardPermissionRequired"
+                             ? $"The pull request is confirmed. {result.Message}"
+                             : "The pull request is confirmed. The board still does not show Done. Retry board synchronization for the same issue." };
             }
             row.Publication = JsonSerializer.Serialize(new WizardPublication(result, observedStatus));
             row.State = result.Status switch
@@ -478,11 +506,13 @@ internal static partial class ProjectChatEndpoints
                 if (row is null) return Results.NotFound();
                 var current = WizardView(row);
                 if (current.State is not ("Published" or "PublishPartial") || current.Publication?.PullRequest is not { } pull
-                    || current.Evidence is not { Run: { Status: "Passed", Branch: { } branch, Commit: { } tested }, Review: { } review }
-                    || pull.Number != input.Number || pull.Head != tested || pull.Head != review.Head || pull.Head != input.Head
+                    || current.Evidence is not { Run: { Status: "Passed", Branch: { } branch, Commit: { } tested }, Diff: { } diff }
+                    || pull.Number != input.Number || pull.Head != tested || pull.Head != input.Head
                     || pull.Base != current.Base || pull.Base != input.Base) return Conflict("Review the currently tested PR commit before merging.");
                 if (pull.Merged) return Results.Ok(current);
                 if (!await WizardTargetCurrent(projectId, ReadWizardSnapshot(row), db, ct)) return Conflict("The reviewed delivery context changed.");
+                if (await runner.ReadFeatureDiff(projectId, current.Repository, current.Base, tested, ct) != diff)
+                    return Conflict("The original tested diff could not be verified.");
                 DotNetReactBootstrap.PullRequest? merged;
                 try { merged = await runner.MergeFeature(projectId, current.Repository, branch, pull, ct); }
                 catch (Exception error) when (!ct.IsCancellationRequested && error is (HttpRequestException or IOException or OperationCanceledException or JsonException))
@@ -518,6 +548,9 @@ internal static partial class ProjectChatEndpoints
 
     internal static WizardSnapshot ReadWizardSnapshot(FeatureDeliveryPlanRecord row) => JsonSerializer.Deserialize<WizardSnapshot>(row.Snapshot)!;
 
+    /// <summary>Older approved plans keep their original branch name for retries and publication.</summary>
+    internal static string WizardBranch(Guid id, WizardSnapshot snapshot) => snapshot.Branch ?? DotNetReactBootstrap.FeatureBranch(id, "Feature");
+
     private static WizardDelivery WizardView(FeatureDeliveryPlanRecord row)
     {
         var target = ReadWizardSnapshot(row);
@@ -537,7 +570,7 @@ internal static partial class ProjectChatEndpoints
     internal sealed record WizardAccepted(Guid FeatureId);
     internal sealed record WizardSnapshot(string Request, string Repo, string Base, Guid TrackerVersion, string Board, long ProjectVersion,
         string Model, PlanningSource[] Sources, bool CanWriteBoard, PlanningProposal Proposal, Guid? DesignId = null, bool TrackDuringExecution = false,
-        Guid? BriefFeatureId = null);
+        Guid? BriefFeatureId = null, string? Branch = null);
     internal sealed record WizardEvidence(DotNetReactBootstrap.Result Run, string? Diff = null, FeatureReview? Review = null);
     internal sealed record WizardPublication(DotNetReactBootstrap.DeliveryResult Result, string? BoardStatus);
     internal sealed record WizardDelivery(string State, string Repository, string Base, string Board, string Request, PlanningProposal Proposal,

@@ -55,7 +55,7 @@ internal sealed partial class DotNetReactBootstrap
     /// <summary>Returns a partial outcome when publication succeeds but GitHub has not added the issue to the board.</summary>
     internal async Task<DeliveryResult> Deliver(Guid projectId, Guid version, ProjectChatEndpoints.RepoCodeSelection approved,
         string branch, string reviewedCommit, GitHubProjectRef board, McpSessionState.AccessToken? boardToken, CancellationToken ct,
-        OpenCodeModelProbe.PlanningProposal? feature = null, Guid? featureId = null, string? branchIdentityTitle = null, bool setFeatureTodo = true,
+        OpenCodeModelProbe.PlanningProposal? feature = null, Guid? featureId = null, string? approvedBranch = null, bool setFeatureTodo = true,
         Func<string, CancellationToken, Task>? progress = null, string? expectedIssue = null)
     {
         if (Target(projectId, approved.Repository, feature is not null) is not { } target)
@@ -76,7 +76,10 @@ internal sealed partial class DotNetReactBootstrap
         {
             if (!await (feature is null ? CheckLocal(target, approved.Commit, token) : CheckOrigin(target, token)))
                 return new("StaleBase", "The reviewed repository is unavailable.");
-            var built = await Git(["rev-parse", "--verify", "refs/heads/" + (feature is null ? LocalBranch(version) : FeatureBranch(version, branchIdentityTitle ?? feature.Title)) + "^{commit}"]);
+            var localBranch = approvedBranch ?? (feature is null ? LocalBranch(version) : FeatureBranch(version, feature.Title));
+            if (!ValidPublishBranch(localBranch) || (feature is not null && branch != localBranch))
+                return new("StaleBuild", "The branch does not match the saved feature plan.");
+            var built = await Git(["rev-parse", "--verify", "refs/heads/" + localBranch + "^{commit}"]);
             if (built.Exit != 0 || !GitHubRepoReader.ValidCommit(built.Output)) return new("BuildRequired", "Build and verify the starter before publishing it.");
             commit = built.Output;
             if (commit != reviewedCommit) return new("StaleBuild", "The local commit changed. Refresh the run before publishing.");
@@ -134,12 +137,13 @@ internal sealed partial class DotNetReactBootstrap
             pull = feature is null ? null : await EnsurePullRequest(http, target.Repository, secret, branch, commit, approved.Commit, feature.Title, issue.Number, token,
                 reportFailure: featureId is not null && !setFeatureTodo);
             if (progress is not null) await progress("SyncingBoard", token);
-            if (issue.Node is not null && boardToken?.CanWriteProjects == true && await SetBoardStatus(http, board, issue.Node, boardToken.Value,
-                feature is null ? null : setFeatureTodo ? "Todo" : pull is null ? null : "Done", token) is { Confirmed: true } boardResult)
+            var boardResult = boardToken?.CanWriteProjects == true ? await SetBoardStatus(http, board, issue.Node, boardToken.Value,
+                feature is null ? null : setFeatureTodo ? "Todo" : pull is null ? null : "Done", token) : null;
+            if (boardResult is { Confirmed: true })
                 return new("Delivered", "Branch and issue published.", branchUrl, issueUrl, board.Url, pull, boardResult.Column);
             if (boardToken?.CanWriteProjects != true)
                 return new("BoardPermissionRequired", "The branch and issue are online. Authorize board writing in GitHub Connections, then retry board synchronization.", branchUrl, issueUrl, PullRequest: pull);
-            return new("BoardUnconfirmed", "The branch and issue are online. GitHub did not confirm the requested board status.", branchUrl, issueUrl, PullRequest: pull);
+            return new("BoardUnconfirmed", "The branch and issue are online. " + boardResult?.Failure, branchUrl, issueUrl, PullRequest: pull);
         }
         catch (PullPublicationException error)
         { return new("PullUnconfirmed", error.Message, branchUrl, issueUrl); }
@@ -178,7 +182,7 @@ internal sealed partial class DotNetReactBootstrap
                 return new("BoardPermissionRequired", "The GitHub task exists. Board status needs GitHub Projects write access.", IssueUrl: issueUrl);
             var updated = await SetBoardStatus(http, board, issue.Node, boardToken.Value, column, token);
             return updated.Confirmed ? new("IssueConfirmed", $"GitHub task confirmed in {updated.Column}.", IssueUrl: issueUrl, BoardUrl: board.Url, BoardColumn: updated.Column)
-                : new("BoardUnconfirmed", $"The GitHub task exists, but GitHub did not confirm {column} on the board.", IssueUrl: issueUrl);
+                : new("BoardUnconfirmed", "The GitHub task exists. " + updated.Failure, IssueUrl: issueUrl);
         }
         catch (Exception error) when (!ct.IsCancellationRequested && error is (IOException or HttpRequestException or JsonException
             or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException))
@@ -294,28 +298,33 @@ internal sealed partial class DotNetReactBootstrap
                 """,
             variables = new { owner = board.Owner, number = board.Number },
         }, ct);
-        if (!lookup.IsSuccessStatusCode) return new(false);
+        if (!lookup.IsSuccessStatusCode) return new(false, Failure: $"GitHub rejected the project lookup (HTTP {(int)lookup.StatusCode}).");
         using var data = await ReadJson(lookup, ct);
         if (!McpJson.Property(data.RootElement, "data", out var root) || !McpJson.Property(root, ownerType, out var owner)
-            || !McpJson.Property(owner, "projectV2", out var project) || McpJson.Text(project, "id") is not { } projectId
-            || !McpJson.Property(project, "viewerCanUpdate", out var write) || write.ValueKind != JsonValueKind.True) return new(false);
+            || !McpJson.Property(owner, "projectV2", out var project) || McpJson.Text(project, "id") is not { } projectId)
+            return BoardFailure(data.RootElement, "look up the project");
+        if (!McpJson.Property(project, "viewerCanUpdate", out var write) || write.ValueKind != JsonValueKind.True)
+            return new(false, Failure: "The signed-in GitHub account cannot edit this project. Check its project permissions.");
         string? fieldId = null, optionId = null;
         if (column is not null)
         {
             if (!McpJson.Property(project, "field", out var field) || (fieldId = McpJson.Text(field, "id")) is null
-                || !McpJson.Property(field, "options", out var options) || options.ValueKind != JsonValueKind.Array) return new(false);
+                || !McpJson.Property(field, "options", out var options) || options.ValueKind != JsonValueKind.Array)
+                return new(false, Failure: "The GitHub project has no single-select Status field.");
             var option = options.EnumerateArray().FirstOrDefault(entry => string.Equals(McpJson.Text(entry, "name"), column, StringComparison.OrdinalIgnoreCase));
-            if ((optionId = McpJson.Text(option, "id")) is null) return new(false);
+            if ((optionId = McpJson.Text(option, "id")) is null)
+                return new(false, Failure: $"The GitHub project’s Status field has no {column} option. Add or restore that option in GitHub Projects, then retry.");
         }
         using var result = await Send(http, HttpMethod.Post, endpoint, secret, new
         {
             query = "mutation($project:ID!, $issue:ID!) { addProjectV2ItemById(input:{projectId:$project,contentId:$issue}) { item { id } } }",
             variables = new { project = projectId, issue },
         }, ct);
-        if (!result.IsSuccessStatusCode) return new(false);
+        if (!result.IsSuccessStatusCode) return new(false, Failure: $"GitHub rejected the board item request (HTTP {(int)result.StatusCode}).");
         using var json = await ReadJson(result, ct);
         if (!McpJson.Property(json.RootElement, "data", out var resultData) || !McpJson.Property(resultData, "addProjectV2ItemById", out var added)
-            || !McpJson.Property(added, "item", out var item) || McpJson.Text(item, "id") is not { } itemId) return new(false);
+            || !McpJson.Property(added, "item", out var item) || McpJson.Text(item, "id") is not { } itemId)
+            return BoardFailure(json.RootElement, "link the issue to the project");
         if (column is null) return new(true);
         string? ReadColumn(JsonElement entry) => McpJson.Property(entry, "fieldValueByName", out var status) ? McpJson.Text(status, "name") : null;
         using var current = await Send(http, HttpMethod.Post, endpoint, secret, new
@@ -323,10 +332,10 @@ internal sealed partial class DotNetReactBootstrap
             query = "query($item:ID!) { node(id:$item) { ... on ProjectV2Item { fieldValueByName(name:\"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } }",
             variables = new { item = itemId },
         }, ct);
-        if (!current.IsSuccessStatusCode) return new(false);
+        if (!current.IsSuccessStatusCode) return new(false, Failure: $"GitHub rejected the board item lookup (HTTP {(int)current.StatusCode}).");
         using var currentJson = await ReadJson(current, ct);
         if (!McpJson.Property(currentJson.RootElement, "data", out var currentData) || !McpJson.Property(currentData, "node", out var currentItem)
-            || currentItem.ValueKind != JsonValueKind.Object) return new(false);
+            || currentItem.ValueKind != JsonValueKind.Object) return BoardFailure(currentJson.RootElement, "read the board item");
         var currentColumn = ReadColumn(currentItem);
         if (string.Equals(currentColumn, column, StringComparison.OrdinalIgnoreCase) || currentColumn == "Done" || (column == "Todo" && currentColumn is not null))
             return new(true, currentColumn);
@@ -335,11 +344,28 @@ internal sealed partial class DotNetReactBootstrap
             query = "mutation($project:ID!, $item:ID!, $field:ID!, $option:String!) { updateProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,fieldId:$field,value:{singleSelectOptionId:$option}}) { projectV2Item { id fieldValueByName(name:\"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } }",
             variables = new { project = projectId, item = itemId, field = fieldId, option = optionId },
         }, ct);
-        if (!updated.IsSuccessStatusCode) return new(false);
+        if (!updated.IsSuccessStatusCode) return new(false, Failure: $"GitHub rejected the status update (HTTP {(int)updated.StatusCode}).");
         using var updatedJson = await ReadJson(updated, ct);
         return McpJson.Property(updatedJson.RootElement, "data", out var dataRoot) && McpJson.Property(dataRoot, "updateProjectV2ItemFieldValue", out var changed)
             && McpJson.Property(changed, "projectV2Item", out var updatedItem) && McpJson.Text(updatedItem, "id") == itemId
-            && string.Equals(ReadColumn(updatedItem), column, StringComparison.OrdinalIgnoreCase) ? new(true, column) : new(false);
+            && string.Equals(ReadColumn(updatedItem), column, StringComparison.OrdinalIgnoreCase)
+            ? new(true, column) : BoardFailure(updatedJson.RootElement, $"set the issue to {column}");
+    }
+
+    /// <summary>Uses bounded provider error categories without surfacing raw provider text.</summary>
+    private static BoardWrite BoardFailure(JsonElement response, string operation)
+    {
+        var category = McpJson.Property(response, "errors", out var errors) && errors.ValueKind == JsonValueKind.Array
+            ? errors.EnumerateArray().Select(error => McpJson.Text(error, "type") ??
+                (McpJson.Property(error, "extensions", out var extension) ? McpJson.Text(extension, "code") : null)).FirstOrDefault() : null;
+        var detail = category switch
+        {
+            "FORBIDDEN" or "INSUFFICIENT_SCOPES" => " Check the GitHub project and repository permissions.",
+            "NOT_FOUND" => " The project or issue is not accessible to the connected account.",
+            "RATE_LIMITED" => " GitHub rate-limited the request. Try again later.",
+            _ => "",
+        };
+        return new(false, Failure: $"GitHub did not confirm the request to {operation}.{detail}");
     }
 
     private static async Task<HttpResponseMessage> Send(HttpClient http, HttpMethod method, string url, string credential, object? body, CancellationToken ct)
@@ -356,7 +382,7 @@ internal sealed partial class DotNetReactBootstrap
         return await JsonDocument.ParseAsync(body, cancellationToken: ct);
     }
 
-    private sealed record BoardWrite(bool Confirmed, string? Column = null);
+    private sealed record BoardWrite(bool Confirmed, string? Column = null, string? Failure = null);
     private sealed record IssueResult(string Status, string Message, string? Url = null, int Number = 0, string? Node = null);
     internal sealed record DeliveryResult(string Status, string Message, string? BranchUrl = null, string? IssueUrl = null, string? BoardUrl = null, PullRequest? PullRequest = null,
         string? BoardColumn = null);

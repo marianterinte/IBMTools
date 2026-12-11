@@ -1,12 +1,12 @@
-// Spec: 03_UI_UX_SPEC and feature-delivery-poc/02. On-demand, read-only source details within Prism.
+// Spec: 03_UI_UX_SPEC and feature-delivery-poc/02. Read current provider state separately from saved delivery evidence.
 import { useMutation } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { Badge } from './WorkspaceUi'
-import { featureDeliveryRequest } from './featureDeliveryApi'
+import { featureDeliveryRequest, useLiveGitHubArtifact, type useLivePull } from './featureDeliveryApi'
+import { useGitHubStatus } from './githubProjectsApi'
 
 type Design = { status: string; url: string; observedAt: string; layers?: string[]; png?: string; imageStatus?: string }
 type Issue = { status: string; issue?: { number: number; title: string; state: string; description: string; truncated: boolean; observedAt: string } }
-type Pull = { status: string; pull?: { number: number; title: string; state: string; head: string; base: string; observedAt: string } }
 type Board = { status: string; url: string; observedAt: string; column?: string }
 
 /** Reads frame metadata through the configured remote MCP connection when the operator requests it. */
@@ -30,10 +30,10 @@ export function FeatureDesign({ projectId, featureId }: { projectId: string; fea
 
 /** Shows the live issue body without rendering external markup or storing it in the feature record. */
 export function FeatureIssue({ projectId, featureId }: { projectId: string; featureId: string }) {
-  const read = useMutation({ gcTime: 0, mutationFn: () => featureDeliveryRequest<Issue>(`/api/v1/projects/${projectId}/features/${featureId}/delivery/issue/read`, { method: 'POST' }) })
+  const read = useLiveGitHubArtifact<Issue>(projectId, featureId, 'issue', true)
   const issue = read.isSuccess ? read.data.issue : undefined
   return <div className="form-divider">
-    <button type="button" className="button button-secondary" disabled={read.isPending} onClick={() => read.mutate()}>{read.isPending ? 'Reading issue…' : issue ? 'Refresh issue' : 'Read issue in Prism'}</button>
+    <button type="button" className="button button-secondary" disabled={read.isFetching} onClick={() => void read.refetch()}>{read.isFetching ? 'Reading issue…' : 'Refresh issue'}</button>
     {read.error ? <p className="notice error" role="alert">{read.error.message}</p> : null}
     {read.isSuccess && !issue ? <p role="status">Issue details unavailable ({read.data.status}).</p> : null}
     {issue ? <article className="delivery-artifact form-divider" aria-label="GitHub issue details">
@@ -44,16 +44,16 @@ export function FeatureIssue({ projectId, featureId }: { projectId: string; feat
 }
 
 /** Shows the current PR separately from the local SHA covered by Prism's evidence. */
-export function FeaturePull({ projectId, featureId, testedHead }: { projectId: string; featureId: string; testedHead?: string }) {
-  const read = useMutation({ gcTime: 0, mutationFn: () => featureDeliveryRequest<Pull>(`/api/v1/projects/${projectId}/features/${featureId}/delivery/pull/read`, { method: 'POST' }) })
+export function FeaturePull({ read, testedHead }: { read: ReturnType<typeof useLivePull>; testedHead?: string }) {
   const pull = read.isSuccess ? read.data.pull : undefined
   return <div className="form-divider">
-    <button type="button" className="button button-secondary" disabled={read.isPending} onClick={() => read.mutate()}>{read.isPending ? 'Reading PR…' : pull ? 'Refresh PR' : 'Read PR in Prism'}</button>
+    <button type="button" className="button button-secondary" disabled={read.isFetching} onClick={() => void read.refetch()}>{read.isFetching ? 'Reading PR…' : 'Refresh PR'}</button>
     {read.error ? <p className="notice error" role="alert">{read.error.message}</p> : null}
     {read.isSuccess && !pull ? <p role="status">PR details unavailable ({read.data.status}).</p> : null}
     {pull ? <article className="delivery-artifact form-divider" aria-label="GitHub pull request details">
-      <strong>#{pull.number} · {pull.title}</strong><p><Badge tone="neutral">{pull.state}</Badge></p>
-      <p>Head: <code>{pull.head.slice(0, 12)}</code> · main: <code>{pull.base.slice(0, 12)}</code></p>
+      <strong>#{pull.number} · {pull.title}</strong><p><Badge tone="neutral">{pull.draft && pull.state === 'open' ? 'Draft' : pull.state}</Badge></p>
+      <p>Head: <code>{pull.head.slice(0, 12)}</code> · PR base: <code>{pull.base.slice(0, 12)}</code>
+        {pull.currentMain && pull.currentMain !== pull.base ? <> · Current main: <code>{pull.currentMain.slice(0, 12)}</code></> : null}</p>
       {testedHead && pull.head !== testedHead ? <p role="status">The PR head changed. The checks shown here cover an earlier commit.</p> : null}
       <p className="secondary">Observed {new Date(pull.observedAt).toLocaleString()}</p>
     </article> : null}
@@ -62,15 +62,19 @@ export function FeaturePull({ projectId, featureId, testedHead }: { projectId: s
 
 /** Refreshes the board membership separately from the issue's open/closed state. */
 export function FeatureBoardStatus({ projectId, featureId, lastColumn }: { projectId: string; featureId: string; lastColumn?: string }) {
-  const read = useMutation({ gcTime: 0, mutationFn: () => featureDeliveryRequest<Board>(`/api/v1/projects/${projectId}/features/${featureId}/delivery/board/read`, { method: 'POST' }) })
-  const board = read.isSuccess ? read.data : undefined
-  const message = board?.status === 'ReadSucceeded' ? board.column ?? 'On board · no status'
+  const github = useGitHubStatus()
+  const connected = github.isSuccess && github.data.connected
+  const read = useLiveGitHubArtifact<Board>(projectId, featureId, 'board', connected, 90_000)
+  const board = connected && read.isSuccess ? read.data : undefined
+  const message = github.isPending ? 'Checking GitHub connection…' : !connected ? 'GitHub connection not verified'
+    : board?.status === 'ReadSucceeded' ? board.column ?? 'On board · no status'
     : board?.status === 'NotOnBoard' ? 'Issue not on the active board' : board ? `Board status not confirmed (${board.status})`
-      : lastColumn ? `${lastColumn} · last recorded` : 'Not confirmed';
+      : lastColumn ? `${lastColumn} · last recorded in Prism` : 'Not confirmed';
   return <>
     <p role="status">Board: {message}</p>
-    <button className="button button-secondary" type="button" disabled={read.isPending} onClick={() => read.mutate()}>{read.isPending ? 'Reading board…' : 'Refresh board status'}</button>
-    {read.error ? <p role="alert">{read.error.message}</p> : null}
-    {board ? <><p className="secondary">Checked {new Date(board.observedAt).toLocaleString()}</p><a href={board.url} target="_blank" rel="noreferrer">Open board in GitHub</a></> : null}
+    {connected ? <button className="button button-secondary" type="button" disabled={read.isFetching} onClick={() => void read.refetch()}>{read.isFetching ? 'Reading board…' : 'Refresh board status'}</button>
+      : !github.isPending ? <Link className="text-link" to={`/projects/${projectId}/connections?provider=github`}>GitHub connection</Link> : null}
+    {connected && read.error ? <p role="alert">{read.error.message}</p> : null}
+    {board ? <p className="secondary">Checked {new Date(board.observedAt).toLocaleString()}</p> : null}
   </>
 }
