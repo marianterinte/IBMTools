@@ -1,80 +1,88 @@
-// Spec: 05_DATA_MODEL, 11_API_AND_EVENTS and 12_SECURITY_AND_OPERATIONS. Read-only inventory for one opt-in demo workspace.
+// Spec: 05_DATA_MODEL, 11_API_AND_EVENTS and ADR-29. Atomic reset of local demo data only.
 namespace DevPrism.Api.Projects;
 
-using System.Data;
 using DevPrism.Api.Ai;
 using DevPrism.Api.Local;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
-/// <summary>Shows the proposed scope without modifying Prism or contacting a provider.</summary>
+/// <summary>Clears Prism work and conversations for one explicitly configured demo project.</summary>
 internal static class DemoResetEndpoints
 {
-    /// <summary>Exposes only the review route; there is no reset mutation in this increment.</summary>
+    /// <summary>Requires the packaged app's mutation boundary and an explicit confirmation.</summary>
     internal static void MapDemoReset(this RouteGroupBuilder api) => api
-        .MapGet("/projects/{projectId:guid}/demo-reset/preview", Preview)
-        .Produces<Review>().Produces(404).ProducesProblem(403).ProducesProblem(503);
+        .MapPost("/projects/{projectId:guid}/demo-reset", Reset)
+        .Produces(204).ProducesValidationProblem().Produces(404)
+        .ProducesProblem(403).ProducesProblem(409).ProducesProblem(503);
 
-    /// <summary>Enables review only for the workstation's explicitly selected demo project.</summary>
-    internal static bool ReviewEnabled(Guid projectId, IConfiguration configuration) => projectId != Guid.Empty
+    /// <summary>Restricts reset to one workstation-approved project.</summary>
+    internal static bool IsEnabled(Guid projectId, IConfiguration configuration) => projectId != Guid.Empty
         && Guid.TryParse(configuration["DemoReset:ProjectId"], out var allowed) && allowed == projectId;
 
-    /// <summary>Reads a consistent inventory for the explicitly enabled demo and local operator.</summary>
-    private static async Task<IResult> Preview(Guid projectId, IConfiguration configuration, DevPrismDbContext db, CancellationToken ct)
+    /// <summary>Deletes the project's dependent records in a single transaction, without provider access.</summary>
+    private static async Task<IResult> Reset(Guid projectId, ResetRequest input, IConfiguration configuration,
+        DevPrismDbContext db, RatingCodingPilot pilot, CancellationToken ct)
     {
-        if (!ReviewEnabled(projectId, configuration)) return Results.NotFound();
+        if (!IsEnabled(projectId, configuration)) return Results.NotFound();
+        if (!input.Confirmed)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["confirmed"] = ["Confirm the demo reset first."] });
         if (string.IsNullOrWhiteSpace(configuration.GetConnectionString("DevPrism"))) return Unavailable();
+        if (!pilot.Slot.Wait(0)) return Busy();
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(8));
+        deadline.CancelAfter(TimeSpan.FromSeconds(12));
         var token = deadline.Token;
         try
         {
-            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
-            await db.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", token);
+            await using var transaction = await db.Database.BeginTransactionAsync(token);
+            // Lock the project against new project-scoped inserts while the existing work is cleared.
+            var owned = await db.Projects.FromSqlInterpolated($"""
+                SELECT * FROM projects WHERE id = {projectId} AND owner_id = {LocalWorkspace.OperatorId} FOR UPDATE
+                """).AsNoTracking().ToListAsync(token);
+            if (owned.Count == 0) return Results.NotFound();
+
+            // An existing draft can be queued without inserting a new row. Serialize that transition with reset.
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT 1 FROM feature_delivery_plans WHERE "ProjectId" = {projectId} FOR UPDATE
+                """, token);
+            var plans = db.FeatureDeliveryPlans.Where(row => row.ProjectId == projectId);
             var implementation = ProjectChatEndpoints.WizardImplementationStates;
             var publication = ProjectChatEndpoints.WizardPublicationStates;
-            var row = await db.Projects.AsNoTracking()
-                .Where(p => p.Id == projectId && p.OwnerId == LocalWorkspace.OperatorId)
-                .Select(p => new
-                {
-                    p.Name,
-                    p.Slug,
-                    p.GitHubRepository,
-                    Counts = new Inventory(
-                        db.Features.Count(f => f.ProjectId == p.Id && f.Kind == FeatureRecord.Feature),
-                        db.Features.Count(f => f.ProjectId == p.Id && f.Kind == FeatureRecord.UserStory),
-                        db.ChatSessions.Count(s => s.ProjectId == p.Id),
-                        db.ChatTurns.Count(t => t.ProjectId == p.Id),
-                        db.ChatPlanReceipts.Count(r => r.ProjectId == p.Id),
-                        db.Decisions.Count(d => d.ProjectId == p.Id),
-                        db.FeatureBoardLinks.Count(l => l.ProjectId == p.Id),
-                        db.FeatureDeliveryPlans.Count(d => d.ProjectId == p.Id)),
-                    HasActiveWork = db.SyncRuns.Any(r => r.ProjectId == p.Id && (r.State == SyncRunState.Queued || r.State == SyncRunState.Running))
-                        || db.FeatureDeliveryPlans.Any(d => d.ProjectId == p.Id
-                            && (d.State == "Queued" || implementation.Contains(d.State) || publication.Contains(d.State))),
-                }).SingleOrDefaultAsync(token);
-            if (row is null) return Results.NotFound();
+            if (await plans.AnyAsync(row => row.State == "Queued" || implementation.Contains(row.State) || publication.Contains(row.State), token)
+                || await db.SyncRuns.AnyAsync(row => row.ProjectId == projectId
+                    && (row.State == SyncRunState.Queued || row.State == SyncRunState.Running), token))
+                return Busy();
+
+            // Receipts, decisions and board links restrict feature deletion. Sessions cascade to turns.
+            await db.ChatPlanReceipts.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(token);
+            await db.Decisions.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(token);
+            await db.FeatureBoardLinks.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(token);
+            await plans.ExecuteDeleteAsync(token);
+            await db.Features.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(token);
+            await db.ChatSessions.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(token);
             await transaction.CommitAsync(token);
-            return Results.Ok(new Review(row.Name, row.Slug, row.Counts, row.HasActiveWork,
-                GitHubRepoRef.Parse(row.GitHubRepository)));
+            return Results.NoContent();
+        }
+        catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.DeadlockDetected
+            or PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.ForeignKeyViolation)
+        {
+            return Results.Problem(statusCode: 409, title: "Project data changed during the reset. Try again.");
         }
         catch (Exception error) when (error is NpgsqlException or TimeoutException
             || error is OperationCanceledException && !ct.IsCancellationRequested)
         {
             return Unavailable();
         }
+        finally { pilot.Slot.Release(); }
     }
 
-    /// <summary>Distinguishes a failed inventory from an empty demo without leaking database details.</summary>
-    private static IResult Unavailable() => Results.Problem(statusCode: 503, title: "The demo inventory could not be read. No reset was run.");
+    /// <summary>Lets active jobs finish before removing their local records.</summary>
+    private static IResult Busy() => Results.Problem(statusCode: 409, title: "Wait for active work to finish, then try the reset again.");
 
-    /// <summary>Counts only rows in the selected project, with no content or credentials.</summary>
-    internal sealed record Inventory(int Features, int UserStories, int Conversations, int Messages, int Receipts,
-        int Decisions, int BoardLinks, int DeliveryPlans);
+    /// <summary>Reports that no successful reset could be confirmed.</summary>
+    private static IResult Unavailable() => Results.Problem(statusCode: 503, title: "Prism could not confirm the demo reset. Try again.");
 
-    /// <summary>Contains the locally saved repository, not a list of remotely verified issues.</summary>
-    internal sealed record Review(string ProjectName, string ProjectSlug, Inventory Counts, bool HasActiveWork,
-        string? SavedRepository);
+    /// <summary>The user must explicitly confirm local deletion.</summary>
+    internal sealed record ResetRequest(bool Confirmed);
 }

@@ -47,7 +47,7 @@ internal static partial class ProjectEndpoints
         return project is null ? Results.NotFound() : Results.Ok(project with
         {
             GitHubRepository = GitHubRepoRef.DeliveryTarget(project.GitHubRepository),
-            DemoResetReviewAvailable = DemoResetEndpoints.ReviewEnabled(projectId, configuration),
+            DemoResetAvailable = DemoResetEndpoints.IsEnabled(projectId, configuration),
         });
     }
 
@@ -78,7 +78,7 @@ internal static partial class ProjectEndpoints
                 await db.SaveChangesAsync(ct);
             }
             return Results.Ok(new ProjectSummary(project.Id, project.Slug, project.Name, project.Version, backend, frontend, repository,
-                DemoResetEndpoints.ReviewEnabled(projectId, configuration)));
+                DemoResetEndpoints.IsEnabled(projectId, configuration)));
         }
         catch (DbUpdateConcurrencyException) { return StaleDelivery(); }
         catch (Exception error) when (error is NpgsqlException or TimeoutException or DbUpdateException { InnerException: NpgsqlException })
@@ -138,7 +138,7 @@ internal static partial class ProjectEndpoints
 
     /// <summary>Project metadata returned without its owner or any source credentials.</summary>
     internal sealed record ProjectSummary(Guid Id, string Slug, string Name, long Version, string? BackendStack = null,
-        string? FrontendStack = null, string? GitHubRepository = null, bool DemoResetReviewAvailable = false);
+        string? FrontendStack = null, string? GitHubRepository = null, bool DemoResetAvailable = false);
 
     internal sealed record DeliveryRequest(long ExpectedVersion, string? BackendStack, string? FrontendStack, string? GitHubRepository);
 
