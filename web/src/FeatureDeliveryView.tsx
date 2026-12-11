@@ -21,6 +21,28 @@ const implementationSteps = ['Prepare', 'Implement', 'API checks', 'React checks
 const publicationSteps = ['Verify', 'Push branch', 'Confirm issue', 'Open PR', 'Sync board']
 const implementationStep: Record<string, number> = { WritingCode: 1, TestingApi: 2, TestingWeb: 3, SavingCommit: 4 }
 
+/** Summarizes the first failing Node test, including for runs saved before stage tracking. */
+function summarizeFailure(run: NonNullable<Delivery['evidence']>['run']) {
+  const lines = run.output?.split(/\r?\n/) ?? []
+  const failureIndex = lines.findIndex(line => /^\s*test at\s+.+:\d+:\d+\s*$/.test(line))
+  const frontendTests = failureIndex !== -1 || lines.some(line => /^\s*> node --test\s*$/.test(line))
+  const stage = run.failedStage ?? (frontendTests || run.message.startsWith('The React') ? 'TestingWeb'
+    : run.message.startsWith('The .NET') ? 'TestingApi' : undefined)
+  const label = stage === 'TestingWeb' ? (frontendTests ? 'Frontend tests' : 'React build and checks')
+    : stage === 'TestingApi' ? '.NET build and API checks' : stage ? status[stage] : undefined
+  if (failureIndex === -1) return { label }
+
+  const location = lines[failureIndex].trim().slice('test at '.length)
+  // Node prefixes test names with a reporter glyph that can differ between terminals.
+  const test = lines[failureIndex + 1]?.trim().replace(/^[^\p{L}\p{N}]+/u, '').replace(/\s+\([\d.]+ms\)$/, '')
+  const details: string[] = []
+  for (const line of lines.slice(failureIndex + 2, failureIndex + 22)) {
+    if (/^\s*(?:at\s|test at\s)/.test(line)) break
+    details.push(line)
+  }
+  return { label, location, test, excerpt: details.join('\n').trim() }
+}
+
 /** Pins the tested diff and GitHub target shown in the merge confirmation. */
 function mergeTarget(delivery: Delivery) {
   const pull = delivery.publication?.pullRequest
@@ -124,6 +146,8 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
   const ready = (['ReadyToPublish', 'PublishPartial', 'PublishUnknown'].includes(delivery.state)
     || (delivery.state === 'Published' && delivery.boardStatus !== 'Done')) && evidence?.diff && evidence.run.commit
   const checksPassed = evidence?.run.status === 'Passed'
+  const failedRun = delivery.state === 'Blocked' ? evidence?.run : undefined
+  const failure = failedRun ? summarizeFailure(failedRun) : undefined
   const canRetry = delivery.state === 'Blocked' && ['RunnerUnavailable', 'BaseUnavailable', 'RunnerFailed', 'NoImplementation', 'ChecksFailed'].includes(evidence?.run.status ?? '')
   const canSyncBoard = pull && ['Published', 'PublishPartial', 'PublishUnknown'].includes(delivery.state)
   const implementing = implementationStages.includes(delivery.state)
@@ -150,7 +174,14 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
     {implementing ? <FeatureActivity title={status[delivery.state]} detail="Prism records each stage as it starts. You can leave this page and come back."
       steps={implementationSteps} current={implementationStep[delivery.state] ?? 0} /> : null}
     {publishing || publish.isPending ? <FeatureActivity title={publishTitle} detail={publishDetail} steps={pendingSteps} current={pendingStep} /> : null}
-    {evidence && !implementing ? <p>{evidence.run.message}</p> : null}
+    {failedRun ? <section className="notice error form-divider" aria-label="Implementation failure">
+      <h3>{failure?.label ? `Stopped at: ${failure.label}` : 'Implementation stopped'}</h3>
+      <p>{failure?.label === 'Frontend tests' ? 'The API checks and React build passed. A frontend test failed.' : failedRun.message}</p>
+      {failure?.test ? <p><strong>Failed test:</strong> {failure.test}</p> : null}
+      {failure?.location ? <p><code>{failure.location}</code></p> : null}
+      {failure?.excerpt ? <pre className="delivery-diff" tabIndex={0}>{failure.excerpt}</pre> : null}
+      {!pull ? <p>Prism did not open a pull request for this run.</p> : null}
+    </section> : evidence && !implementing ? <p>{evidence.run.message}</p> : null}
     {publication ? <p className={['PublishPartial', 'PublishUnknown'].includes(delivery.state) ? 'notice' : undefined}>{publication.message}</p> : null}
     {canPublish && tested ? <div className="delivery-next">
       <span className="icon-tile"><Icon name="code" /></span><div><span className="eyebrow">Next step</span><h3>Review the tested changes</h3>

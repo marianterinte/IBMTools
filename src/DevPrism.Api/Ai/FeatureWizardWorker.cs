@@ -89,6 +89,8 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
             catch (Exception error) when (!ct.IsCancellationRequested && error is (OperationCanceledException or IOException or InvalidOperationException
                 or System.ComponentModel.Win32Exception or JsonException or HttpRequestException))
             { evidence = new(new("RunnerFailed", "The runner could not complete. Confirmed GitHub task details are shown below.")); }
+            if (evidence.Run.Status is not ("Passed" or "MainMoved"))
+                evidence = evidence with { Run = evidence.Run with { FailedStage = evidence.Run.FailedStage ?? job.State } };
             job.State = evidence.Run.Status == "Passed" ? "ReadyToPublish" : evidence.Run.Status == "MainMoved" ? "NeedsNewPlan" : "Blocked";
             job.Evidence = JsonSerializer.Serialize(evidence);
             job.UpdatedAt = clock.GetUtcNow();

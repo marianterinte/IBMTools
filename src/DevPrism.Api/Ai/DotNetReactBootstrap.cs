@@ -206,5 +206,6 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
     }
 
     internal sealed record Candidate(ProjectChatEndpoints.RepoCodeSelection? Target, string? Error);
-    internal sealed record Result(string Status, string Message, string? Branch = null, string? Commit = null, string? Output = null);
+    internal sealed record Result(string Status, string Message, string? Branch = null, string? Commit = null, string? Output = null,
+        string? FailedStage = null);
 }

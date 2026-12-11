@@ -204,11 +204,11 @@ internal sealed partial class DotNetReactBootstrap
         if (progress is not null) await progress("TestingApi", ct);
         var api = await Verify(podman, DotNetImage, files.Where(file => file.Key.StartsWith("api/")),
             delete ? DeleteDishApiChecks : creates ? NewDishApiChecks : ApiChecks, ct);
-        if (api.Exit != 0) return new(new("ChecksFailed", "The .NET build or API tests failed.", Output: api.Output));
+        if (api.Exit != 0) return new(new("ChecksFailed", "The .NET build or API tests failed.", Output: api.Output, FailedStage: "TestingApi"));
         if (progress is not null) await progress("TestingWeb", ct);
         var web = await Verify(podman, configuration["Bootstrap:NodeImage"]!, files.Where(file => file.Key.StartsWith("web/")),
             creates ? NewDishWebChecks : WebChecks, ct);
-        if (web.Exit != 0) return new(new("ChecksFailed", "The React build or frontend tests failed.", Output: web.Output));
+        if (web.Exit != 0) return new(new("ChecksFailed", "The React build or frontend tests failed.", Output: web.Output, FailedStage: "TestingWeb"));
         if (progress is not null) await progress("SavingCommit", ct);
         var branch = await CreateBranch(target.Git, target.Directory, approved.Commit, version, edit, ct, featureTitle: proposal.Title, approvedBranch: branchName);
         if (branch is null) return new(new("BranchFailed", "Tests passed, but Prism could not save the verified commit."));
