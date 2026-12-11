@@ -1,40 +1,14 @@
 // Spec: 09_CHAT_AND_ACTIONS. Per-session selection of explicitly shared provider context.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useId } from 'react'
 import { Link } from 'react-router'
 import { Badge, ContextCard } from './WorkspaceUi'
 import { useFigmaRestToken } from './figmaRestApi'
 import { githubCardStatus, useGitHubStatus } from './githubProjectsApi'
-import type { DeliveryProject } from './ProjectDelivery'
-import { rememberRepoCheck, savedRepoCheck } from './chatSourcePreferences'
 
-export type RepoCodeSelection = { repository: string; commit: string }
-export type ChatContextSelection = { figma: boolean; figmaMode: 'rest' | 'mcp'; figmaSelectionId: string; gitHub: boolean; repoCode?: RepoCodeSelection }
+export type ChatContextSelection = { figma: boolean; figmaMode: 'rest' | 'mcp'; figmaSelectionId: string; gitHub: boolean }
 
 type Availability = { label: string; tone: 'good' | 'warning' | 'neutral' }
-type RepositoryCheck = { status: string; repository: string | null; commit: string | null; canRun?: boolean; usesCurrentMain?: boolean }
-
-const repoStatusLabels: Record<string, string> = {
-  EmptyRepository: 'No commits', MainMissing: 'No main branch', NoReadableFiles: 'No supported files', IncompleteTree: 'File list incomplete',
-  AccessRequired: 'Git access required', GitRequired: 'Git not available', Busy: 'Git is busy',
-  FilterUnavailable: 'Shallow read unavailable', RateLimited: 'Rate limited', TimedOut: 'Check timed out',
-  LocalSetupRequired: 'Local setup required', LocalProfileInvalid: 'Invalid test profile',
-  Unavailable: 'Check failed', Changed: 'Check again', UnverifiedResponse: 'Unexpected response',
-}
-
-const repoDetails: Record<string, string> = {
-  EmptyRepository: 'Add a first commit with a README or source file to the default branch, then check again.',
-  MainMissing: 'The feature runner needs a main branch on GitHub.',
-  NoReadableFiles: 'No eligible README or source file was found on the default branch.',
-  AccessRequired: 'Check the repository name. For private repos, enable the local Git credential helper and sign in from Git first.',
-  GitRequired: 'Install Git on the Prism machine or set the absolute Git executable path.',
-  Busy: 'Another repository read is running. Try again when it completes.',
-  FilterUnavailable: 'The remote did not support a filtered Git fetch.',
-  RateLimited: 'GitHub temporarily limited Git operations. Try again later.',
-  Changed: 'Delivery settings changed during the check. Check the current target again.',
-  LocalSetupRequired: 'This alias is not configured for this project on the Prism host.',
-  LocalProfileInvalid: 'Check the local main commit, source modules and prism-pilot.json profile.',
-}
 
 /** Reads local settings only; determining availability must not contact a provider. */
 async function readSettings<T>(path: string, signal: AbortSignal): Promise<T> {
@@ -58,37 +32,16 @@ function ContextToggle({ id, title, status, detail, checked, disabled, onChange 
 }
 
 /** Shows exactly which sources can be read before sending the current message to IBM. */
-export function ChatContext({ projectId, value, onChange, onRepoCheck, verifiedRepo, disabled }: {
+export function ChatContext({ projectId, value, onChange, disabled }: {
   projectId: string; value: ChatContextSelection; onChange: (value: ChatContextSelection) => void
-  onRepoCheck: (check: RepoCodeSelection | undefined) => void; verifiedRepo?: RepoCodeSelection; disabled: boolean
+  disabled: boolean
 }) {
   const id = useId()
-  const cache = useQueryClient()
   const base = `/projects/${projectId}`
   const github = useGitHubStatus()
   const pat = useFigmaRestToken()
   const tracker = useQuery({ queryKey: ['project', projectId, 'tracker'], retry: false,
     queryFn: ({ signal }) => readSettings<{ active: { provider: string } | null }>(`/api/v1${base}/tracker`, signal) })
-  const project = useQuery({ queryKey: ['project', projectId], retry: false,
-    queryFn: ({ signal }) => readSettings<DeliveryProject>(`/api/v1${base}`, signal) })
-  const checkKey = ['project', projectId, 'chat-repo-check'] as const
-  const [savedCheck] = useState(() => savedRepoCheck(projectId))
-  const lastCheck = useQuery<RepositoryCheck | null>({ queryKey: checkKey, enabled: false,
-    initialData: savedCheck ? { ...savedCheck, status: 'Ready' } : null })
-  const repoCheck = useMutation({ mutationFn: async () => {
-    const response = await fetch(`/api/v1${base}/chat/repository/check`, { method: 'POST', cache: 'no-store', redirect: 'error' })
-    if (!response.ok) throw new Error('The repository check did not complete.')
-    return response.json() as Promise<RepositoryCheck>
-  }, onSuccess: check => {
-    cache.setQueryData(checkKey, check)
-    const verified = check.status === 'Ready' && check.repository && check.commit
-      ? { repository: check.repository, commit: check.commit, canRun: check.canRun, usesCurrentMain: check.usesCurrentMain } : undefined
-    // Busy means no new observation; do not erase a known commit while another read is in progress.
-    if (check.status !== 'Busy') {
-      rememberRepoCheck(projectId, verified)
-      onRepoCheck(verified)
-    }
-  } })
   const profiles = useQuery({ queryKey: ['mcp-profiles', projectId], retry: false,
     queryFn: ({ signal }) => readSettings<{ provider: string; enabled: boolean; status: string }[]>(`/api/v1${base}/mcp/profiles`, signal) })
   const selections = useQuery({ queryKey: ['project', projectId, 'chat-sources'], retry: false,
@@ -116,23 +69,6 @@ export function ChatContext({ projectId, value, onChange, onRepoCheck, verifiedR
     : tracker.isError ? { label: 'Status unavailable', tone: 'warning' }
       : tracker.isPending ? { label: 'Loading…', tone: 'neutral' }
         : !activeGitHub ? { label: 'No active GitHub board', tone: 'warning' } : githubCardStatus(github)
-  const repo = project.isSuccess ? project.data.gitHubRepository : null
-  const checkedRepo = lastCheck.data?.repository?.toLowerCase() === repo?.toLowerCase() ? lastCheck.data : undefined
-  const readyRepo = verifiedRepo?.repository.toLowerCase() === repo?.toLowerCase() ? verifiedRepo : undefined
-  const repoChecked = !!value.repoCode
-  const repoStatus: Availability = project.isPending ? { label: 'Loading…', tone: 'neutral' }
-    : project.isError ? { label: 'Status unavailable', tone: 'warning' }
-      : !repo ? { label: 'Not configured', tone: 'warning' }
-        : repoCheck.isPending ? { label: 'Checking…', tone: 'neutral' }
-          : readyRepo ? { label: 'Can select', tone: 'good' }
-            : checkedRepo ? { label: repoStatusLabels[checkedRepo.status] ?? 'Check failed', tone: 'warning' }
-              : repoCheck.isError ? { label: 'Check failed', tone: 'warning' } : { label: 'Check needed', tone: 'neutral' }
-  const repoDetail = !repo ? 'Set the target repository in Delivery settings.'
-    : readyRepo ? (checkedRepo?.usesCurrentMain ? 'Prism reads the current GitHub main when you send or draft.'
-      : checkedRepo?.canRun ? `Last checked commit ${readyRepo.commit.slice(0, 8)} · Draft work item pins this snapshot for an approved coding run.`
-      : `Last checked commit ${readyRepo.commit.slice(0, 8)} · Prism verifies repo context when you send or draft.`)
-      : checkedRepo ? repoDetails[checkedRepo.status] ?? 'Check the target and try again.'
-        : 'Verify that the default branch has readable files before sharing code with IBM.'
 
   function selectFigma(figma: boolean) {
     const figmaMode = figma && !selectedRouteReady ? (restReady ? 'rest' : 'mcp') : value.figmaMode
@@ -140,7 +76,8 @@ export function ChatContext({ projectId, value, onChange, onRepoCheck, verifiedR
   }
 
   return <ContextCard title="Chat context" icon="plug">
-    <p>Checked sources are read on Send or Draft work item. Only a limited preview is shared with IBM. Checking a box does not publish anything.</p>
+    <details open={value.figma || value.gitHub || undefined}><summary>Optional sources · read only</summary>
+    <p>Include a limited Figma or GitHub Projects preview when you ask a question or design a feature.</p>
     <fieldset className="chat-context-options" disabled={disabled}>
       <ContextToggle id={`${id}-figma-status`} title="Figma" status={figmaStatus} detail={figmaDetail}
         checked={value.figma} disabled={!figmaReady && !value.figma}
@@ -162,18 +99,11 @@ export function ChatContext({ projectId, value, onChange, onRepoCheck, verifiedR
       </div> : null}
       <Link to={`${base}/connections?provider=figma`} target="_blank" rel="noopener" className="text-link">Figma connections</Link>
       <ContextToggle id={`${id}-github-status`} title="GitHub Projects" status={githubStatus} checked={value.gitHub}
-        detail={gitHubReady ? 'Active board · read-only' : !activeGitHub && tracker.isSuccess ? 'Select a GitHub board in Features → Board.' : 'Check your GitHub sign-in under Connections.'}
+        detail={gitHubReady ? 'Active board · read-only' : !activeGitHub && tracker.isSuccess ? 'Select a GitHub board in Features → Active tracker.' : 'Check your GitHub sign-in under Connections.'}
         disabled={!gitHubReady && !value.gitHub} onChange={gitHub => onChange({ ...value, gitHub })} />
-      {!gitHubReady ? <Link to={activeGitHub ? `${base}/connections?provider=github` : `${base}/features?view=board`}
-        target="_blank" rel="noopener" className="text-link">{activeGitHub ? 'GitHub connection' : 'Project board'}</Link> : null}
-      <ContextToggle id={`${id}-repo-status`} title="Repo code" status={repoStatus} checked={repoChecked}
-        disabled={!repoChecked && (!readyRepo || repoCheck.isPending)} detail={repo ? `${repo} · ${repoDetail}` : repoDetail}
-        onChange={selected => onChange({ ...value, repoCode: selected && readyRepo ? readyRepo : undefined })} />
-      {repo ? <button type="button" className="button button-secondary chat-context-check" disabled={repoCheck.isPending}
-        onClick={() => {
-          repoCheck.mutate()
-        }}>Check repository</button> : null}
+      {!gitHubReady ? <Link to={activeGitHub ? `${base}/connections?provider=github` : `${base}/features?view=tracker`}
+        target="_blank" rel="noopener" className="text-link">{activeGitHub ? 'GitHub connection' : 'Active tracker'}</Link> : null}
     </fieldset>
-    <p><Link to={`${base}/delivery`} target="_blank" rel="noopener" className="text-link">Project stack and target repository</Link></p>
+    </details>
   </ContextCard>
 }

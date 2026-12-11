@@ -40,6 +40,7 @@ builder.Services.AddSingleton<LocalRepoCoding>();
 builder.Services.AddSingleton<GitHubRepositoryRun>();
 builder.Services.AddSingleton<DotNetReactBootstrap>();
 builder.Services.AddSingleton<BoardItemProofs>();
+builder.Services.AddSingleton<DishRatingPreview>();
 
 var app = builder.Build();
 app.UseExceptionHandler();
@@ -49,6 +50,7 @@ app.UseStaticFiles();
 
 var api = app.MapGroup("/api/v1");
 api.MapProjects();
+api.MapAppPreview();
 api.MapSourceSelections();
 api.MapProjectTrackers();
 api.MapMcp();

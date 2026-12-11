@@ -3,7 +3,7 @@ const selectionKey = 'devprism.workspace.project'
 const returnKey = 'devprism.workspace.return'
 const guid = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}'
 const projectPattern = new RegExp(`^${guid}$`, 'i')
-const routePattern = new RegExp(`^/projects/(${guid})/(?:features(?:/${guid})?|chat|connections|sync)$`, 'i')
+const routePattern = new RegExp(`^/projects/(${guid})/(?:features(?:/${guid})?|preview|chat|connections|sync)$`, 'i')
 
 /** Restore only a project identifier; the project API must still resolve it. */
 export function rememberedProject() {

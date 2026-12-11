@@ -152,7 +152,8 @@ internal sealed partial class DotNetReactBootstrap
 
     /// <summary>Creates or verifies the approved task without pushing a branch or publishing any code.</summary>
     internal async Task<DeliveryResult> PrepareFeatureTask(Guid projectId, string repo, Guid featureId, OpenCodeModelProbe.PlanningProposal proposal,
-        GitHubProjectRef board, McpSessionState.AccessToken? boardToken, string column, CancellationToken ct, string? expectedIssue = null)
+        GitHubProjectRef board, McpSessionState.AccessToken? boardToken, string column, CancellationToken ct, string? expectedIssue = null,
+        bool includeAssumptions = false)
     {
         if (Target(projectId, repo, feature: true) is not { } target || !await CheckOrigin(target, ct))
             return new("IssueUnavailable", "The configured repository could not be verified.");
@@ -170,7 +171,7 @@ internal sealed partial class DotNetReactBootstrap
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
             http.DefaultRequestHeaders.UserAgent.ParseAdd("DevPrism/1.0");
             http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-            var issue = await EnsureFeatureIssue(http, repo, target.Directory, secret, proposal, featureId, null, null, token, expectedIssue);
+            var issue = await EnsureFeatureIssue(http, repo, target.Directory, secret, proposal, featureId, null, null, token, expectedIssue, includeAssumptions);
             issueUrl = issue.Url;
             if (issue.Node is null) return new(issue.Status, issue.Message, IssueUrl: issueUrl);
             if (boardToken?.CanWriteProjects != true)
@@ -186,7 +187,8 @@ internal sealed partial class DotNetReactBootstrap
 
     /// <summary>Resolves one issue by its stable marker or recorded identity before attempting creation.</summary>
     private static async Task<IssueResult> EnsureFeatureIssue(HttpClient http, string repo, string directory, string secret,
-        OpenCodeModelProbe.PlanningProposal? feature, Guid? featureId, string? branchUrl, string? commit, CancellationToken token, string? expectedIssue = null)
+        OpenCodeModelProbe.PlanningProposal? feature, Guid? featureId, string? branchUrl, string? commit, CancellationToken token, string? expectedIssue = null,
+        bool includeAssumptions = false)
     {
             var endpoint = "https://api.github.com/repos/" + repo + "/issues";
             var key = featureId is { } id ? "dishrating-feature-" + id.ToString("N") : "dishrating-starter-v1";
@@ -217,7 +219,7 @@ internal sealed partial class DotNetReactBootstrap
                 using var issues = await ReadJson(list, token);
                 var matches = issues.RootElement.EnumerateArray().Where(issue => !issue.TryGetProperty("pull_request", out _)
                     && (McpJson.Text(issue, "body")?.Contains(marker, StringComparison.Ordinal) == true
-                        || feature is not null && McpJson.Text(issue, "title") == feature.Title && MatchesManualIssue(issue, feature))).Take(2).ToArray();
+                         || !includeAssumptions && feature is not null && McpJson.Text(issue, "title") == feature.Title && MatchesManualIssue(issue, feature))).Take(2).ToArray();
                 if (matches.Length > 1) return new("IssueUnconfirmed", "More than one GitHub issue matches this work item. Prism did not create another issue.");
                 var previous = matches.FirstOrDefault();
                 if (previous.ValueKind == JsonValueKind.Object)
@@ -233,8 +235,9 @@ internal sealed partial class DotNetReactBootstrap
                     {
                         title = feature?.Title ?? "Initialize DishRating (.NET + React)",
                         body = $"{marker}\n{(feature is null ? "Initial ASP.NET Core and React project. Both builds, two API smoke tests and two frontend tests passed."
-                            : feature.Description + "\n\nAcceptance criteria:\n- " + string.Join("\n- ", feature.AcceptanceCriteria)
-                            + (commit is null ? "" : "\n\nVerified: .NET and React builds, API and frontend checks passed."))}"
+                             : feature.Description + "\n\nAcceptance criteria:\n- " + string.Join("\n- ", feature.AcceptanceCriteria)
+                             + (includeAssumptions && feature.Assumptions.Length > 0 ? "\n\nAssumptions:\n- " + string.Join("\n- ", feature.Assumptions) : "")
+                             + (commit is null ? "" : "\n\nVerified: .NET and React builds, API and frontend checks passed."))}"
                             + (commit is null ? "" : $"\n\nBranch: {branchUrl}\nCommit: `{commit}`"),
                     }, token);
                     if (!created.IsSuccessStatusCode)

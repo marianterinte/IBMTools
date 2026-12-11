@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useMatch, useNavigate, useParams } from 'react-router'
 import { AiSettings } from './AiSettings'
+import { AppPreview } from './AppPreview'
 import { ProjectChat, ProjectChatLauncher } from './ProjectChat'
 import { SyncHistory } from './SyncHistory'
 import { FeatureWorkspace } from './FeatureWorkspace'
@@ -148,6 +149,7 @@ function ProjectView({ frame, wizard }: { frame: { health: WorkspaceHealth; proj
         <FeatureWizard key={project.data.id} projectId={project.data.id} />
       </Suspense> : <FeatureWorkspace projectId={project.data.id} featureId={featureId} /> : null}
       {current === 'chat' ? <ProjectChat key={project.data.id} projectId={project.data.id} /> : null}
+      {current === 'preview' ? <AppPreview key={project.data.id} projectId={project.data.id} /> : null}
       {current === 'delivery' ? <ProjectDelivery key={project.data.id} project={project.data} /> : null}
       {current === 'sync' ? <>
         <PageIntro eyebrow="Project / Activity" title="Sync" accent="history" description="Review synchronization attempts recorded for this project." />
@@ -158,11 +160,11 @@ function ProjectView({ frame, wizard }: { frame: { health: WorkspaceHealth; proj
       {current === 'connections' ? <>
         <PageIntro eyebrow="Project / Sources" title="MCP" accent="connections" description="Select a provider to manage its connection or see this project’s saved source links." />
         <SettingsScope project={project.data} scoped />
-        <WorkspaceColumns context={<ContextCard title="Links and provider access" icon="info"><p>Connecting to MCP does not verify access to every resource. Save the project’s tracker link here, then activate it in Feature Explorer.</p><div className="button-row"><Link className="text-link" to={`${base}/features?view=board`}>Open project board <Icon name="arrow" /></Link></div></ContextCard>}>
+        <WorkspaceColumns context={<ContextCard title="Links and provider access" icon="info"><p>Connecting to MCP does not verify access to every resource. Save the project’s tracker link here, then activate it in Features → Active tracker.</p><div className="button-row"><Link className="text-link" to={`${base}/features?view=tracker`}>Set active tracker <Icon name="arrow" /></Link></div></ContextCard>}>
           <McpProfilesPanel key={project.data.id} projectId={project.data.id} />
         </WorkspaceColumns>
       </> : null}
-      {!['features', 'chat', 'delivery', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}
+      {!['features', 'preview', 'chat', 'delivery', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}
     </WorkspaceFrame>
   )
 }

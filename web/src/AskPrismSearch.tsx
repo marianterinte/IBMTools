@@ -5,6 +5,7 @@ import { Link } from 'react-router'
 import { ContextCard, Icon } from './WorkspaceUi'
 import { featureDeliveryRequest } from './featureDeliveryApi'
 import { kindLabel, registryParams, type RegistryPage } from './featureRegistry'
+import { useTrackerSettings } from './projectTrackerApi'
 
 /** Searches the local feature registry without enabling IBM or opening a chat session. */
 export function AskPrismSearch({ projectId }: { projectId: string }) {
@@ -12,6 +13,7 @@ export function AskPrismSearch({ projectId }: { projectId: string }) {
   const [term, setTerm] = useState('')
   const [search, setSearch] = useState('')
   const base = `/projects/${projectId}/features`
+  const tracker = useTrackerSettings(projectId)
   const results = useQuery({ queryKey: ['project', projectId, 'features', 'ask-search', search], enabled: !!search, retry: false,
     queryFn: ({ signal }) => featureDeliveryRequest<RegistryPage>(`/api/v1${base}?${registryParams({ search })}`, { signal }) })
 
@@ -33,6 +35,8 @@ export function AskPrismSearch({ projectId }: { projectId: string }) {
     {results.data?.items.length ? <ul className="compact-list">{results.data.items.slice(0, 5).map(feature => <li key={feature.id}>
       <Link className="text-link" to={`${base}/${feature.id}`}>{feature.name}</Link> <small>· {kindLabel(feature.kind)}</small>
     </li>)}</ul> : null}
-    {(results.data?.items.length ?? 0) > 5 || results.data?.truncated ? <Link className="text-link" to={`${base}?view=local&${registryParams({ search })}`}>See all matches <Icon name="arrow" /></Link> : null}
+    {(results.data?.items.length ?? 0) > 5 || results.data?.truncated ? tracker.isSuccess && !tracker.data.active
+      ? <Link className="text-link" to={`${base}?${registryParams({ search })}`}>See all matches <Icon name="arrow" /></Link>
+      : <p className="secondary">Showing the first five matches. Narrow your search for a specific feature.</p> : null}
   </ContextCard>
 }

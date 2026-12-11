@@ -9,7 +9,7 @@ export type Delivery = {
   state: string; repository: string; base: string; board: string; request: string; proposal: FeatureProposal
   evidence?: { run: { status: string; message: string; branch?: string; commit?: string; output?: string }; diff?: string; review?: { head: string; notes: string } }
   publication?: { status: string; message: string; issueUrl?: string; boardUrl?: string; branchUrl?: string; pullRequest?: { url: string; number: number; head: string; merged: boolean } }
-  boardStatus?: string; updatedAt: string; hasDesign: boolean
+  boardStatus?: string; updatedAt: string; hasDesign: boolean; featureId?: string
 }
 
 export const implementationStages = ['Queued', 'Implementing', 'PreparingTask', 'StartingTask', 'WritingCode', 'TestingApi', 'TestingWeb', 'SavingCommit']

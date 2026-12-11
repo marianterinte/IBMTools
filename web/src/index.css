@@ -2,8 +2,8 @@
 :root {
   font-family: 'Segoe UI', system-ui, sans-serif;
   color-scheme: dark;
-  background: #0d101a;
-  color: #f0eff9;
+  background: var(--bg);
+  color: var(--text);
   line-height: 1.5;
   font-synthesis: none;
   --bg: #0d101a;
@@ -31,6 +31,45 @@
   --selection: #1f5caf;
   --good: #176345;
   --warning: #794713;
+}
+
+/* The two reading palettes use solid surfaces and distinct canvas, panel and control tones. */
+:root[data-theme='graphite'] {
+  --bg: #181b20;
+  --surface-low: #1e2229;
+  --surface: #252a33;
+  --surface-raised: #303743;
+  --line: #495461;
+  --control-border: #768598;
+  --text: #f1f4f8;
+  --muted: #c2cad5;
+  --accent: #9dccff;
+  --accent-surface: #2c4059;
+  --action: #245eb0;
+  --action-hover: #2c68be;
+  --selection: #245eb0;
+  --good: #95e6b8;
+  --warning: #ffd296;
+  --danger: #ffb8bc;
+}
+
+:root[data-theme='midnight'] {
+  --bg: #101b2c;
+  --surface-low: #17253b;
+  --surface: #1e3049;
+  --surface-raised: #293f5b;
+  --line: #4a6381;
+  --control-border: #7894b5;
+  --text: #f0f6ff;
+  --muted: #c4d3e8;
+  --accent: #8ce0fa;
+  --accent-surface: #23455b;
+  --action: #166482;
+  --action-hover: #176f8c;
+  --selection: #166482;
+  --good: #93ebc0;
+  --warning: #ffd39e;
+  --danger: #ffc0c7;
 }
 
 *, *::before, *::after { box-sizing: border-box; }

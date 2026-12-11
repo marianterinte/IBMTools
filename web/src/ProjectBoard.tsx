@@ -6,11 +6,10 @@ import { GitHubBoard } from './GitHubProjects'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
 import { LinkExistingFeatureDialog } from './FeatureBoardLinks'
 import { Badge, EmptyState, Icon } from './WorkspaceUi'
+import { trackerKey, useTrackerSettings, type TrackerSettings } from './projectTrackerApi'
 
 type Source = { id: string; provider: 'GitHubProjects' | 'AzureDevOpsBoards' | 'Figma'; sourceUrl: string }
 type Sources = { items: Source[]; truncated: boolean }
-type Active = { selectionId: string; version: string; provider: 'GitHubProjects' | 'AzureDevOpsBoards'; sourceUrl: string; boardReadSupported: boolean }
-type Settings = { active: Active | null }
 type BoardRead = { status: 'Connected'; board: Parameters<typeof GitHubBoard>[0]['board'] }
 
 class BoardReadBusy extends Error {}
@@ -39,20 +38,47 @@ async function readBoard(url: string, signal: AbortSignal): Promise<BoardRead> {
   if (response.ok && data?.status === 'Connected' && data.board) return data
   if (response.status === 409 && data?.title === 'Another MCP operation is in progress')
     throw new BoardReadBusy('The board is being checked by another operation. Prism will retry shortly.')
-  if (response.status === 409) throw new Error('The tracker changed or another read is running. Reload settings before trying again.')
+  if (response.status === 409) throw new Error('The tracker changed or another read is running. Open Active tracker and reload settings before trying again.')
   throw new Error(typeof data?.status === 'string' && Object.hasOwn(readErrors, data.status)
     ? readErrors[data.status] : 'The selected board could not be read. Check the provider under Connections.')
 }
 
-/** Provides explicit settings and mounts only the active tracker read. */
+/** Shows the active board without loading saved source choices. */
 export function ProjectBoard({ projectId }: { projectId: string }) {
+  const id = useId()
+  const page = `/projects/${projectId}/features`
+  const settings = useTrackerSettings(projectId)
+  const active = settings.data?.active
+
+  return <section className="panel" aria-labelledby={`${id}-title`}>
+    <div className="panel-heading"><span className="icon-tile"><Icon name="boards" /></span>
+      <div><h2 id={`${id}-title`}>Board</h2></div>
+      {settings.isSuccess && active ? <Badge>{active.provider === 'GitHubProjects' ? 'GitHub Projects' : 'Azure DevOps'}</Badge> : null}
+    </div>
+    {settings.isPending ? <p role="status">Loading the project board…</p> : null}
+    {settings.isError ? <>
+      <p className="notice error" role="alert">{settings.error.message}</p>
+      <div className="button-row"><button type="button" className="button button-secondary" disabled={settings.isFetching}
+        onClick={() => void settings.refetch()}><Icon name="refresh" /> Retry</button></div>
+    </> : null}
+    {settings.isSuccess && !active ? <>
+      <EmptyState icon="boards" title="No active tracker">Choose a source to show work on this board.</EmptyState>
+      <div className="button-row"><Link className="button button-secondary" to={`${page}?view=tracker`}>Set active tracker <Icon name="arrow" /></Link></div>
+    </> : null}
+    {settings.isSuccess && active ? active.boardReadSupported
+      ? <ConnectedBoard key={active.version} projectId={projectId} version={active.version} />
+      : <div className="notice"><p>Azure DevOps board listing is not enabled in Prism. Single work item checks are available in Connections.</p>
+        <a className="button button-secondary" href={active.sourceUrl} target="_blank" rel="noreferrer">Open Azure DevOps</a></div> : null}
+  </section>
+}
+
+/** Lets the operator activate one saved source independently of provider reads. */
+export function ProjectTrackerSettings({ projectId }: { projectId: string }) {
   const id = useId()
   const cache = useQueryClient()
   const project = `/projects/${projectId}`
   const api = `/api/v1${project}`
-  const key = ['project', projectId, 'tracker'] as const
-  const settings = useQuery({ queryKey: key, queryFn: ({ signal }) => configuration<Settings>(`${api}/tracker`, signal),
-    gcTime: 0, retry: false, refetchOnWindowFocus: false })
+  const settings = useTrackerSettings(projectId)
   const sources = useQuery({ queryKey: ['project', projectId, 'source-selections'],
     queryFn: ({ signal }) => configuration<Sources>(`${api}/source-selections`, signal), retry: false })
   const active = settings.data?.active
@@ -62,9 +88,10 @@ export function ProjectBoard({ projectId }: { projectId: string }) {
         body: JSON.stringify({ selectionId, expectedVersion: active?.version ?? null }) })
       if (response.status === 409) throw new Error('The active tracker changed elsewhere. Reload settings and select it again.')
       if (!response.ok) throw new Error('The selected source could not be activated.')
-      return response.json() as Promise<Settings>
+      return response.json() as Promise<TrackerSettings>
     },
     onSuccess: async (result) => {
+      const key = trackerKey(projectId)
       await cache.cancelQueries({ queryKey: key })
       cache.setQueryData(key, result)
     },
@@ -72,6 +99,9 @@ export function ProjectBoard({ projectId }: { projectId: string }) {
   const candidates = sources.data?.items.filter((item) => item.provider === 'GitHubProjects'
     || (item.provider === 'AzureDevOpsBoards' && !new URL(item.sourceUrl).pathname.includes('/_workitems/'))) ?? []
   const activeInOptions = candidates.some((item) => item.id === active?.selectionId)
+  const canChooseTracker = settings.isSuccess && sources.isSuccess && (candidates.length > 0 || Boolean(active))
+  const reloadButton = <button type="button" className="button button-secondary" disabled={settings.isFetching || sources.isFetching || save.isPending}
+    onClick={() => { save.reset(); void settings.refetch(); void sources.refetch() }}>Reload settings</button>
 
   /** Deliberately activates one saved source, or selects none, without changing external state. */
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -81,13 +111,13 @@ export function ProjectBoard({ projectId }: { projectId: string }) {
   }
 
   return <section className="panel" aria-labelledby={`${id}-title`}>
-    <div className="panel-heading"><span className="icon-tile"><Icon name="boards" /></span><div>
-      <h2 id={`${id}-title`}>Project board</h2><p>One active tracker per project.</p>
-    </div><Badge>{active ? (active.provider === 'GitHubProjects' ? 'GitHub Projects' : 'Azure DevOps') : 'No tracker'}</Badge></div>
+    <div className="panel-heading"><span className="icon-tile"><Icon name="plug" /></span><div>
+      <h2 id={`${id}-title`}>Tracker settings</h2><p>One active tracker per project.</p>
+    </div></div>
     <Link className="text-link" to={`${project}/connections?provider=${active?.provider === 'AzureDevOpsBoards' ? 'azure' : 'github'}`}>Manage source links and sign-in <Icon name="arrow" /></Link>
     {settings.isPending || sources.isPending ? <p role="status">Loading tracker settings…</p> : null}
     {settings.isError || sources.isError ? <p className="notice error" role="alert">Could not load project tracker settings or saved source links.</p> : null}
-    {settings.isSuccess && sources.isSuccess && (candidates.length > 0 || active) ? <form key={active?.version ?? 'none'} onSubmit={submit} className="form-divider" aria-label="Set active tracker">
+    {canChooseTracker ? <form key={active?.version ?? 'none'} onSubmit={submit} className="form-divider" aria-label="Set active tracker">
       <div className="form-field"><label htmlFor={`${id}-tracker`}>Active tracker</label>
         <select id={`${id}-tracker`} name="tracker" defaultValue={active?.selectionId ?? ''} disabled={settings.isFetching || save.isPending}>
           <option value="">No active tracker</option>
@@ -96,21 +126,21 @@ export function ProjectBoard({ projectId }: { projectId: string }) {
         </select></div>
       <div className="button-row">
         <button className="button button-primary" type="submit" disabled={settings.isFetching || save.isPending}>{save.isPending ? 'Saving…' : 'Save tracker'}</button>
-        <button type="button" className="button button-secondary" disabled={settings.isFetching || save.isPending} onClick={() => { save.reset(); void settings.refetch(); void sources.refetch() }}>Reload settings</button>
+        {reloadButton}
       </div>
-    </form> : null}
+    </form> : <div className="button-row">{reloadButton}</div>}
     {sources.data?.truncated ? <p className="notice">Only the first 100 saved source links were loaded.</p> : null}
     {save.error ? <p className="notice error" role="alert">{save.error.message}</p> : null}
-    {settings.isSuccess && !active ? <EmptyState icon="boards" title="No active tracker">Save a GitHub Project or Azure DevOps project link in Connections, then choose it here.</EmptyState> : null}
-    {settings.isSuccess && active ? active.boardReadSupported
-      ? <ConnectedBoard key={active.version} projectId={projectId} version={active.version} api={api} />
-      : <p className="notice">Azure DevOps is selected. Board listing is not enabled; single work item checks remain available in Connections.</p> : null}
+    {save.isSuccess ? <p className="notice" role="status">{active ? 'Active tracker saved.' : 'Active tracker cleared.'}</p> : null}
+    {settings.isSuccess && sources.isSuccess && !active && candidates.length === 0
+      ? <EmptyState icon="boards" title="No saved trackers">Save a GitHub Project or Azure DevOps project link in Connections, then choose it here.</EmptyState> : null}
   </section>
 }
 
 /** Refreshes the live board when a local delivery checkpoint changes. */
-function ConnectedBoard({ projectId, version, api }: { projectId: string; version: string; api: string }) {
+function ConnectedBoard({ projectId, version }: { projectId: string; version: string }) {
   const cache = useQueryClient()
+  const api = `/api/v1/projects/${projectId}`
   const seen = useRef<string>(undefined)
   const [review, setReview] = useState<{ action: 'create' | 'link'; id: string; title: string; proof: string }>()
   const board = useQuery({ queryKey: ['project', projectId, 'board', version],
@@ -126,21 +156,23 @@ function ConnectedBoard({ projectId, version, api }: { projectId: string; versio
     seen.current = revision
     if (previous !== undefined) void cache.invalidateQueries({ queryKey: ['project', projectId, 'board', version], exact: true })
   }, [cache, projectId, version, revision])
-  return <div className="form-divider">
-    <div className="button-row"><button type="button" className="button button-secondary" disabled={board.isFetching} onClick={() => void board.refetch()}>
-      <Icon name="refresh" /> {board.isFetching ? 'Reading GitHub…' : 'Refresh board'}
-    </button></div>
-    {board.isPending ? <p role="status">Loading the active GitHub board…</p> : null}
+  return <div className="project-board-content">
+    <div className="button-row project-board-toolbar">
+      <button type="button" className="button button-secondary" disabled={board.isFetching} onClick={() => void board.refetch()}>
+        <Icon name="refresh" /> Refresh board
+      </button>
+      {board.isFetching ? <p className="secondary" role="status">{board.data ? 'Refreshing the GitHub board…' : 'Loading the active GitHub board…'}</p>
+        : board.isSuccess ? <p className="secondary">Read at {new Date(board.dataUpdatedAt).toLocaleTimeString()}.</p> : null}
+    </div>
     {board.isError ? <p role="alert" className="notice error">{board.error.message}</p> : null}
-    {board.data && (!board.isError || board.error instanceof BoardReadBusy) ? <>
-      <p className="secondary">Read at {new Date(board.dataUpdatedAt).toLocaleTimeString()}. Refreshes when Prism delivery changes the board.</p>
-      <GitHubBoard board={board.data.board} renderCardActions={(card) => card.linkedFeatureId
-        ? <div className="button-row"><Link className="text-link" to={`/projects/${projectId}/features/${card.linkedFeatureId}`}>Open linked feature <Icon name="arrow" /></Link></div>
+    {board.data && (!board.isError || board.error instanceof BoardReadBusy) ? (
+      <GitHubBoard board={board.data.board} featurePath={`/projects/${projectId}/features`} renderCardActions={(card) => card.linkedFeatureId
+        ? card.url ? <div className="button-row board-card-actions"><a className="button button-secondary" href={card.url} target="_blank" rel="noreferrer">Open in GitHub <Icon name="arrow" /></a></div> : null
         : card.linkProof && !board.isFetching ? <div className="button-row board-card-actions">
-          <button className="button button-secondary" type="button" aria-haspopup="dialog" onClick={() => setReview({ action: 'link', id: card.id, title: card.title, proof: card.linkProof! })}>Link to feature</button>
-          <button className="button button-secondary" type="button" aria-haspopup="dialog" onClick={() => setReview({ action: 'create', id: card.id, title: card.title, proof: card.linkProof! })}>Create feature</button>
+          <button className="button button-secondary" type="button" aria-haspopup="dialog" onClick={() => setReview({ action: 'link', id: card.id, title: card.title, proof: card.linkProof! })}>Link existing feature</button>
+          <button className="button button-secondary" type="button" aria-haspopup="dialog" onClick={() => setReview({ action: 'create', id: card.id, title: card.title, proof: card.linkProof! })}>Add Prism details</button>
         </div> : null} />
-    </> : null}
+    ) : null}
     {review?.action === 'link' ? <LinkExistingFeatureDialog projectId={projectId} title={review.title} proof={review.proof} onDismiss={() => setReview(undefined)} /> : null}
     {review?.action === 'create' ? <FeatureCreateDialog projectId={projectId} boardProof={review.proof}
       draft={{ key: `github-card-${review.id}`, name: review.title.slice(0, 160), description: '' }} onDismiss={() => setReview(undefined)} /> : null}

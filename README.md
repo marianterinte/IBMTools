@@ -8,7 +8,7 @@ For the proposed DishRating feature-delivery wizard and centralized feature work
 
 Open [https://localhost:5081](https://localhost:5081) after starting the packaged app. When PostgreSQL is ready, the project workspace opens directly, with no local login, pairing or session. Only use this on a trusted, single-operator workstation: loopback HTTPS, Host and browser Origin restrictions do not isolate local users or processes. Provider authorization is separate.
 
-Local projects, features, versioned decision memory, source links and scoped sync history are persisted. [MCP settings](Documentation/local-mcp-settings.md) covers profiles, OAuth setup and read-only checks. A live GitHub Projects read has been verified separately from the Azure DevOps and Figma remote MCP gates. [AI settings](Documentation/local-ai-settings.md) covers Ask Prism, provider previews and the separate DishRating implementation wizard. The wizard uses the dedicated .NET + React runner and requires review of the tested diff before publication. Use the sun/moon button in the top bar to switch themes. The [local OpenAPI document](https://localhost:5081/api/openapi/v1.json) describes the current endpoints.
+Local projects, features, versioned decision memory, source links and scoped sync history are persisted. [MCP settings](Documentation/local-mcp-settings.md) covers profiles, OAuth setup and read-only checks. A live GitHub Projects read has been verified separately from the Azure DevOps and Figma remote MCP gates. [AI settings](Documentation/local-ai-settings.md) covers Ask Prism, provider previews and the separate DishRating implementation wizard. The wizard uses the dedicated .NET + React runner and requires review of the tested diff before publication. Use **Change theme** in the top bar to choose Graphite, Midnight Blue, Dark Violet, or Light. The [local OpenAPI document](https://localhost:5081/api/openapi/v1.json) describes the current endpoints.
 
 [Feature Explorer / Board](Documentation/local-project-board.md) separates the local Feature/User Story registry from the active tracker. Explorer and chat use the same paginated local search. The active GitHub board loads read-only when opened; Azure DevOps board listing and automatic import or publication are not enabled. [Shared credentials and GitHub synchronization](Documentation/shared-credentials-and-github-sync.md) describes the future design, not enabled capabilities.
 
@@ -17,6 +17,8 @@ Local projects, features, versioned decision memory, source links and scoped syn
 **Workspace UI verification:** On the packaged HTTPS app, a Chrome smoke walkthrough created a project and feature, searched by feature key, drafted and explicitly approved a local decision, and reopened that decision in the context rail after reload. It also checked provider and sync history empty/availability states and the responsive layout from 320 to 1440 pixels, with no browser errors or third-party requests. These are local verification results, not provider or integrated release evidence.
 
 ## Build and run on Windows
+
+To start the local DishRating stack from Prism, see [DishRating app preview](Documentation/local-app-preview.md).
 
 Use .NET SDK 10.0.404 and Node.js 24.22.3. Install the pinned versions or prepend the corresponding toolchain directories to PATH. From the repository root in PowerShell:
 

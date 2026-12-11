@@ -28,6 +28,18 @@
   --chat-prism-link: #164d88;
 }
 
+:root:is([data-theme='graphite'], [data-theme='midnight']) .chat-thread {
+  --chat-user-surface: var(--surface-raised);
+  --chat-user-border: var(--control-border);
+  --chat-user-name: var(--text);
+  --chat-user-avatar: var(--surface-low);
+  --chat-prism-surface: var(--accent-surface);
+  --chat-prism-border: var(--control-border);
+  --chat-prism-name: var(--accent);
+  --chat-prism-avatar: var(--surface-low);
+  --chat-prism-link: var(--accent);
+}
+
 .chat-history {
   max-height: 55dvh;
   padding: clamp(12px, 1.7vw, 22px);

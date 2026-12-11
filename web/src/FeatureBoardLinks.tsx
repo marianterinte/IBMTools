@@ -77,8 +77,9 @@ export function FeatureBoardLinks({ projectId, featureId }: { projectId: string;
     {links.data?.items.length === 0 ? <p>No board cards linked.</p> : null}
     {links.data?.items.length ? <ul className="compact-list saved-source-links">
       {links.data.items.map((link) => <li key={link.id}>
-        {link.sourceUrl ? <a className="text-link" href={link.sourceUrl} target="_blank" rel="noopener noreferrer">{link.title}</a> : <strong className="record-text">{link.title}</strong>}
+        <strong className="record-text">{link.title}</strong>
         <small>Card {link.itemId} · observed {new Date(link.observedAt).toLocaleString()}</small>
+        {link.sourceUrl ? <a className="button button-secondary" href={link.sourceUrl} target="_blank" rel="noopener noreferrer">Open source <Icon name="arrow" /></a> : null}
         <button className="button button-secondary" type="button" disabled={remove.isPending} aria-label={`Unlink ${link.title}`}
           onClick={() => { if (window.confirm('Remove the local link? The remote card and local feature will not change.')) remove.mutate(link.id) }}>Unlink</button>
       </li>)}

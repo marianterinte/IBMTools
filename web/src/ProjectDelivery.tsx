@@ -37,7 +37,7 @@ export function ProjectDelivery({ project }: { project: DeliveryProject }) {
   return <>
     <PageIntro eyebrow="Project / Settings" title="Delivery settings" description="Choose the stack for work item planning and the repository for manual GitHub handoff." />
     <WorkspaceColumns context={<ContextCard title="Board and repository" icon="info">
-      <p>The active board is selected separately in Features. Saving a repository here does not authorize reading or editing code.</p>
+      <p>Select the active board in Features → Active tracker. Saving a repository here does not authorize reading or editing code.</p>
       <Link className="text-link" to={`/projects/${project.id}/features?view=board`}>Open project board</Link>
     </ContextCard>}>
       <form className="panel" onSubmit={event => { event.preventDefault(); save.mutate() }} aria-label="Project delivery settings">

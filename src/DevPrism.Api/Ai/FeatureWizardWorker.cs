@@ -101,6 +101,7 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
         var target = ReadWizardSnapshot(job);
         if (!await WizardTargetCurrent(job.ProjectId, target, db, ct) || profiles.Find(IbmProfiles.CodingAgents) is not { } profile)
             return new(new("ContextChanged", "The project, tracker, decisions or model changed. Review a fresh plan."));
+        if (!await runner.IsFeatureRunnerReady(ct)) return new(new("RunnerUnavailable", DotNetReactBootstrap.StartRunner));
         var proposal = JsonSerializer.Deserialize<OpenCodeModelProbe.PlanningProposal>(job.ApprovedPlan!)!;
         var tracker = await ProjectTrackerEndpoints.LoadActive(job.ProjectId, db, ct);
         if (target.TrackDuringExecution && tracker?.Version == target.TrackerVersion && TryWizardBoard(tracker, out var board))

@@ -104,6 +104,19 @@ internal sealed partial class DotNetReactBootstrap
     /// <summary>Identifies the repository authorized to use the main-based feature workflow.</summary>
     internal bool IsFeatureConfigured(Guid projectId, string repository) => Target(projectId, repository, feature: true) is not null;
 
+    internal const string StartRunner = "Start the rootless Podman machine on the Prism host, then retry this feature. GitHub authorization is not the cause.";
+
+    /// <summary>Checks the local runner before a job spends model tokens or creates a tracking task.</summary>
+    internal async Task<bool> IsFeatureRunnerReady(CancellationToken ct)
+    {
+        if (!ValidImageId(configuration["Bootstrap:NodeImage"]) || configuration["Bootstrap:PodmanPath"] is not { } podman
+            || !Path.IsPathFullyQualified(podman) || !File.Exists(podman)) return false;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(8));
+        try { return await Invoke(podman, ["info", "--format", "{{.Host.Security.Rootless}}"], null, deadline.Token) is { Exit: 0, Output: "true" }; }
+        catch (Exception error) when (!ct.IsCancellationRequested && error is (OperationCanceledException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception)) { return false; }
+    }
+
     internal const string MainMoved = "GitHub's main branch has advanced. Draft the request again to review a plan based on the current main.";
 
     /// <summary>Returns the exact local change for review rather than the runner's diff summary.</summary>
@@ -136,9 +149,8 @@ internal sealed partial class DotNetReactBootstrap
         // Only the provisioned stack is supported. Do not execute changed build scripts or dependency manifests.
         foreach (var path in new[] { "api/DishRating.Api.csproj", "web/package.json", "web/package-lock.json", "web/vite.config.js", "web/src/dishes.test.js" })
             if (files[path] != template[path]) return new(new("UnsupportedBase", $"The offline verification profile does not match {path}."));
-        if (!ValidImageId(configuration["Bootstrap:NodeImage"]) || configuration["Bootstrap:PodmanPath"] is not { } podman
-            || !Path.IsPathFullyQualified(podman) || !File.Exists(podman))
-            return new(new("RunnerUnavailable", "The offline .NET + React verification profile is unavailable."));
+        if (!await IsFeatureRunnerReady(ct)) return new(new("RunnerUnavailable", StartRunner));
+        var podman = configuration["Bootstrap:PodmanPath"]!;
         Dictionary<string, string>? edit = null;
         var existing = await Run(target.Git, ["-C", target.Directory, "rev-parse", "--verify", "refs/heads/" + FeatureBranch(version, branchIdentityTitle ?? proposal.Title)], null, ct);
         if (existing.Exit == 0 && GitHubRepoReader.ValidCommit(existing.Output))
@@ -167,8 +179,6 @@ internal sealed partial class DotNetReactBootstrap
         if (edit.Count == 0 || edit.All(file => files[file.Key] == file.Value))
             return new(new("NoImplementation", "The model did not change any source files."));
         foreach (var (path, text) in edit) files[path] = text;
-        if (await Invoke(podman, ["info", "--format", "{{.Host.Security.Rootless}}"], null, ct) is not { Exit: 0, Output: "true" })
-            return new(new("RunnerUnavailable", "Rootless Podman is unavailable."));
         var delete = proposal.Title.Contains("Delete Dish", StringComparison.OrdinalIgnoreCase)
             || proposal.AcceptanceCriteria.Any(criterion => criterion.Contains("DELETE /api/dishes", StringComparison.OrdinalIgnoreCase));
         var creates = proposal.Title.StartsWith("New Dish", StringComparison.OrdinalIgnoreCase);

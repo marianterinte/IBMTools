@@ -79,8 +79,10 @@ internal static partial class ProjectChatEndpoints
             var earlierProposal = await aiTurns.Where(row => EF.Functions.JsonContains(row.ReplyJson, """{"PlanningKind":"proposal"}"""))
                 .OrderByDescending(row => row.Position).FirstOrDefaultAsync(ct);
             var previousPlan = earlierProposal is null ? null : ToTurn(earlierProposal).Reply.Plan;
-            if (previousPlan is not null && await db.ChatPlanReceipts.AsNoTracking().AnyAsync(
-                row => row.ProjectId == projectId && row.SessionId == sessionId && row.PlanId == previousPlan.Id, ct)) previousPlan = null;
+            if (previousPlan is not null && (await db.ChatPlanReceipts.AsNoTracking().AnyAsync(
+                row => row.ProjectId == projectId && row.SessionId == sessionId && row.PlanId == previousPlan.Id, ct)
+                || await db.FeatureDeliveryPlans.AsNoTracking().AnyAsync(row => row.ProjectId == projectId
+                    && row.Id == previousPlan.Version && row.FeatureId != null, ct))) previousPlan = null;
             var lastMessage = exchanges.LastOrDefault()?.User;
             var context = await ReadPlanningContext(projectId, db, previousPlan?.Proposal.Title ?? lastMessage, text, ct);
             if (previousPlan is not null && exchanges.Length > 0)
@@ -95,8 +97,9 @@ internal static partial class ProjectChatEndpoints
                     $"Backend: {stack.BackendStack ?? "not configured"}. Frontend: {stack.FrontendStack ?? "not configured"}.")];
             var result = await probe.Plan(profile, expectedModel, text, exchanges, [.. context.Facts, .. stackFacts, .. external.Facts], ct);
             if (result is not { State: TestState.Succeeded, Answer: { } answer, ModelId: { } model }) return PlanningProblem(result.State);
+            var design = input.Sources?.RepoCode is null ? await ResolveDesignTarget(projectId, db, ct) : null;
             var plan = answer.Proposal is { } proposal ? new PlanRevision(previousPlan?.Id ?? input.RequestId, input.RequestId,
-                proposal, context.Sources, PlaybookVersion, stack.Version, external.CodingTarget, FeatureBase: external.FeatureBase) : null;
+                proposal, context.Sources, PlaybookVersion, stack.Version, external.CodingTarget, FeatureBase: external.FeatureBase, Design: design) : null;
             var reply = new Reply("IbmPlanning", [], false, null, new(model, result.ElapsedMs, result.InputTokens, result.OutputTokens),
                 Guidance: answer.Message, Plan: plan, PlanningKind: answer.Kind, Context: context.Sources, ContextLimited: context.Limited,
                 Sources: external.References, SourceRequest: input.Sources);
@@ -219,7 +222,8 @@ internal static partial class ProjectChatEndpoints
                 var latest = await db.ChatTurns.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId
                     && row.SessionId == sessionId && row.Position == session.TurnCount, ct);
                 if (latest?.Id != version || latest.Intent != PlanIntent || ToTurn(latest).Reply.Plan is not { } plan
-                    || plan.PlaybookVersion != PlaybookVersion) return Conflict("The plan is no longer current. Review the latest proposal.");
+                     || plan.PlaybookVersion != PlaybookVersion) return Conflict("The plan is no longer current. Review the latest proposal.");
+                 if (plan.Design is not null) return Conflict("Accept the feature brief using its design action. Use the Features wizard for implementation.");
                 if (plan.ProjectVersion is long projectVersion && !await db.Projects.AnyAsync(row => row.Id == projectId && row.Version == projectVersion, ct))
                     return Conflict("Project delivery settings changed. Draft a new plan before executing.");
                 if (await db.ChatPlanReceipts.AsNoTracking().AnyAsync(row => row.ProjectId == projectId
@@ -281,7 +285,7 @@ internal static partial class ProjectChatEndpoints
     internal sealed record PlanningSource(string Kind, Guid Id, Guid FeatureId, string Label, long Revision);
     private sealed record PlanningContext(PlanningSource[] Sources, PlanningFact[] Facts, bool Limited = false);
     internal sealed record PlanRevision(Guid Id, Guid Version, PlanningProposal Proposal, PlanningSource[] Sources, string PlaybookVersion,
-        long? ProjectVersion = null, RepoCodeSelection? CodingTarget = null, string? RunProfile = null, RepoCodeSelection? FeatureBase = null);
+        long? ProjectVersion = null, RepoCodeSelection? CodingTarget = null, string? RunProfile = null, RepoCodeSelection? FeatureBase = null, DesignTarget? Design = null);
     internal sealed record ExecutePlanInput(bool Approved);
     internal sealed record PlanReceipt(Guid PlanId, Guid Version, Guid FeatureId, string FeatureName, DateTimeOffset CreatedAt);
     private sealed class ContextLimitException : Exception;

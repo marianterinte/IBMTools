@@ -193,7 +193,7 @@ function GitHubProjectPicker({ projects, loading }: { projects?: ProjectOption[]
 }
 
 /** Renders a read-only Projects snapshot in Connections or Feature Explorer. */
-export function GitHubBoard({ board, renderCardActions }: { board: Board; renderCardActions?: (card: Card) => ReactNode }) {
+export function GitHubBoard({ board, renderCardActions, featurePath }: { board: Board; renderCardActions?: (card: Card) => ReactNode; featurePath?: string }) {
   const heading = useId()
   const columns = new Map<string | null, Card[]>(board.statuses.map((status) => [status, []]))
   for (const card of board.items) {
@@ -214,7 +214,8 @@ export function GitHubBoard({ board, renderCardActions }: { board: Board; render
           <h4>{status ?? 'No status'} <span>{items.length}</span></h4>
           {items.length ? <ul className="compact-list">
             {items.map((item) => <li key={item.id}>
-              {item.url ? <a className="text-link" href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a> : <strong>{item.title}</strong>}
+              {featurePath && item.linkedFeatureId ? <Link className="text-link" to={`${featurePath}/${item.linkedFeatureId}`}>{item.title}</Link>
+                : item.url ? <a className="text-link" href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a> : <strong>{item.title}</strong>}
               {item.detailsUnavailable ? <small>GitHub did not expose item details.</small> : null}
               {renderCardActions?.(item)}
             </li>)}

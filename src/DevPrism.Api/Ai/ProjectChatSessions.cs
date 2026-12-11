@@ -27,6 +27,10 @@ internal static partial class ProjectChatEndpoints
         sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/execute", ExecutePlan)
             .Produces<PlanReceipt>(201).Produces<PlanReceipt>().Produces(404)
             .ProducesValidationProblem().ProducesProblem(409).ProducesProblem(503);
+        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/publish-design", PublishFeatureDesign)
+            .Produces<WizardDelivery>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        sessions.MapGet("/{sessionId:guid}/plans/{version:guid}/publish-design", ReadFeatureDesign)
+            .Produces<WizardDelivery>().Produces(404).ProducesProblem(503);
         sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/coding-pilot", RunCodingPilot)
             .Produces<RatingCodingPilot.Result>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
         sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/coding-pilot/branch", CreatePilotBranch)
@@ -107,7 +111,7 @@ internal static partial class ProjectChatEndpoints
             if (text is not { Length: > 0 and <= 2200 } || text.Contains('\0')) return Invalid("text", "Enter a message of at most 2200 characters.");
             if (input.Intent is PlanIntent or ConversationIntent)
             {
-                if (IsBootstrapRequest(text))
+                if (input.Intent == PlanIntent && input.Sources?.RepoCode is not null && IsBootstrapRequest(text))
                     return await DraftBootstrap(projectId, sessionId, input with { Intent = PlanIntent }, text, db, bootstrap, clock, ct);
                 if (input.AllowIbm != true) return Invalid("allowIbm", "Enable IBM AI for this conversation before sending context.");
                 if (input.ExpectedModel is not { Length: > 0 and <= 160 } model)

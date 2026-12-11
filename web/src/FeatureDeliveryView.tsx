@@ -70,6 +70,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
   const ready = (['ReadyToPublish', 'PublishPartial', 'PublishUnknown'].includes(delivery.state)
     || (delivery.state === 'Published' && delivery.boardStatus !== 'Done')) && evidence?.diff && evidence.run.commit
   const checksPassed = evidence?.run.status === 'Passed'
+  const canRetry = delivery.state === 'Blocked' && ['RunnerUnavailable', 'BaseUnavailable', 'RunnerFailed', 'NoImplementation', 'ChecksFailed'].includes(evidence?.run.status ?? '')
   const canSyncBoard = pull && ['Published', 'PublishPartial', 'PublishUnknown'].includes(delivery.state)
   const implementing = implementationStages.includes(delivery.state)
   const publishing = publicationStages.includes(delivery.state)
@@ -87,7 +88,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
     {implementing ? <FeatureActivity title={status[delivery.state]} detail="Prism records each stage as it starts. You can leave this page and come back."
       steps={implementationSteps} current={implementationStep[delivery.state] ?? 0} /> : null}
     {publishing || publish.isPending ? <FeatureActivity title={publishTitle} detail={publishDetail} steps={pendingSteps} current={pendingStep} /> : null}
-    {evidence ? <p>{evidence.run.message}</p> : null}
+    {evidence && !implementing ? <p>{evidence.run.message}</p> : null}
     {publication ? <p className={['PublishPartial', 'PublishUnknown'].includes(delivery.state) ? 'notice' : undefined}>{publication.message}</p> : null}
     <div className="delivery-artifacts">
       <article className="delivery-artifact"><strong>Code</strong><p>{evidence?.run.branch ? <code>{evidence.run.branch}</code> : 'Branch not created yet'}</p>
@@ -97,7 +98,9 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
         {publication?.issueUrl && delivery.board ? <FeatureBoardStatus key={`${publication.issueUrl}:${delivery.boardStatus ?? ''}`}
           projectId={projectId} featureId={featureId} lastColumn={delivery.boardStatus} /> : <p>Board: not confirmed</p>}
         {publication?.issueUrl ? <a href={publication.issueUrl} target="_blank" rel="noreferrer">Open issue in GitHub</a> : null}</article>
-      <article className="delivery-artifact"><strong>Pull request</strong><p>{publication?.pullRequest ? `PR #${publication.pullRequest.number} · ${publication.pullRequest.merged ? 'Merged' : 'Open at last verification'}` : 'PR not confirmed'}</p>
+      <article className="delivery-artifact"><strong>Pull request</strong><p>{publication?.pullRequest ? `PR #${publication.pullRequest.number} · ${publication.pullRequest.merged ? 'Merged' : 'Open at last verification'}`
+        : delivery.state === 'Blocked' ? 'Not attempted · implementation blocked'
+          : ['PublishPartial', 'PublishUnknown'].includes(delivery.state) ? 'PR not confirmed' : 'Opens after you publish the tested changes'}</p>
         {publication?.pullRequest ? <a href={publication.pullRequest.url} target="_blank" rel="noreferrer">Open PR in GitHub</a> : null}</article>
     </div>
     {publication?.issueUrl ? <FeatureIssue projectId={projectId} featureId={featureId} /> : null}
@@ -107,8 +110,9 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
     {changes?.map((change, index) => <details className="form-divider" key={index}><summary>{change.split('\n')[0]?.split(' b/').at(-1) ?? 'Changes'}</summary>
       <pre className="delivery-diff" tabIndex={0}>{change.split('\n').map((line, i) => <span key={i} className={line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : undefined}>{line || ' '}</span>)}</pre></details>)}
     <div className="button-row form-divider">
-      {delivery.state === 'Interrupted' ? <button type="button" className="button button-primary" disabled={resume.isPending}
-        onClick={() => resume.mutate()}>{resume.isPending ? 'Resuming…' : 'Resume implementation'}</button> : null}
+      {delivery.state === 'Interrupted' || canRetry ? <button type="button" className="button button-primary" disabled={resume.isPending}
+        onClick={() => resume.mutate()}>{resume.isPending ? 'Starting…' : canRetry ? 'Retry implementation' : 'Resume implementation'}</button> : null}
+      {publication?.status === 'BoardPermissionRequired' ? <Link to={`/projects/${projectId}/connections?provider=github`}>Authorize board writing</Link> : null}
       {ready && !pull ? <button type="button" className="button button-primary" disabled={active || review.isPending || merge.isPending} onClick={() => { publish.reset(); setConfirm('publish') }}>
         {delivery.state === 'ReadyToPublish' ? 'Review changes and publish' : 'Retry publishing'}</button> : null}
       {canSyncBoard ? <button type="button" className="button button-secondary" disabled={active || review.isPending || merge.isPending}

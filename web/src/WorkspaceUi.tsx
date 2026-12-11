@@ -22,6 +22,7 @@ const icons = {
   chat: 'M4 4h16v13H9l-5 4V4Zm4 5h8m-8 4h6',
   send: 'm21 3-7 18-3.5-7.5L3 10 21 3ZM21 3l-10.5 10.5',
   chevron: 'm9 18 6-6-6-6',
+  play: 'M7 4v16l13-8L7 4Z',
 } as const
 
 type IconName = keyof typeof icons
@@ -34,6 +35,7 @@ export type WorkspaceHealth = { label: string; tone: 'good' | 'warning' | 'neutr
 
 const sections = [
   ['features', 'Features', 'layers'],
+  ['preview', 'App preview', 'play'],
   ['chat', 'Ask Prism', 'chat'],
   ['delivery', 'Delivery settings', 'boards'],
   ['connections', 'Connections', 'plug'],

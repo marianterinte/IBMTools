@@ -1,11 +1,22 @@
-import { useSyncExternalStore } from 'react'
+// Spec: 03_UI_UX_SPEC. A browser-local palette preference shared across the workspace.
+import { useId, useRef, useSyncExternalStore } from 'react'
 
-type Theme = 'dark' | 'light'
+const themes = [
+  { id: 'graphite', name: 'Graphite', description: 'Charcoal and blue' },
+  { id: 'midnight', name: 'Midnight Blue', description: 'Navy and sky blue' },
+  { id: 'dark', name: 'Dark Violet', description: 'Original dark theme' },
+  { id: 'light', name: 'Light', description: 'White and blue' },
+] as const
+
+type Theme = typeof themes[number]['id']
 const storageKey = 'dev-prism-theme'
 const changes = new EventTarget()
 
 function initialTheme(): Theme {
-  try { return localStorage.getItem(storageKey) === 'light' ? 'light' : 'dark' }
+  try {
+    const stored = localStorage.getItem(storageKey)
+    return themes.find(option => option.id === stored)?.id ?? 'dark'
+  }
   catch { return 'dark' }
 }
 
@@ -25,13 +36,21 @@ function setTheme(next: Theme) {
 }
 
 export function ThemeToggle() {
-  const light = useSyncExternalStore(subscribe, () => theme) === 'light'
-  return <button type="button" className="icon-button theme-toggle" aria-label="Light theme" aria-pressed={light}
-    title={light ? 'Switch to dark theme' : 'Switch to light theme'} onClick={() => setTheme(light ? 'dark' : 'light')}>
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
-      {light
-        ? <path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z" />
-        : <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5m-2 7a5 5 0 1 1-10 0 5 5 0 0 1 10 0Z" />}
-    </svg>
-  </button>
+  const current = useSyncExternalStore(subscribe, () => theme)
+  const pickerId = useId()
+  const currentId = useId()
+  const picker = useRef<HTMLDivElement>(null)
+
+  return <>
+    <button className="theme-trigger" type="button" popoverTarget={pickerId} aria-describedby={currentId}>Change theme</button>
+    <span id={currentId} className="visually-hidden" role="status">Current theme: {themes.find(option => option.id === current)?.name}</span>
+    <div className="theme-picker" id={pickerId} popover="auto" ref={picker} role="group" aria-label="Theme options">
+      {themes.map(option => <button key={option.id} type="button" className="theme-option" aria-pressed={option.id === current}
+        onClick={() => { setTheme(option.id); picker.current?.hidePopover() }}>
+        <span className="theme-swatch" data-preview-theme={option.id} aria-hidden="true" />
+        <span><strong>{option.name}</strong><small>{option.description}</small></span>
+        {option.id === current ? <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m5 12 4 4L19 6" /></svg> : null}
+      </button>)}
+    </div>
+  </>
 }

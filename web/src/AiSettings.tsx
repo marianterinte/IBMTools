@@ -16,7 +16,7 @@ const readinessMessages = {
   ContractUnverified: 'Model testing is currently supported only for IBM Coding Agents keys issued for OpenCode.',
   StorageUnreadable: 'Replace or remove the unreadable local key before testing.',
   KeyRequired: 'Save the OpenCode API key before testing.',
-  ModelRequired: 'Save the exact Model ID approved for this OpenCode registration before testing.',
+  ModelRequired: 'Select a model approved for this OpenCode registration and save it before testing.',
   Ready: 'Tests the saved OpenCode profile with a fixed synthetic prompt. No project data is sent. Run only if your organization allows direct API calls.',
 } as const
 const testMessages: Record<string, string> = {
@@ -40,6 +40,8 @@ const testMessages: Record<string, string> = {
 const profilesUrl = '/api/v1/ai/profiles'
 const profilesKey = ['ibm-ai-profiles'] as const
 const agents = [['cline', 'Cline'], ['opencode', 'OpenCode'], ['codex', 'Codex'], ['ica-edge', 'ICA Edge'], ['claude-code', 'Claude Code']]
+// These are selectable IDs, not a live catalog or a guarantee of access for the saved key.
+const modelOptions: readonly string[] = ['gpt-5.1', 'gpt-5.6-terra', 'gpt-6-luna', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6.2-sol']
 
 /** Loads only redacted IBM profile metadata. */
 async function requestProfiles(signal: AbortSignal): Promise<Profile[]> {
@@ -79,6 +81,8 @@ function ProfilePanel({ profile }: { profile: Profile }) {
   const busy = pending || testing
   const coding = profile.id === 'coding-agents'
   const openCode = coding && client === 'opencode'
+  const useModelPicker = !coding || openCode
+  const savedModel = profile.client === (client || null) ? profile.modelId : null
   const hasSavedKeyForClient = profile.keyStored && profile.client === (client || null)
   const needsKey = !hasSavedKeyForClient || editingKey
   const title = coding ? 'IBM Coding Agents' : 'IBM Consulting Advantage (ICA)'
@@ -184,8 +188,19 @@ function ProfilePanel({ profile }: { profile: Profile }) {
         </div>}
       </div>
       <div className="form-field"><label htmlFor={`${id}-model`}>Model ID{openCode ? null : <span> (optional)</span>}</label>
-        <input id={`${id}-model`} name="modelId" value={model} maxLength={160} spellCheck={false} disabled={busy}
-          required={openCode} placeholder={openCode ? 'Enter an approved Model ID' : undefined} onChange={(event) => setModel(event.target.value)} />
+        {useModelPicker ? <>
+          <select id={`${id}-model`} name="modelId" value={model} required={openCode} disabled={busy} aria-describedby={`${id}-model-hint`}
+            onChange={(event) => { setModel(event.target.value); setNotice(undefined) }}>
+            <option value="" disabled={openCode}>{openCode ? 'Select a model' : 'No model selected'}</option>
+            {modelOptions.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}
+            {savedModel && !modelOptions.includes(savedModel)
+              ? <option value={savedModel}>{savedModel} (previously saved)</option> : null}
+          </select>
+          <small className="secondary" id={`${id}-model-hint`}>{openCode
+            ? 'Save your selection, then use Test model to check access with your key.'
+            : 'The selected ICA model ID is saved locally. Live model testing is unavailable for this profile.'}</small>
+        </> : <input id={`${id}-model`} name="modelId" value={model} maxLength={160} spellCheck={false} disabled={busy}
+          onChange={(event) => setModel(event.target.value)} />}
       </div>
       <div className="form-actions ai-actions">
         <button type="submit" className="button button-primary" disabled={busy}>{pending ? 'Updating…' : 'Save profile'}</button>
@@ -195,7 +210,7 @@ function ProfilePanel({ profile }: { profile: Profile }) {
       </div>
     </form> : <p className="notice">Editing requires Windows current-user storage.</p>}
     <p id={`${id}-test`} className="notice">{!coding ? icaUnavailable : openCode && profile.client !== 'opencode'
-      ? 'Enter your OpenCode key and approved Model ID, then save the profile before testing.'
+      ? 'Enter your OpenCode key and select an approved model, then save the profile before testing.'
       : readinessMessages[profile.testStatus]}</p>
     {notice ? <p className={notice.error ? 'notice error' : 'notice'} role={notice.error ? 'alert' : 'status'}>{notice.text}</p> : null}
   </section>

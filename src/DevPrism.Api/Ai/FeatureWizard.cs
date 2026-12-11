@@ -29,6 +29,8 @@ internal static partial class ProjectChatEndpoints
         project.MapGet("/feature-plans/availability", WizardAvailability).Produces<WizardCapability>().Produces(404).ProducesProblem(503);
         project.MapPost("/feature-plans", DraftWizardPlan).Produces<WizardDraft>().ProducesValidationProblem().Produces(404)
             .ProducesProblem(409).ProducesProblem(422).ProducesProblem(429).ProducesProblem(502).ProducesProblem(503).ProducesProblem(504);
+        project.MapPost("/features/{featureId:guid}/implementation-plan", DraftFromBrief).Produces<WizardDraft>()
+            .Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapPost("/feature-plans/{planId:guid}/execute", QueueWizardPlan).Produces<WizardAccepted>(202)
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapGet("/features/{featureId:guid}/delivery", ReadWizardDelivery).Produces<WizardDelivery>().Produces(404).ProducesProblem(503);
@@ -103,7 +105,7 @@ internal static partial class ProjectChatEndpoints
 
     /// <summary>Saves one exact edited plan and durably schedules isolated implementation.</summary>
     private static Task<IResult> QueueWizardPlan(Guid projectId, Guid planId, WizardExecute input, DevPrismDbContext db,
-        IConfiguration configuration, GitHubRepoReader reader, IbmProfiles profiles, TimeProvider clock, CancellationToken ct) =>
+        IConfiguration configuration, GitHubRepoReader reader, DotNetReactBootstrap runner, IbmProfiles profiles, TimeProvider clock, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
             if (!input.Approved || input.Proposal is null) return Invalid("approved", "Review and approve the plan before executing.");
@@ -112,6 +114,9 @@ internal static partial class ProjectChatEndpoints
             var approved = JsonSerializer.Serialize(input.Proposal);
             if (row.FeatureId is { } existing) return SameApproval(row.ApprovedPlan, approved) ? AcceptedWizard(projectId, existing) : Conflict("A different version of this plan already ran.");
             var target = ReadWizardSnapshot(row);
+            if (row.State == "Adopted" && target.BriefFeatureId is { } adopted)
+                return SameApproval(row.ApprovedPlan, approved) ? AcceptedWizard(projectId, adopted) : Conflict("A different version of this plan already ran.");
+            if (row.State != "Draft") return Conflict("This proposal cannot be executed here.");
             if (clock.GetUtcNow() - row.UpdatedAt > TimeSpan.FromMinutes(30)) return Conflict("This plan expired. Use Review plan to refresh it.");
             var profile = profiles.Find(IbmProfiles.CodingAgents);
             if (profile is null) return Conflict("The IBM model is no longer available.");
@@ -119,6 +124,9 @@ internal static partial class ProjectChatEndpoints
             if (credential is null || credential.ModelId != target.Model) return Conflict("The IBM profile changed. Refresh the plan.");
             if (!ValidProposal(input.Proposal, credential.ApiKey)) return Invalid("proposal", "Check the title, description and acceptance criteria for missing or invalid text.");
             if (WizardPlanStructureChanged(input.Proposal, target.Proposal)) return Invalid("proposal", "Only the reviewed title, description, criteria and assumptions may be edited.");
+            if (target.BriefFeatureId is not null && approved != JsonSerializer.Serialize(target.Proposal))
+                return Conflict("Implementation must use the accepted brief linked to the existing issue.");
+            if (!await runner.IsFeatureRunnerReady(ct)) return Results.Problem(statusCode: 503, title: DotNetReactBootstrap.StartRunner);
             var main = await reader.CheckMain(target.Repo, ct);
             if (main.Status != "Ready") return Conflict($"GitHub main could not be verified ({main.Status}).");
             if (main.Commit != target.Base) return Conflict(DotNetReactBootstrap.MainMoved);
@@ -129,7 +137,24 @@ internal static partial class ProjectChatEndpoints
             await db.Entry(row).ReloadAsync(ct);
             if (db.Entry(row).State == EntityState.Detached) return Results.NotFound();
             if (row.FeatureId is { } concurrent) return SameApproval(row.ApprovedPlan, approved) ? AcceptedWizard(projectId, concurrent) : Conflict("A different version of this plan already ran.");
+            if (row.State == "Adopted" && target.BriefFeatureId is { } accepted)
+                return SameApproval(row.ApprovedPlan, approved) ? AcceptedWizard(projectId, accepted) : Conflict("A different version of this plan already ran.");
             if (!await WizardTargetCurrent(projectId, target, db, ct)) return Conflict("Project context changed. Refresh the plan and review again.");
+            if (target.BriefFeatureId is { } briefId)
+            {
+                var brief = await db.FeatureDeliveryPlans.SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == briefId, ct);
+                if (brief is not { State: "BriefPublished" } || WizardView(brief).Publication?.IssueUrl is null)
+                    return Conflict("This brief already has a delivery or its issue is no longer confirmed.");
+                brief.Snapshot = row.Snapshot;
+                brief.ApprovedPlan = approved;
+                brief.State = "Queued";
+                brief.UpdatedAt = clock.GetUtcNow();
+                row.State = "Adopted";
+                row.ApprovedPlan = approved;
+                await db.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+                return AcceptedWizard(projectId, briefId);
+            }
             var key = FeatureKey(input.Proposal.Title);
             key = (key.Length == 0 ? "work-item" : key[..Math.Min(key.Length, 60)].TrimEnd('-')) + "-" + planId.ToString("N")[..12];
             if (FeatureEndpoints.Validate(projectId, new(key, input.Proposal.Title, input.Proposal.Description, input.Proposal.Kind), clock, out var feature) is { } error) return error;
@@ -163,7 +188,7 @@ internal static partial class ProjectChatEndpoints
 
     /// <summary>Requeues an interrupted local attempt without creating a second feature or publishing anything.</summary>
     private static Task<IResult> ResumeWizardDelivery(Guid projectId, Guid featureId, WizardResume input, DevPrismDbContext db,
-        IConfiguration configuration, TimeProvider clock, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
+        IConfiguration configuration, DotNetReactBootstrap runner, GitHubRepoReader reader, IbmProfiles profiles, TimeProvider clock, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
     {
         if (!input.Approved || !GitHubRepoReader.ValidCommit(input.Base)) return Invalid("approved", "Confirm the approved base before resuming.");
         var row = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
@@ -172,11 +197,20 @@ internal static partial class ProjectChatEndpoints
         if (target.Base != input.Base || !await WizardTargetCurrent(projectId, target, db, ct))
             return Conflict("The approved context changed. Review a fresh plan.");
         if (row.State == "Queued" || WizardImplementationStates.Contains(row.State)) return AcceptedWizard(projectId, featureId);
-        if (row.State != "Interrupted") return Conflict("Only an interrupted implementation can be resumed here.");
-        var count = await db.FeatureDeliveryPlans.Where(item => item.ProjectId == projectId && item.Id == row.Id && item.State == "Interrupted")
+        if (row.State != "Interrupted" && !CanRetryWizard(WizardView(row))) return Conflict("This implementation needs a fresh plan or a verified result.");
+        if (!await runner.IsFeatureRunnerReady(ct)) return Results.Problem(statusCode: 503, title: DotNetReactBootstrap.StartRunner);
+        if (profiles.Find(IbmProfiles.CodingAgents) is not { } profile || profile.PrepareTest(out var credential) != TestState.Ready
+            || credential?.ModelId != target.Model) return Conflict("The saved OpenCode model changed. Review a fresh plan.");
+        var main = await reader.CheckMain(target.Repo, ct);
+        if (main.Status != "Ready") return Conflict($"GitHub main could not be verified ({main.Status}). Try again.");
+        if (main.Commit != target.Base) return Conflict(DotNetReactBootstrap.MainMoved);
+        var count = await db.FeatureDeliveryPlans.Where(item => item.ProjectId == projectId && item.Id == row.Id && item.State == row.State)
             .ExecuteUpdateAsync(set => set.SetProperty(item => item.State, "Queued").SetProperty(item => item.UpdatedAt, clock.GetUtcNow()), ct);
         return count == 1 ? AcceptedWizard(projectId, featureId) : Conflict("The delivery state changed. Refresh before continuing.");
     });
+
+    private static bool CanRetryWizard(WizardDelivery view) => view.State == "Blocked" && view.Evidence?.Run.Status is
+        "RunnerUnavailable" or "BaseUnavailable" or "RunnerFailed" or "NoImplementation" or "ChecksFailed";
 
     /// <summary>Projects the last accessible legacy receipt without treating it as a new approval.</summary>
     private static async Task<WizardDelivery?> ReadLegacyFeatureDelivery(Guid projectId, Guid featureId, DevPrismDbContext db,
@@ -478,7 +512,7 @@ internal static partial class ProjectChatEndpoints
         var target = ReadWizardSnapshot(row);
         var publication = row.Publication is null ? null : JsonSerializer.Deserialize<WizardPublication>(row.Publication);
         return new(row.State, target.Repo, target.Base, target.Board, target.Request, JsonSerializer.Deserialize<PlanningProposal>(row.ApprovedPlan!)!,
-            row.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(row.Evidence), publication?.Result, publication?.BoardStatus, row.UpdatedAt, target.DesignId is not null);
+            row.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(row.Evidence), publication?.Result, publication?.BoardStatus, row.UpdatedAt, target.DesignId is not null, row.FeatureId);
     }
 
     internal sealed record WizardCapability(bool Enabled);
@@ -491,11 +525,12 @@ internal static partial class ProjectChatEndpoints
         string? Board = null, string? Branch = null, bool CanWriteBoard = false, PlanningProposal? Proposal = null);
     internal sealed record WizardAccepted(Guid FeatureId);
     internal sealed record WizardSnapshot(string Request, string Repo, string Base, Guid TrackerVersion, string Board, long ProjectVersion,
-        string Model, PlanningSource[] Sources, bool CanWriteBoard, PlanningProposal Proposal, Guid? DesignId = null, bool TrackDuringExecution = false);
+        string Model, PlanningSource[] Sources, bool CanWriteBoard, PlanningProposal Proposal, Guid? DesignId = null, bool TrackDuringExecution = false,
+        Guid? BriefFeatureId = null);
     internal sealed record WizardEvidence(DotNetReactBootstrap.Result Run, string? Diff = null, FeatureReview? Review = null);
     internal sealed record WizardPublication(DotNetReactBootstrap.DeliveryResult Result, string? BoardStatus);
     internal sealed record WizardDelivery(string State, string Repository, string Base, string Board, string Request, PlanningProposal Proposal,
-        WizardEvidence? Evidence, DotNetReactBootstrap.DeliveryResult? Publication, string? BoardStatus, DateTimeOffset UpdatedAt, bool HasDesign);
+        WizardEvidence? Evidence, DotNetReactBootstrap.DeliveryResult? Publication, string? BoardStatus, DateTimeOffset UpdatedAt, bool HasDesign, Guid? FeatureId = null);
     internal sealed record WizardDesign(string Status, string Url, DateTimeOffset ObservedAt, string[]? Layers, byte[]? Png, string? ImageStatus);
     internal sealed record WizardBoardObservation(string Status, string Url, DateTimeOffset ObservedAt, string? Column = null);
 }

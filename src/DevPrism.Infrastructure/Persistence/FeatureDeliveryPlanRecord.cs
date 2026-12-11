@@ -7,7 +7,7 @@ public sealed class FeatureDeliveryPlanRecord
     public Guid ProjectId { get; init; }
     public Guid Id { get; init; }
     public Guid? FeatureId { get; set; }
-    public required string Snapshot { get; init; }
+    public required string Snapshot { get; set; }
     public string? ApprovedPlan { get; set; }
     public required string State { get; set; }
     public string? Evidence { get; set; }
