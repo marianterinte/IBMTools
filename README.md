@@ -34,7 +34,7 @@ dotnet build DevPrism.slnx -c Release --no-restore
 dotnet publish src/DevPrism.Api/DevPrism.Api.csproj -c Release -o .local/publish --no-restore
 ```
 
-Configure and migrate one of the databases below in the **same PowerShell process**, then run:
+Configure one of the databases below in the **same PowerShell process**. Apply migrations manually or [opt in to startup upgrades](#opt-in-automatic-upgrades-for-an-existing-prism-database) for an existing Prism database, then run:
 
 ```powershell
 Push-Location .local/publish
@@ -45,7 +45,7 @@ The packaged app listens on loopback HTTPS at `https://localhost:5081`. `/api/v1
 
 ## Local PostgreSQL setup
 
-Choose native PostgreSQL 17 **or** the Compose database. Do not share an unrelated database or use a PostgreSQL admin login for the application. Keep secrets in a private, OS-protected store where possible and inject them into process configuration; never commit them or print resolved config. Back up before applying a destructive migration. The runtime does not create, migrate or reset the DB automatically.
+Choose native PostgreSQL 17 **or** the Compose database. Do not share an unrelated database or use a PostgreSQL admin login for the application. Keep secrets in a private, OS-protected store where possible and inject them into process configuration; never commit them or print resolved config. Back up before applying a destructive migration. Startup does not create or reset a database; migration is manual unless explicitly enabled for an existing dedicated database.
 
 ### Native PostgreSQL 17
 
@@ -79,3 +79,16 @@ From the repository root in the configured shell:
 dotnet tool restore
 dotnet tool run dotnet-ef database update --project src/DevPrism.Infrastructure --startup-project src/DevPrism.Api
 ```
+
+### Opt-in automatic upgrades for an existing Prism database
+
+For a dedicated development database already initialized by EF (including a dedicated Neon database), set the following **process-scoped** values in the launcher that securely supplies the connection string. The values below are a local example; for Neon use the exact approved endpoint and database name, and keep `SSL Mode=VerifyFull` in the private connection string.
+
+```powershell
+$env:Database__ApplyMigrationsOnStartup = 'true'
+$env:Database__ExpectedHost = '127.0.0.1'
+$env:Database__ExpectedPort = '5432'
+$env:Database__ExpectedName = 'dev_prism_ai'
+```
+
+On every opted-in launch, Prism verifies the pinned target and dedicated non-superuser owner, then locks and reads `__EFMigrationsHistory`. It only applies missing, strictly additive EF migrations packaged with that build, in a single transaction before HTTPS or background workers start. If none are missing, no DDL runs. A new table and its indexes or a nullable column without a default can be applied automatically; data rewrites, arbitrary SQL and other changes require manual review. Incompatible history, an unexpected target, or an upgrade error stops startup with a redacted log message. Back up before upgrading and do not run manual migrations concurrently. A new database still needs manual initialization. `PostgreSQL connected · Run the database migrations` means the database is reachable but the running build still needs a newer schema.

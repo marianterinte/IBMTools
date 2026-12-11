@@ -81,7 +81,6 @@ function ProfilePanel({ profile }: { profile: Profile }) {
   const busy = pending || testing
   const coding = profile.id === 'coding-agents'
   const openCode = coding && client === 'opencode'
-  const useModelPicker = !coding || openCode
   const savedModel = profile.client === (client || null) ? profile.modelId : null
   const hasSavedKeyForClient = profile.keyStored && profile.client === (client || null)
   const needsKey = !hasSavedKeyForClient || editingKey
@@ -188,19 +187,16 @@ function ProfilePanel({ profile }: { profile: Profile }) {
         </div>}
       </div>
       <div className="form-field"><label htmlFor={`${id}-model`}>Model ID{openCode ? null : <span> (optional)</span>}</label>
-        {useModelPicker ? <>
-          <select id={`${id}-model`} name="modelId" value={model} required={openCode} disabled={busy} aria-describedby={`${id}-model-hint`}
-            onChange={(event) => { setModel(event.target.value); setNotice(undefined) }}>
-            <option value="" disabled={openCode}>{openCode ? 'Select a model' : 'No model selected'}</option>
-            {modelOptions.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}
-            {savedModel && !modelOptions.includes(savedModel)
-              ? <option value={savedModel}>{savedModel} (previously saved)</option> : null}
-          </select>
-          <small className="secondary" id={`${id}-model-hint`}>{openCode
-            ? 'Save your selection, then use Test model to check access with your key.'
-            : 'The selected ICA model ID is saved locally. Live model testing is unavailable for this profile.'}</small>
-        </> : <input id={`${id}-model`} name="modelId" value={model} maxLength={160} spellCheck={false} disabled={busy}
-          onChange={(event) => setModel(event.target.value)} />}
+        <select id={`${id}-model`} name="modelId" value={model} required={openCode} disabled={busy} aria-describedby={`${id}-model-hint`}
+          onChange={(event) => { setModel(event.target.value); setNotice(undefined) }}>
+          <option value="" disabled={openCode}>{openCode ? 'Select a model' : 'No model selected'}</option>
+          {modelOptions.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}
+          {savedModel && !modelOptions.includes(savedModel)
+            ? <option value={savedModel}>{savedModel} (previously saved)</option> : null}
+        </select>
+        <small className="secondary" id={`${id}-model-hint`}>{openCode
+          ? 'Save your selection, then use Test model to check access with your key.'
+          : 'The selected model ID is saved locally. Live model testing is unavailable for this profile.'}</small>
       </div>
       <div className="form-actions ai-actions">
         <button type="submit" className="button button-primary" disabled={busy}>{pending ? 'Updating…' : 'Save profile'}</button>

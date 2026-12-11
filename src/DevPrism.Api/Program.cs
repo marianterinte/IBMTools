@@ -96,4 +96,12 @@ app.MapFallback(static async context =>
     }
 });
 
-app.Run();
+// Do not start HTTP traffic or hosted workers until the opted-in database upgrade succeeds.
+if (!await StartupMigrations.ApplyIfEnabledAsync(app.Configuration, app.Logger))
+{
+    await app.DisposeAsync();
+    return 1;
+}
+
+await app.RunAsync();
+return 0;

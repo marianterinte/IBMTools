@@ -51,7 +51,7 @@ Prereqs: pinned .NET SDK and Node, Git, and dedicated PostgreSQL 17 (native or C
 ConnectionStrings__DevPrism=Host=127.0.0.1;Port=5432;Database=dev_prism_ai;Username=dev_prism_ai_app;Password=<secret>
 ```
 
-Generate a unique DB password at setup. Use a dedicated non-superuser database role, inject the connection string into the process from a private store and document listener/access requirements separately. Apply migrations explicitly; back up before destructive migrations. See the [repository run instructions](../../README.md). The readiness response contains only sanitized database state; scheduler and provider status are separate.
+Generate a unique DB password at setup. Use a dedicated non-superuser database role, inject the connection string into the process from a private store and document listener/access requirements separately. Manual migration is the default; ADR-28 permits an explicit process-level opt-in for strictly additive upgrades to a pinned, existing Prism database. Back up before destructive migrations, which always require manual application. See the [repository run instructions](../../README.md). The readiness response contains only sanitized database state; scheduler and provider status are separate.
 
 ## Resilience and observability
 
