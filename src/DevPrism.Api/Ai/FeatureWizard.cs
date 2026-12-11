@@ -11,7 +11,7 @@ using static OpenCodeModelProbe;
 
 internal static partial class ProjectChatEndpoints
 {
-    internal static readonly string[] WizardImplementationStates = ["Implementing", "PreparingTask", "StartingTask", "WritingCode", "TestingApi", "TestingWeb", "SavingCommit"];
+    internal static readonly string[] WizardImplementationStates = ["Implementing", "PreparingTask", "StartingTask", "WritingCode", "FixingChecks", "TestingApi", "TestingWeb", "SavingCommit"];
     internal static readonly string[] WizardPublicationStates = ["Publishing", "PushingBranch", "ConfirmingIssue", "OpeningPullRequest", "SyncingBoard"];
 
     /// <summary>Records an observed stage so Delivery can follow work across reloads.</summary>

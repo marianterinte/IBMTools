@@ -12,7 +12,7 @@ export type Delivery = {
   boardStatus?: string; updatedAt: string; hasDesign: boolean; featureId?: string
 }
 
-export const implementationStages = ['Queued', 'Implementing', 'PreparingTask', 'StartingTask', 'WritingCode', 'TestingApi', 'TestingWeb', 'SavingCommit']
+export const implementationStages = ['Queued', 'Implementing', 'PreparingTask', 'StartingTask', 'WritingCode', 'FixingChecks', 'TestingApi', 'TestingWeb', 'SavingCommit']
 export const publicationStages = ['Publishing', 'PushingBranch', 'ConfirmingIssue', 'OpeningPullRequest', 'SyncingBoard']
 
 type Pull = { status: string; pull?: { number: number; title: string; state: string; head: string; base: string; currentMain: string | null; observedAt: string; draft: boolean; mergeable: boolean | null } }

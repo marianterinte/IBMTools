@@ -107,8 +107,10 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
             return new(new("ContextChanged", "The project, tracker, decisions or model changed. Review a fresh plan."));
         if (!await runner.IsFeatureRunnerReady(ct)) return new(new("RunnerUnavailable", DotNetReactBootstrap.StartRunner));
         var proposal = JsonSerializer.Deserialize<OpenCodeModelProbe.PlanningProposal>(job.ApprovedPlan!)!;
+        var priorRun = job.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(job.Evidence)?.Run;
+        var failedCheck = priorRun is { Status: "ChecksFailed" } ? priorRun : null;
         var tracker = await ProjectTrackerEndpoints.LoadActive(job.ProjectId, db, ct);
-        if (target.TrackDuringExecution && tracker?.Version == target.TrackerVersion && TryWizardBoard(tracker, out var board))
+        if (failedCheck is null && target.TrackDuringExecution && tracker?.Version == target.TrackerVersion && TryWizardBoard(tracker, out var board))
         {
             await SaveWizardStage(db, job, "PreparingTask", clock, ct);
             var grant = target.CanWriteBoard ? github.Token : null;
@@ -128,7 +130,7 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
             await SaveWizardStage(db, job, "Implementing", clock, ct);
         }
         var result = await runner.ImplementFeature(job.ProjectId, job.Id, new(target.Repo, target.Base), proposal, profile, target.Model, model, ct,
-            approvedBranch: WizardBranch(job.Id, target), progress: (stage, token) => SaveWizardStage(db, job, stage, clock, token));
+            approvedBranch: WizardBranch(job.Id, target), progress: (stage, token) => SaveWizardStage(db, job, stage, clock, token), failedCheck: failedCheck);
         if (result.Result is not { Status: "Passed", Commit: { } head }) return new(result.Result);
         var diff = await runner.ReadFeatureDiff(job.ProjectId, target.Repo, target.Base, head, ct);
         return diff is null ? new(result.Result with { Status = "DiffUnavailable", Message = "The verified diff could not be loaded for approval." })

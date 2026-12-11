@@ -10,7 +10,7 @@ import { deliveryPost, featureDeliveryRequest, implementationStages, publication
 
 const status: Record<string, string> = {
   Queued: 'Queued', Implementing: 'Preparing the workspace', PreparingTask: 'Preparing the GitHub task', StartingTask: 'Moving the task to In Progress',
-  WritingCode: 'Implementing the change', TestingApi: 'Building and testing the API', TestingWeb: 'Building and testing React', SavingCommit: 'Saving the verified commit',
+  WritingCode: 'Implementing the change', FixingChecks: 'Fixing the failed checks', TestingApi: 'Building and testing the API', TestingWeb: 'Building and testing React', SavingCommit: 'Saving the verified commit',
   ReadyToPublish: 'Ready to publish', Publishing: 'Checking the approved changes', PushingBranch: 'Publishing the branch',
   ConfirmingIssue: 'Verifying the GitHub issue', OpeningPullRequest: 'Opening or verifying the PR', SyncingBoard: 'Updating the project board',
   Published: 'PR published', PublishPartial: 'Publication incomplete', PublishUnknown: 'Publication unconfirmed',
@@ -19,7 +19,7 @@ const status: Record<string, string> = {
 }
 const implementationSteps = ['Prepare', 'Implement', 'API checks', 'React checks', 'Save commit']
 const publicationSteps = ['Verify', 'Push branch', 'Confirm issue', 'Open PR', 'Sync board']
-const implementationStep: Record<string, number> = { WritingCode: 1, TestingApi: 2, TestingWeb: 3, SavingCommit: 4 }
+const implementationStep: Record<string, number> = { WritingCode: 1, FixingChecks: 1, TestingApi: 2, TestingWeb: 3, SavingCommit: 4 }
 
 /** Summarizes the first failing Node test, including for runs saved before stage tracking. */
 function summarizeFailure(run: NonNullable<Delivery['evidence']>['run']) {
@@ -148,6 +148,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
   const checksPassed = evidence?.run.status === 'Passed'
   const failedRun = delivery.state === 'Blocked' ? evidence?.run : undefined
   const failure = failedRun ? summarizeFailure(failedRun) : undefined
+  const canFix = failedRun?.status === 'ChecksFailed'
   const canRetry = delivery.state === 'Blocked' && ['RunnerUnavailable', 'BaseUnavailable', 'RunnerFailed', 'NoImplementation', 'ChecksFailed'].includes(evidence?.run.status ?? '')
   const canSyncBoard = pull && ['Published', 'PublishPartial', 'PublishUnknown'].includes(delivery.state)
   const implementing = implementationStages.includes(delivery.state)
@@ -176,11 +177,18 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
     {publishing || publish.isPending ? <FeatureActivity title={publishTitle} detail={publishDetail} steps={pendingSteps} current={pendingStep} /> : null}
     {failedRun ? <section className="notice error form-divider" aria-label="Implementation failure">
       <h3>{failure?.label ? `Stopped at: ${failure.label}` : 'Implementation stopped'}</h3>
-      <p>{failure?.label === 'Frontend tests' ? 'The API checks and React build passed. A frontend test failed.' : failedRun.message}</p>
+      <p>{failure?.label === 'Frontend tests' && failedRun.message === 'The React build or frontend tests failed.'
+        ? 'The API checks and React build passed. A frontend test failed.' : failedRun.message}</p>
       {failure?.test ? <p><strong>Failed test:</strong> {failure.test}</p> : null}
       {failure?.location ? <p><code>{failure.location}</code></p> : null}
       {failure?.excerpt ? <pre className="delivery-diff" tabIndex={0}>{failure.excerpt}</pre> : null}
       {!pull ? <p>Prism did not open a pull request for this run.</p> : null}
+      {canFix ? <div className="button-row">
+        <button type="button" className="button button-primary" disabled={resume.isPending}
+          onClick={() => resume.mutate()}>{resume.isPending ? 'Queuing fix…' : 'Fix and rerun checks'}</button>
+        <span>Uses the failed check and approved plan to guide the fix. The same checks run again before publishing is available.</span>
+      </div> : null}
+      {canFix && resume.error ? <p role="alert">{resume.error.message}</p> : null}
     </section> : evidence && !implementing ? <p>{evidence.run.message}</p> : null}
     {publication ? <p className={['PublishPartial', 'PublishUnknown'].includes(delivery.state) ? 'notice' : undefined}>{publication.message}</p> : null}
     {canPublish && tested ? <div className="delivery-next">
@@ -217,7 +225,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
     <div className="button-row form-divider">
       {tested && !canPublish ? <button type="button" className="button button-secondary" aria-haspopup="dialog"
         onClick={() => setCodeReview({ ...tested, mode: 'inspect' })}><Icon name="code" /> View tested diff</button> : null}
-      {delivery.state === 'Interrupted' || canRetry ? <button type="button" className="button button-primary" disabled={resume.isPending}
+      {delivery.state === 'Interrupted' || (canRetry && !canFix) ? <button type="button" className="button button-primary" disabled={resume.isPending}
         onClick={() => resume.mutate()}>{resume.isPending ? 'Starting…' : canRetry ? 'Retry implementation' : 'Resume implementation'}</button> : null}
       {publication?.status === 'BoardPermissionRequired' ? <Link to={`/projects/${projectId}/connections?provider=github`}>Authorize board writing</Link> : null}
       {canSyncBoard ? <button type="button" className="button button-secondary" disabled={active || review.isPending || merge.isPending}
@@ -227,7 +235,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
       {checksPassed && !active && delivery.state !== 'Legacy' && !merged ? <button type="button" className="button button-secondary" disabled={review.isPending || publish.isPending || merge.isPending} onClick={() => review.mutate()}>
          {review.isPending ? 'Reviewing…' : 'Review with IBM AI'}</button> : null}
     </div>
-    {resume.error ? <p className="notice error" role="alert">{resume.error.message}</p> : null}
+    {!canFix && resume.error ? <p className="notice error" role="alert">{resume.error.message}</p> : null}
     {review.error ? <p className="notice error" role="alert">{review.error.message}</p> : null}
     {evidence?.review && evidence.review.head === evidence.run.commit ? <section className="form-divider" aria-label="Prism review">
       <h3>Prism review · <code>{evidence.review.head.slice(0, 12)}</code></h3><p className="record-text">{evidence.review.notes}</p>
