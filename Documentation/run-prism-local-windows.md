@@ -108,7 +108,8 @@ if ($listeners.Count -gt 1) { throw 'Portul 5081 are mai mulți ascultători; nu
 if ($listeners.Count -eq 1) {
     $listenerId = $listeners[0]
     $instance = Get-CimInstance Win32_Process -Filter "ProcessId=$listenerId"
-    $expectedArgs = [regex]::Escape('"' + $dll + '" --environment=Production --Bootstrap:FeatureRepositoryPath= --Database:ApplyMigrationsOnStartup=true ')
+    $expectedArgs = [regex]::Escape('"' + $dll + '" --environment=Production ') +
+        '(?:--Bootstrap:FeatureRepositoryPath= )?--Database:ApplyMigrationsOnStartup=true '
     if ($null -eq $instance -or $instance.Name -ine 'dotnet.exe' -or
         ([string]$instance.CommandLine).Replace('/', '\') -notmatch $expectedArgs) {
         throw 'Portul 5081 nu aparține pachetului Prism așteptat; nu a fost oprit nimic.'
@@ -136,6 +137,8 @@ $env:DOTNET_ENVIRONMENT = 'Production'
 ```
 
 Verifică din nou starea API-ului de la pasul 1. Dacă pornirea eșuează, lansatorul afișează directorul local de loguri pentru procesul pornit; păstrează pachetul anterior până când noul build răspunde cu `ready`.
+
+Pentru **Feature delivery wizard**, pachetul local poate avea un profil privat `Bootstrap` în `appsettings.Production.json`. Acesta fixează proiectul și repository-ul aprobate, clona locală dedicată, executabilele Git și Podman și ID-ul imaginii Node. Lansatorul actual nu mai suprascrie calea clonei cu una goală. Wizardul verifică setările proiectului, boardul GitHub Projects activ, profilul OpenCode salvat și imaginile offline în Podman rootless. Pornirea aplicației nu aprobă nicio implementare sau publicare; joburile rămase în coadă de la instanța anterioară cer reluare explicită.
 
 ## 3. Opțional: Vite pentru dezvoltare frontend
 

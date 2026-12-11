@@ -35,10 +35,13 @@ async function request(path: string, init?: RequestInit) {
   return response
 }
 
-export function ProviderSourceLinks({ projectId, provider, active, renderReadCheck, onRemoved, linkHint }: {
+/** Lists and edits project sources; the global test names the project before saving a link. */
+export function ProviderSourceLinks({ projectId, provider, active, renderReadCheck, renderReadHint, onRemoved, linkHint, testProjectName }: {
   projectId: string; provider: Provider; active: boolean; renderReadCheck: (selectionId: string, sourceUrl: string) => ReactNode
+  renderReadHint?: (sourceUrls: string[], status: 'pending' | 'error' | 'success') => ReactNode
   onRemoved?: (selectionId: string) => void
   linkHint?: string
+  testProjectName?: string
 }) {
   const api = `/api/v1/projects/${encodeURIComponent(projectId)}/source-selections`
   const queryKey = ['project', projectId, 'source-selections'] as const
@@ -81,7 +84,7 @@ export function ProviderSourceLinks({ projectId, provider, active, renderReadChe
   }
 
   return <section className="form-divider" aria-labelledby={`${fieldId}-title`}>
-    <h3 id={`${fieldId}-title`}>Project source links</h3>
+    <h3 id={`${fieldId}-title`}>{testProjectName ? `Figma links for ${testProjectName}` : 'Project source links'}</h3>
     <form onSubmit={save}>
       <div className="form-field">
         <label htmlFor={fieldId}>{title} URL</label>
@@ -90,7 +93,7 @@ export function ProviderSourceLinks({ projectId, provider, active, renderReadChe
         <small id={`${fieldId}-hint`} className="secondary">{linkHint ?? hint}</small>
       </div>
       <button className="button button-primary" type="submit" disabled={change.isPending}>
-        {change.isPending && change.variables && 'url' in change.variables ? 'Saving link…' : 'Save link'}
+        {change.isPending && change.variables && 'url' in change.variables ? 'Saving link…' : testProjectName ? 'Save link to project' : 'Save link'}
       </button>
     </form>
     {change.isError ? <p className="notice error" role="alert">{change.error.message}</p> : null}
@@ -98,14 +101,15 @@ export function ProviderSourceLinks({ projectId, provider, active, renderReadChe
     {selections.isPending ? <p className="notice" role="status">Loading saved links…</p> : null}
     {selections.isError ? <p className="notice error" role="alert">{selections.error.message}</p> : null}
     {selections.data?.truncated ? <p className="notice">Showing results from the first 100 saved links for this project.</p> : null}
+    {renderReadHint?.(links.map(link => link.sourceUrl), selections.status)}
     {links.length ? <ul className="compact-list saved-source-links" aria-label={`Saved ${title} links`}>
       {links.map(({ id, sourceUrl }) => <li key={id}>
         <a className="text-link" href={sourceUrl} target="_blank" rel="noopener noreferrer">{sourceUrl}</a>
         {renderReadCheck(id, sourceUrl)}
-        <button className="button button-secondary" type="button" disabled={change.isPending}
+        {!testProjectName ? <button className="button button-secondary" type="button" disabled={change.isPending}
           aria-label={`Remove link ${sourceUrl}`} onClick={() => { setStatus(''); change.mutate({ remove: id }) }}>
           {change.isPending && change.variables && 'remove' in change.variables && change.variables.remove === id ? 'Removing…' : 'Remove'}
-        </button>
+        </button> : null}
       </li>)}
     </ul> : selections.isSuccess ? <p className="notice">No links saved for this provider yet.</p> : null}
   </section>

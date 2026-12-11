@@ -53,17 +53,27 @@ export function FeatureWizard({ projectId }: { projectId: string }) {
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (pending) return
+    if (pending || available.isError || available.data?.enabled !== true) return
     if (reviewing) execute.mutate({ planId: reviewing.planId, proposal: reviewing.proposal })
     else if (briefId || (request.trim() && (!question || answer.trim()))) draft.mutate(question ? answer : undefined)
   }
 
+  const blocker = available.data?.blocker
   return <>
-    <PageIntro eyebrow="Features / Implementation" title={briefId ? 'Implement feature' : 'New feature'} description={briefId ? 'Review implementation using the existing brief and GitHub issue.' : 'Describe the change, review the plan, then let Prism implement and verify it.'}
+    <PageIntro eyebrow="Features / Implementation" title={briefId ? 'Implement feature' : 'Feature delivery wizard'} description={briefId ? 'Review implementation using the existing brief and GitHub issue.' : 'Describe the change, review the plan, then let Prism implement and verify it.'}
       action={<Link className="button button-secondary" to={home}><Icon name="back" /> Features</Link>} />
     {available.isPending ? <p className="panel" role="status">Checking the available implementation profile…</p> : null}
-    {available.error || available.data?.enabled === false ? <p className="notice error" role="alert">{available.error?.message ?? 'This project does not have the DishRating implementation profile.'}</p> : null}
-    {available.data?.enabled ? <WorkspaceColumns context={<ContextCard title="Feature delivery" icon="layers">
+    {available.error || available.data?.enabled === false ? <section className="panel">
+      <h2>Delivery setup required</h2>
+      <p className="notice" role="status">{available.error ? 'Prism could not verify delivery setup.' : available.data?.reason ?? 'The local DishRating implementation profile is not configured for this project.'}</p>
+      <div className="button-row">
+        {blocker === 'DeliverySettings' ? <Link className="button button-secondary" to={`/projects/${projectId}/delivery`}>Delivery settings</Link> : null}
+        {blocker === 'TrackerSettings' ? <Link className="button button-secondary" to={`${home}?view=tracker`}>Tracker settings</Link> : null}
+        {blocker === 'AiSettings' ? <Link className="button button-secondary" to="/settings/ai">AI settings</Link> : null}
+        <button type="button" className="button button-secondary" disabled={available.isFetching} onClick={() => void available.refetch()}>Check again</button>
+      </div>
+    </section> : null}
+    {!available.isError && available.data?.enabled ? <WorkspaceColumns context={<ContextCard title="Feature delivery" icon="layers">
       <ol className="wizard-path"><li aria-current={!reviewing ? 'step' : undefined}>Describe the change</li>
         <li aria-current={reviewing ? 'step' : undefined}>Review &amp; execute</li><li>Verify and publish</li></ol>
       <p>Execute creates or reuses the GitHub task and starts from the reviewed main commit. You review the tested changes before publishing the branch and PR.</p>

@@ -104,16 +104,21 @@ internal sealed partial class DotNetReactBootstrap
     /// <summary>Identifies the repository authorized to use the main-based feature workflow.</summary>
     internal bool IsFeatureConfigured(Guid projectId, string repository) => Target(projectId, repository, feature: true) is not null;
 
-    internal const string StartRunner = "Start the rootless Podman machine on the Prism host, then retry this feature. GitHub authorization is not the cause.";
+    internal const string StartRunner = "Start rootless Podman on the Prism host and check that both pinned delivery images are installed locally.";
 
     /// <summary>Checks the local runner before a job spends model tokens or creates a tracking task.</summary>
     internal async Task<bool> IsFeatureRunnerReady(CancellationToken ct)
     {
-        if (!ValidImageId(configuration["Bootstrap:NodeImage"]) || configuration["Bootstrap:PodmanPath"] is not { } podman
-            || !Path.IsPathFullyQualified(podman) || !File.Exists(podman)) return false;
+        if (configuration["Bootstrap:NodeImage"] is not { } nodeImage || !ValidImageId(nodeImage)
+            || configuration["Bootstrap:PodmanPath"] is not { } podman || !Path.IsPathFullyQualified(podman) || !File.Exists(podman)) return false;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(8));
-        try { return await Invoke(podman, ["info", "--format", "{{.Host.Security.Rootless}}"], null, deadline.Token) is { Exit: 0, Output: "true" }; }
+        try
+        {
+            return await Invoke(podman, ["info", "--format", "{{.Host.Security.Rootless}}"], null, deadline.Token) is { Exit: 0, Output: "true" }
+                && (await Invoke(podman, ["image", "exists", DotNetImage], null, deadline.Token)).Exit == 0
+                && (await Invoke(podman, ["image", "exists", nodeImage], null, deadline.Token)).Exit == 0;
+        }
         catch (Exception error) when (!ct.IsCancellationRequested && error is (OperationCanceledException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception)) { return false; }
     }
 

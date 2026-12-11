@@ -2,13 +2,14 @@
 // Opens local feature records and their verified delivery, with explicit reads for linked provider content.
 import { useQuery } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { DecisionHighlights, DecisionMemory } from './DecisionMemory'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
+import { FeatureDeleteDialog } from './FeatureDeleteDialog'
 import { FeatureBoardLinks } from './FeatureBoardLinks'
 import { FeatureBrief, FeatureDeliveryView } from './FeatureDeliveryView'
 import { FeatureDesign, FeatureIssue } from './FeatureSourceDetails'
-import { useFeatureDelivery, useFeatureWizard } from './featureDeliveryApi'
+import { useFeatureDelivery } from './featureDeliveryApi'
 import { IssueDelivery } from './IssueDelivery'
 import { ProjectBoard, ProjectTrackerSettings } from './ProjectBoard'
 import { useTrackerSettings } from './projectTrackerApi'
@@ -30,33 +31,39 @@ export function FeatureWorkspace({ projectId, featureId }: {
   projectId: string; featureId?: string
 }) {
   const page = `/projects/${projectId}/features`
-  const wizard = useFeatureWizard(projectId)
   const tracker = useTrackerSettings(projectId)
   const api = `/api/v1${page}`
   const [params] = useSearchParams()
   const view = params.get('view')
-  if (featureId) return <FeatureDetail projectId={projectId} featureId={featureId} page={page} api={api} prismOnly={tracker.isSuccess && !tracker.data.active} />
+  if (featureId) return <FeatureDetail key={`${projectId}:${featureId}`} projectId={projectId} featureId={featureId} page={page} api={api} prismOnly={tracker.isSuccess && !tracker.data.active} />
   if (view === 'tracker') return <>
     <PageIntro eyebrow="Project / Features" title="Active tracker" description="Choose the source for this project's board." />
     <Link className="button button-secondary" to={page}><Icon name="back" /> Features</Link>
     <ProjectTrackerSettings key={projectId} projectId={projectId} />
   </>
-  if (tracker.isSuccess && !tracker.data.active) return <FeatureListView key={projectId} projectId={projectId} page={page} api={api} />
+  if (view === 'prism' || (tracker.isSuccess && !tracker.data.active))
+    return <FeatureListView key={projectId} projectId={projectId} page={page} api={api} showBoard={Boolean(tracker.data?.active)} />
   const source = tracker.data?.active
   return <>
     <PageIntro eyebrow="Project / Features" title="Features" description={source ? 'Work and status come from your active tracker. Open a linked feature for its details and decisions in Prism.' : 'See work and status from the active project tracker.'}
       action={<div className="button-row">
         {source ? <a className="button button-secondary" href={source.sourceUrl} target="_blank" rel="noreferrer">{source.provider === 'GitHubProjects' ? 'Open GitHub board' : 'Open Azure DevOps'}</a> : null}
-        {source?.provider === 'GitHubProjects' && wizard.data?.enabled ? <Link className="button button-primary" to={`${page}/new`}><Icon name="plus" /> New feature</Link> : null}
+        <DeliveryWizardLink page={page} />
+        <Link className="button button-secondary" to={`${page}?view=prism`}>Prism features</Link>
         <Link className="button button-secondary" to={`${page}?view=tracker`}><Icon name="plug" /> Tracker settings</Link>
       </div>} />
     <ProjectBoard key={projectId} projectId={projectId} />
   </>
 }
 
-/** Lists the requested page of features and accepts an explicit local create request. */
-function FeatureListView({ projectId, page, api }: {
-  projectId: string; page: string; api: string
+/** Opens delivery setup even if the workstation is not ready to implement. */
+function DeliveryWizardLink({ page }: { page: string }) {
+  return <Link className="button button-primary" to={`${page}/new`}><Icon name="plus" /> Feature delivery wizard</Link>
+}
+
+/** Lists the PostgreSQL registry and provides explicitly confirmed work item actions. */
+function FeatureListView({ projectId, page, api, showBoard }: {
+  projectId: string; page: string; api: string; showBoard: boolean
 }) {
   const [params, setParams] = useSearchParams()
   const search = params.get('search') ?? ''
@@ -65,14 +72,18 @@ function FeatureListView({ projectId, page, api }: {
   const after = params.get('after')
   const filter: RegistryFilter = { search, kind }
   const [creating, setCreating] = useState(false)
+  const [deleting, setDeleting] = useState<Feature>()
+  const [deleted, setDeleted] = useState<string>()
   const key = ['project', projectId, 'features'] as const
   const features = useQuery({
     queryKey: [...key, 'list', search, kind, after],
     queryFn: ({ signal }) => requestFeature<RegistryPage>(`${api}?${registryParams(filter, after)}`, { signal }),
   })
 
-  function showLocal(params: URLSearchParams) {
-    setParams(params)
+  /** Keeps search and pagination inside the Prism registry, including when a remote tracker is active. */
+  function showLocal(next: URLSearchParams) {
+    if (params.get('view') === 'prism') next.set('view', 'prism')
+    setParams(next)
   }
 
   /** Searches only on form submission, avoiding requests for incomplete input. */
@@ -89,22 +100,24 @@ function FeatureListView({ projectId, page, api }: {
   const countLabel = count === 1 ? 'item on this page' : 'items on this page'
   return (
     <>
-      <PageIntro eyebrow="Project / Features" title="Features" description="This project tracks its features in Prism. You can connect a tracker in settings." hero
-        action={<div className="button-row"><Link className="button button-secondary" to={`${page}?view=tracker`}><Icon name="plug" /> Tracker settings</Link>
-        <button type="button" className="button button-primary" aria-haspopup="dialog" onClick={(event) => {
+      <PageIntro eyebrow="Project / Features" title="Features" description="Manage Prism work items independently of your remote tracker." hero
+        action={<div className="button-row">{showBoard ? <Link className="button button-secondary" to={page}>Back to tracker</Link> : null}
+        <Link className="button button-secondary" to={`${page}?view=tracker`}><Icon name="plug" /> Tracker settings</Link>
+        <DeliveryWizardLink page={page} />
+        <button type="button" className="button button-secondary" aria-haspopup="dialog" onClick={(event) => {
           event.currentTarget.focus()
           setCreating(true)
-        }}><Icon name="plus" /> New feature</button></div>} />
+        }}>Create Prism record</button></div>} />
       <WorkspaceColumns context={<>
         <SourceContext connectionPath={`${base}/connections`} />
         <ContextCard title="Decision memory" icon="book"><p>Open a feature to draft an operator decision, review its exact wording, and approve it locally.</p></ContextCard>
         <ContextCard title="Project activity" icon="history"><p>Review any attempts recorded in this project's local sync journal.</p><Link className="text-link" to={`${base}/sync`}>View sync history <Icon name="arrow" /></Link></ContextCard>
       </>}>
         <section className="panel" aria-labelledby="feature-list-title">
-          <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="feature-list-title">Local features</h2><p>Features and user stories saved in this project.</p></div>
+          <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="feature-list-title">Prism features</h2><p>Features and user stories stored in this workspace’s PostgreSQL database, not in your browser.</p></div>
             {features.isSuccess ? <Badge tone="accent">{count} {countLabel}</Badge> : null}
           </div>
-          <form key={`${search}:${kind ?? ''}`} className="search-form button-row" role="search" aria-label="Find local features" onSubmit={find}>
+          <form key={`${search}:${kind ?? ''}`} className="search-form button-row" role="search" aria-label="Find Prism features" onSubmit={find}>
             <div className="search-input"><Icon name="search" /><label className="visually-hidden" htmlFor="feature-search">Search by name, key or description</label><input id="feature-search" type="search" name="search" maxLength={120} defaultValue={search} placeholder="Search by name, key or description" /></div>
             <label className="visually-hidden" htmlFor="feature-kind">Item type</label><select id="feature-kind" name="kind" defaultValue={kind ?? ''}>
               <option value="">All types</option><option value="feature">Feature</option><option value="user-story">User Story</option>
@@ -113,10 +126,14 @@ function FeatureListView({ projectId, page, api }: {
           </form>
           {features.isPending ? <p role="status">Loading features…</p> : null}
           {features.isError ? <p className="notice error" role="alert">{features.error.message}</p> : null}
-          {features.isSuccess && features.data.items.length === 0 ? <EmptyState title={search ? 'No matching features' : 'No local features yet'}>{search ? 'Try a different name or key.' : 'Select New feature to start recording its decisions.'}</EmptyState> : null}
-          {features.isSuccess && features.data.items.length > 0 ? <ul className="entity-list" aria-label="Local features">
-            {features.data.items.map((feature) => <li key={feature.id}>
+          {deleted ? <p className="notice" role="status">{deleted} was deleted from Prism.</p> : null}
+          {features.isSuccess && features.data.items.length === 0 ? <EmptyState title={search || kind || after ? 'No matching work items on this page' : 'No Prism work items yet'}>{after ? 'Return to the first page.' : search || kind ? 'Try a different filter.' : 'Open the delivery wizard or create a Prism record.'}</EmptyState> : null}
+          {features.isSuccess && features.data.items.length > 0 ? <ul className="entity-list" aria-label="Prism features">
+            {features.data.items.map((feature) => <li className="feature-registry-row" key={feature.id}>
               <Link className="entity-link" to={`${page}/${feature.id}`}><span className="icon-tile"><Icon name="layers" /></span><span className="entity-label"><strong>{feature.name}</strong><small>{kindLabel(feature.kind)} · {feature.key}</small></span><Icon name="chevron" /></Link>
+              <button type="button" className="button button-secondary" aria-haspopup="dialog"
+                aria-label={`Delete ${feature.kind === 'user-story' ? 'user story' : 'feature'}: ${feature.name}`}
+                onClick={event => { event.currentTarget.focus(); setDeleted(undefined); setDeleting(feature) }}>Delete</button>
             </li>)}
           </ul> : null}
           {after || features.data?.nextCursor ? <nav className="button-row" aria-label="Registry pages">
@@ -126,6 +143,8 @@ function FeatureListView({ projectId, page, api }: {
         </section>
       </WorkspaceColumns>
       {creating ? <FeatureCreateDialog projectId={projectId} onDismiss={() => setCreating(false)} /> : null}
+      {deleting ? <FeatureDeleteDialog projectId={projectId} item={deleting} onDismiss={() => setDeleting(undefined)}
+        onDeleted={() => { setDeleted(deleting.name); setDeleting(undefined) }} /> : null}
     </>
   )
 }
@@ -139,6 +158,8 @@ function FeatureDetail({ projectId, featureId, page, api, prismOnly }: {
     queryFn: ({ signal }) => requestFeature<Feature>(`${api}/${encodeURIComponent(featureId)}`, { signal }),
   })
   const featureData = feature.isSuccess ? feature.data : undefined
+  const navigate = useNavigate()
+  const [deleting, setDeleting] = useState<Feature>()
   const delivery = useFeatureDelivery(projectId, featureId)
   const [params] = useSearchParams()
   const deliveryTab = Boolean(delivery.data && !delivery.data.state.startsWith('Brief')) && params.get('tab') === 'delivery'
@@ -150,6 +171,8 @@ function FeatureDetail({ projectId, featureId, page, api, prismOnly }: {
           {delivery.data?.publication?.issueUrl ? <a className="button button-primary" href={delivery.data.publication.issueUrl} target="_blank" rel="noreferrer">Open GitHub issue</a> : null}
           {delivery.data?.state === 'BriefPublished' ? <Link className="button button-secondary" to={`${page}/new?brief=${featureId}`}>Implement feature</Link> : null}
           {delivery.data && !delivery.data.state.startsWith('Brief') && !deliveryTab ? <Link className="button button-secondary" to={`${page}/${featureId}?tab=delivery`}>{delivery.data.state === 'ReadyToPublish' ? 'Review delivery' : 'View delivery'}</Link> : null}
+          {featureData ? <button type="button" className="button button-secondary" aria-haspopup="dialog"
+            onClick={event => { event.currentTarget.focus(); setDeleting(featureData) }}>Delete {featureData.kind === 'user-story' ? 'user story' : 'feature'}</button> : null}
           <Link className="button button-secondary" to={page}><Icon name="back" /> Features</Link>
         </div>} />
       <WorkspaceColumns context={<>
@@ -183,6 +206,8 @@ function FeatureDetail({ projectId, featureId, page, api, prismOnly }: {
           </>}
         </> : null}
       </WorkspaceColumns>
+      {deleting ? <FeatureDeleteDialog projectId={projectId} item={deleting} onDismiss={() => setDeleting(undefined)}
+        onDeleted={() => navigate(prismOnly ? page : `${page}?view=prism`, { replace: true })} /> : null}
     </>
   )
 }

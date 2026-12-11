@@ -29,10 +29,10 @@ export function deliveryPost(body: object): RequestInit {
   return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
 }
 
-/** Gates the wizard on an observed server capability rather than a browser setting. */
+/** Gives the wizard its current server-side setup state, without contacting providers. */
 export function useFeatureWizard(projectId: string) {
   return useQuery({ queryKey: ['project', projectId, 'feature-wizard'], retry: false,
-    queryFn: ({ signal }) => featureDeliveryRequest<{ enabled: boolean }>(`/api/v1/projects/${projectId}/feature-plans/availability`, { signal }) })
+    queryFn: ({ signal }) => featureDeliveryRequest<{ enabled: boolean; reason?: string; blocker?: string }>(`/api/v1/projects/${projectId}/feature-plans/availability`, { signal }) })
 }
 
 /** Does not poll when the local work has reached a stable state. */

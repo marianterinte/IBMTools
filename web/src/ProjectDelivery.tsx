@@ -61,7 +61,7 @@ export function ProjectDelivery({ project }: { project: DeliveryProject }) {
         {save.isSuccess ? <p role="status">Project settings saved.</p> : null}
         {save.error ? <p className="notice error" role="alert">{save.error.message}</p> : null}
       </form>
-      {project.demoResetAvailable ? <DemoReset projectId={project.id} projectName={project.name} /> : null}
+      <DemoReset key={project.id} projectId={project.id} projectName={project.name} configured={project.demoResetAvailable === true} />
     </WorkspaceColumns>
   </>
 }

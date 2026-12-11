@@ -20,6 +20,9 @@ internal static partial class FeatureEndpoints
         features.MapPost("", Create)
             .Produces<FeatureSummary>(201).ProducesValidationProblem().Produces(404)
             .ProducesProblem(409).ProducesProblem(503);
+        features.MapDelete("/{featureId:guid}", Delete)
+            .Produces(204).ProducesValidationProblem().Produces(404)
+            .ProducesProblem(403).ProducesProblem(409).ProducesProblem(503);
     }
 
     private const int PageSize = 50;

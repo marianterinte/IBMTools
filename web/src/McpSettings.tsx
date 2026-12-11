@@ -132,18 +132,20 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
   const [figmaTab, setFigmaTab] = useState<FigmaTab>('remote')
   const figmaTabButtons = useRef<Partial<Record<FigmaTab, HTMLButtonElement>>>({})
   const [figmaMethod, setFigmaMethod] = useState<'pat' | 'mcp'>(() => callback ? 'mcp' : 'pat')
-  const [figmaChecks, setFigmaChecks] = useState<{ version: string; verified: ReadonlySet<string> }>()
+  const [figmaTestProject, setFigmaTestProject] = useState('')
+  const figmaTarget = projectId ?? (projects?.find(project => project.id === figmaTestProject) ?? projects?.[0])?.id
+  const [figmaChecks, setFigmaChecks] = useState<{ version: string; projectId: string; verified: ReadonlySet<string> }>()
   const figmaVersion = figmaRest.data?.version
-  const figmaVerified = figmaChecks && figmaChecks.version === figmaVersion && figmaChecks.verified.size > 0
+  const figmaVerified = figmaChecks?.version === figmaVersion && figmaChecks?.projectId === figmaTarget && Boolean(figmaChecks?.verified.size)
 
-  /** Tracks only verified source IDs for the current credential and project panel. */
-  function recordFigmaCheck(selectionId: string, verified: boolean) {
-    if (!figmaVersion) return
+  /** Tracks verified source IDs for the current token revision and exact project. */
+  function recordFigmaCheck(checkedProjectId: string, selectionId: string, verified: boolean) {
+    if (!figmaVersion || checkedProjectId !== figmaTarget) return
     setFigmaChecks((current) => {
-      const sources = new Set(current?.version === figmaVersion ? current.verified : [])
+      const sources = new Set(current?.version === figmaVersion && current.projectId === checkedProjectId ? current.verified : [])
       if (verified) sources.add(selectionId)
       else sources.delete(selectionId)
-      return { version: figmaVersion, verified: sources }
+      return { version: figmaVersion, projectId: checkedProjectId, verified: sources }
     })
   }
 
@@ -217,7 +219,8 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
                 <option value="mcp">OAuth (Remote MCP)</option>
               </select>
             </div>
-            {figmaMethod === 'pat' ? <FigmaRestPanel projectId={projectId} projects={projects ?? []}
+            {figmaMethod === 'pat' ? <FigmaRestPanel projectId={projectId} projects={projects ?? []} targetId={figmaTarget}
+              onTestProjectChange={target => { setFigmaTestProject(target); setFigmaChecks(undefined) }}
               token={figmaRest} active={expanded === card.id && figmaTab === 'remote'} onVerified={recordFigmaCheck} /> : <>
               {card.profile ? <McpProfileForm key={`${projectId ?? 'global'}:${card.profile.ownVersion}:${card.profile.effectiveVersion}`}
                 profile={card.profile} projectId={projectId} expanded={expanded === card.id && figmaTab === 'remote'} />

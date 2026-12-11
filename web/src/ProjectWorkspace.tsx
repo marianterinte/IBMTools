@@ -8,7 +8,7 @@ import { ProjectChat, ProjectChatLauncher } from './ProjectChat'
 import { SyncHistory } from './SyncHistory'
 import { FeatureWorkspace } from './FeatureWorkspace'
 import { McpProfilesPanel } from './McpSettings'
-import { ContextCard, CreateDialog, EmptyState, Icon, PageIntro, SourceContext, WorkspaceColumns, WorkspaceFrame, type ProjectOption, type WorkspaceHealth } from './WorkspaceUi'
+import { Badge, ContextCard, CreateDialog, EmptyState, Icon, PageIntro, SourceContext, WorkspaceColumns, WorkspaceFrame, type ProjectOption, type WorkspaceHealth } from './WorkspaceUi'
 import { projectReturn, rememberedProject, rememberProject } from './workspaceContext'
 
 import { ProjectDelivery, type DeliveryProject } from './ProjectDelivery'
@@ -28,13 +28,16 @@ async function readJson<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json()
 }
 
+/** Keeps the active project separate from the current workspace page. */
 export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
   const projects = useQuery({ queryKey: projectsKey, queryFn: ({ signal }) => readJson<ProjectList>(api, { signal }) })
   const frame = { health, projects: projects.data?.items, projectsLoading: projects.isPending }
   const routeProjectId = useMatch('/projects/:projectId/*')?.params.projectId
   const onProjectChat = !!useMatch('/projects/:projectId/chat')
+  const onProjectDirectory = !!useMatch('/projects')
   const location = useLocation()
-  const projectId = routeProjectId ?? (location.pathname.startsWith('/settings/') || location.pathname === '/' ? rememberedProject() : undefined)
+  const keepProject = onProjectDirectory || location.pathname.startsWith('/settings/') || location.pathname === '/'
+  const projectId = routeProjectId ?? (keepProject ? rememberedProject() : undefined)
   const project = useQuery({ queryKey: ['project', projectId], enabled: !!projectId,
     queryFn: ({ signal }) => readJson<Project>(`${api}/${encodeURIComponent(projectId ?? '')}`, { signal }) })
   const active = project.data
@@ -45,7 +48,9 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
     <Routes>
       <Route path="/" element={projectId && project.isPending ? <WorkspaceFrame {...frame}><p role="status">Opening your workspace…</p></WorkspaceFrame>
         : <Navigate to={active ? projectReturn(active.id) : '/projects'} replace />} />
-      <Route path="/projects" element={<WorkspaceFrame {...frame}><ProjectPicker projects={projects} /></WorkspaceFrame>} />
+      <Route path="/projects" element={<WorkspaceFrame {...frame} project={active}>
+        <ProjectPicker projects={projects} activeId={active?.id} />
+      </WorkspaceFrame>} />
       <Route path="/settings/mcp" element={<WorkspaceFrame {...frame} project={active}>
         <PageIntro eyebrow="Settings / Integrations" title="MCP" accent="connections" description="Manage global defaults and sign-ins. Opening settings does not change your active project." hero />
         <SettingsScope project={active} />
@@ -76,7 +81,8 @@ function SettingsScope({ project, scoped = false, ai = false }: { project?: Proj
   </nav>
 }
 
-function ProjectPicker({ projects }: { projects: { data?: ProjectList; isSuccess: boolean; isPending: boolean; error: Error | null } }) {
+/** Shows every available project and marks the one the operator is already working in. */
+function ProjectPicker({ projects, activeId }: { projects: { data?: ProjectList; isSuccess: boolean; isPending: boolean; error: Error | null }; activeId?: string }) {
   const client = useQueryClient()
   const navigate = useNavigate()
   const [creating, setCreating] = useState(false)
@@ -106,14 +112,22 @@ function ProjectPicker({ projects }: { projects: { data?: ProjectList; isSuccess
         }}><Icon name="plus" /> New project</button> : undefined} />
       <WorkspaceColumns context={<><SourceContext /><ContextCard title="Where data lives" icon="database"><p>Projects, features and decisions are saved in the configured PostgreSQL database. Creating a project does not contact Azure DevOps or Figma.</p></ContextCard></>}>
         <section className="panel" aria-labelledby="local-projects-title">
-          <div className="panel-heading"><span className="icon-tile"><Icon name="grid" /></span><div><h2 id="local-projects-title">Local projects</h2><p>Select a project to open its workspace.</p></div></div>
+          <div className="panel-heading"><span className="icon-tile"><Icon name="grid" /></span><div><h2 id="local-projects-title">Projects</h2><p>Browse all projects or select one to open its workspace.</p></div></div>
           {projects.isPending ? <p role="status">Loading projects…</p> : null}
           {projects.error ? <p className="notice error" role="alert">{projects.error.message}</p> : null}
           {projects.isSuccess && !projects.data?.items.length ? <EmptyState title="No projects yet" icon="grid">Create your first project to start organizing local work.</EmptyState> : null}
-          {projects.isSuccess && projects.data?.items.length ? <ul className="entity-list" aria-label="Local projects">
-            {projects.data.items.map((project) => <li key={project.id}>
-              <Link className="entity-link" to={`/projects/${project.id}/features`}><span className="icon-tile"><Icon name="layers" /></span><span className="entity-label"><strong>{project.name}</strong><small>{project.slug}</small></span><Icon name="chevron" /></Link>
-            </li>)}
+          {projects.isSuccess && projects.data?.items.length ? <ul className="entity-list" aria-label="All projects">
+            {projects.data.items.map((project) => {
+              const current = project.id === activeId
+              return <li key={project.id}>
+                <Link className="entity-link" aria-current={current ? 'true' : undefined}
+                  to={current ? projectReturn(project.id) : `/projects/${project.id}/features`}>
+                  <span className="icon-tile"><Icon name="layers" /></span>
+                  <span className="entity-label"><strong>{project.name}</strong><small>{project.slug}</small></span>
+                  {current ? <Badge tone="accent">Active project</Badge> : null}<Icon name="chevron" />
+                </Link>
+              </li>
+            })}
           </ul> : null}
         </section>
       </WorkspaceColumns>

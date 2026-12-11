@@ -17,7 +17,9 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
     /// <summary>Recovers interrupted work before claiming new plans. Publishing is never resumed on startup.</summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (string.IsNullOrWhiteSpace(config.GetConnectionString("DevPrism")) || string.IsNullOrWhiteSpace(config["Bootstrap:FeatureRepositoryPath"])) return;
+        if (string.IsNullOrWhiteSpace(config.GetConnectionString("DevPrism"))
+            || !Guid.TryParse(config["Bootstrap:ProjectId"], out var projectId) || projectId == Guid.Empty
+            || config["Bootstrap:Repository"] is not { } repository || !runner.IsFeatureConfigured(projectId, repository)) return;
         var startedAt = clock.GetUtcNow();
         var recovered = false;
         using var tick = new PeriodicTimer(TimeSpan.FromSeconds(2));
@@ -27,9 +29,9 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
             {
                 if (!recovered)
                 {
-                    recovered = await Recover(startedAt, stoppingToken);
+                    recovered = await Recover(projectId, startedAt, stoppingToken);
                 }
-                if (recovered) await RunNext(stoppingToken);
+                if (recovered) await RunNext(projectId, stoppingToken);
             }
             catch (Exception error) when (error is NpgsqlException or TimeoutException or DbUpdateException)
             {
@@ -40,7 +42,7 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
     }
 
     /// <summary>Closes abandoned work without discarding approvals queued by the current process.</summary>
-    private async Task<bool> Recover(DateTimeOffset startedAt, CancellationToken ct)
+    private async Task<bool> Recover(Guid projectId, DateTimeOffset startedAt, CancellationToken ct)
     {
         if (!pilot.Slot.Wait(0)) return false;
         try
@@ -48,8 +50,8 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<DevPrismDbContext>();
             var now = clock.GetUtcNow();
-            await db.FeatureDeliveryPlans.Where(row => (row.State == "Queued" && row.UpdatedAt < startedAt)
-                || WizardImplementationStates.Contains(row.State) || WizardPublicationStates.Contains(row.State))
+            await db.FeatureDeliveryPlans.Where(row => row.ProjectId == projectId && ((row.State == "Queued" && row.UpdatedAt < startedAt)
+                || WizardImplementationStates.Contains(row.State) || WizardPublicationStates.Contains(row.State)))
                 .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, row => WizardPublicationStates.Contains(row.State) ? "PublishUnknown" : "Interrupted")
                     .SetProperty(row => row.UpdatedAt, now), ct);
             return true;
@@ -58,11 +60,11 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
     }
 
     /// <summary>Claims a queued job before running any model or sandbox work.</summary>
-    private async Task RunNext(CancellationToken ct)
+    private async Task RunNext(Guid projectId, CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<DevPrismDbContext>();
-        var job = await db.FeatureDeliveryPlans.Where(row => row.State == "Queued")
+        var job = await db.FeatureDeliveryPlans.Where(row => row.ProjectId == projectId && row.State == "Queued")
             .OrderBy(row => row.UpdatedAt).FirstOrDefaultAsync(ct);
         // An idle worker must not reserve the same slot used for publishing and review.
         if (job is null) return;

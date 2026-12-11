@@ -162,13 +162,17 @@
 .button-primary:hover { background: linear-gradient(120deg, #8254d6, #6c3dbd); }
 .button-secondary { background: #212538; border-color: #424860; color: #eee9ff; }
 .button-secondary:hover { background: #2c3046; border-color: #756294; }
+.button-danger { background: #a42432; border-color: #d55967; color: #fff; }
+.button-danger:hover:not(:disabled) { background: #861b27; }
 button:disabled { opacity: .6; cursor: not-allowed; }
 .text-link { display: inline-flex; gap: 6px; align-items: center; color: var(--accent); font-size: .81rem; font-weight: 600; text-decoration: none; }
 .text-link:hover { text-decoration: underline; }
 .text-link svg { width: 15px; height: 15px; }
 .entity-list, .decision-list, .compact-list { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.feature-registry-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .entity-link { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 9px; border: 1px solid #30354a; border-radius: 10px; background: #111625; color: var(--text); text-decoration: none; }
 a.entity-link:hover { background: #241e3a; border-color: #6e5596; }
+.entity-link[aria-current='true'], .entity-link[aria-current='true']:hover { border-color: var(--accent); }
 .entity-label { flex: 1; min-width: 0; font-size: .91rem; overflow-wrap: anywhere; }
 .entity-link > svg { color: var(--accent); width: 16px; height: 16px; }
 .entity-link .icon-tile { width: 32px; height: 32px; }

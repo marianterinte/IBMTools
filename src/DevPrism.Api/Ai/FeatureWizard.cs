@@ -47,12 +47,23 @@ internal static partial class ProjectChatEndpoints
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
     }
 
-    /// <summary>Determines whether this project has the dedicated POC runner without calling providers.</summary>
+    /// <summary>Explains the saved prerequisites without contacting GitHub, IBM, or Figma.</summary>
     private static Task<IResult> WizardAvailability(Guid projectId, DevPrismDbContext db, IConfiguration configuration,
-        DotNetReactBootstrap runner, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
+        DotNetReactBootstrap runner, IbmProfiles profiles, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
     {
-        var repo = await Repository(projectId, db, ct);
-        return Results.Ok(new WizardCapability(repo is not null && runner.IsFeatureConfigured(projectId, repo)));
+        var project = await db.Projects.AsNoTracking().SingleAsync(row => row.Id == projectId, ct);
+        if (project is not { BackendStack: ".NET", FrontendStack: "React" } || GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo)
+            return Results.Ok(new WizardCapability(false, "DeliverySettings", "Save the .NET and React stack and the GitHub repository in Delivery settings."));
+        var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
+        if (tracker is null || !TryWizardBoard(tracker, out _))
+            return Results.Ok(new WizardCapability(false, "TrackerSettings", "Select an active GitHub Projects board in Tracker settings."));
+        if (!runner.IsFeatureConfigured(projectId, repo))
+            return Results.Ok(new WizardCapability(false, "RunnerNotConfigured", "The local DishRating delivery runner is not configured for this project's repository. A saved board or repository URL does not configure the runner."));
+        if (profiles.Find(IbmProfiles.CodingAgents)?.PrepareTest(out _) != TestState.Ready)
+            return Results.Ok(new WizardCapability(false, "AiSettings", "Select OpenCode and save its key and model in AI settings."));
+        if (!await runner.IsFeatureRunnerReady(ct))
+            return Results.Ok(new WizardCapability(false, "RunnerUnavailable", DotNetReactBootstrap.StartRunner));
+        return Results.Ok(new WizardCapability(true));
     });
 
     /// <summary>Produces a one-shot draft from project context without creating a feature, session or remote artifact.</summary>
@@ -515,7 +526,7 @@ internal static partial class ProjectChatEndpoints
             row.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(row.Evidence), publication?.Result, publication?.BoardStatus, row.UpdatedAt, target.DesignId is not null, row.FeatureId);
     }
 
-    internal sealed record WizardCapability(bool Enabled);
+    internal sealed record WizardCapability(bool Enabled, string? Blocker = null, string? Reason = null);
     internal sealed record WizardInput(string? Request, bool AllowIbm, string? Answer = null, Guid? DesignId = null);
     internal sealed record WizardExecute(bool Approved, PlanningProposal? Proposal);
     internal sealed record WizardResume(bool Approved, string? Base);

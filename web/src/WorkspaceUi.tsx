@@ -1,7 +1,6 @@
 import { useId, useLayoutEffect, useRef, type FormEvent, type ReactNode } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router'
 import { ThemeToggle } from './ThemeToggle'
-import { clearRememberedProject } from './workspaceContext'
 
 const icons = {
   prism: 'M12 2 3 7v10l9 5 9-5V7L12 2Z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5v10',
@@ -42,6 +41,7 @@ const sections = [
   ['sync', 'Sync history', 'history'],
 ] as const
 
+/** Shows the same project selector on directory, settings, and project pages. */
 export function WorkspaceFrame({ health, projects = [], project, projectsLoading, children }: {
   health: WorkspaceHealth; projects?: ProjectOption[]; project?: ProjectOption; projectsLoading?: boolean; children: ReactNode
 }) {
@@ -60,17 +60,16 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
           <div className="select-wrap"><Icon name="grid" />
             <select id="project-switch" value={project?.id ?? ''} onChange={(event) => {
               const id = event.target.value
-              if (!id) clearRememberedProject()
-              void navigate(id ? `/projects/${encodeURIComponent(id)}/features` : '/projects')
+              if (id) void navigate(`/projects/${encodeURIComponent(id)}/features`)
             }}>
-              <option value="">{projectsLoading ? 'Loading projects…' : 'All projects'}</option>
+              <option value="" disabled>{projectsLoading ? 'Loading projects…' : 'No project selected'}</option>
               {options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
             </select>
           </div>
         </div>
         <nav aria-label="Workspace" className="workspace-nav">
           <span className="eyebrow nav-label">Workspace</span>
-          <NavLink to="/projects" end className={!project ? 'nav-current' : undefined} aria-current={project ? undefined : 'page'}><Icon name="grid" /> Projects</NavLink>
+          <NavLink to="/projects" end><Icon name="grid" /> Projects</NavLink>
           {project ? sections.map(([section, label, icon]) => (
             <NavLink key={section} to={`/projects/${project.id}/${section}`}><Icon name={icon} />{label}</NavLink>
           )) : null}
@@ -125,8 +124,9 @@ export function PageIntro({ eyebrow, title, accent, description, action, hero }:
 }
 
 /** A mounted form opens modally and uses the browser's focus and background isolation. */
-export function CreateDialog({ title, description, submitLabel, pendingLabel, pending, error, onSubmit, onDismiss, children }: {
+export function CreateDialog({ title, description, submitLabel, pendingLabel, pending, error, onSubmit, onDismiss, children, destructive = false, submitDisabled = false }: {
   title: string; description: string; submitLabel: string; pendingLabel: string; pending: boolean; error: Error | null
+  destructive?: boolean; submitDisabled?: boolean
   onSubmit: (event: FormEvent<HTMLFormElement>) => void; onDismiss: () => void; children: ReactNode
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -147,18 +147,20 @@ export function CreateDialog({ title, description, submitLabel, pendingLabel, pe
         if (!pending) onDismiss()
       }}>
       <div className="panel-heading">
-        <span className="icon-tile"><Icon name="plus" /></span>
+        <span className="icon-tile"><Icon name={destructive ? 'info' : 'plus'} /></span>
         <div><h2 id={titleId}>{title}</h2><p id={descriptionId}>{description}</p></div>
       </div>
       <form onSubmit={(event) => {
-        if (pending) event.preventDefault()
+        if (pending || submitDisabled) event.preventDefault()
         else onSubmit(event)
       }}>
         {children}
         {error ? <p className="notice error" role="alert">{error.message}</p> : null}
         <div className="create-dialog-actions">
           <button type="button" className="button button-secondary" disabled={pending} onClick={onDismiss}>Cancel</button>
-          <button type="submit" className="button button-primary" disabled={pending}><Icon name="plus" />{pending ? pendingLabel : submitLabel}</button>
+          <button type="submit" className={`button ${destructive ? 'button-danger' : 'button-primary'}`} disabled={pending || submitDisabled}>
+            {!destructive ? <Icon name="plus" /> : null}{pending ? pendingLabel : submitLabel}
+          </button>
         </div>
       </form>
     </dialog>
