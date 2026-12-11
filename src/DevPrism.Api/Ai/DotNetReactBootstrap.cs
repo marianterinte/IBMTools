@@ -128,6 +128,14 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
         });
     }
 
+    /// <summary>Checks that the preview's build inputs match its pre-provisioned offline dependencies.</summary>
+    internal static bool HasPreviewDependencies(IReadOnlyDictionary<string, string> files)
+    {
+        var template = ReadTemplate();
+        return new[] { "api/DishRating.Api.csproj", "web/package.json", "web/package-lock.json" }
+            .All(path => files[path].ReplaceLineEndings("\n") == template[path]);
+    }
+
     /// <summary>Stages verified starter files through stdin, then runs the fixed profile in a disposable container.</summary>
     private static async Task<CommandResult> Verify(string podman, string image, IEnumerable<KeyValuePair<string, string>> files, string script, CancellationToken ct)
     {

@@ -36,6 +36,10 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
     internal Task<Observation> ReadPinnedMainFiles(string repository, string expectedCommit, string[] paths, CancellationToken ct) =>
         Observe(repository, expectedCommit, null, paths, ct, MainRef);
 
+    /// <summary>Reads a fixed set of preview inputs from one verified snapshot of the current main ref.</summary>
+    internal Task<Observation> ReadMainFiles(string repository, string[] paths, CancellationToken ct) =>
+        Observe(repository, null, null, paths, ct, MainRef);
+
     /// <summary>Verifies the advertised ref, fetches bounded blobs, and rejects a branch change during the read.</summary>
     private async Task<Observation> Observe(string repository, string? expected, string? topic, string[]? paths, CancellationToken ct, string reference = "HEAD")
     {

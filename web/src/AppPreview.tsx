@@ -1,63 +1,63 @@
 // Spec: 03_UI_UX_SPEC and ADR-26. The project view reflects the local Podman preview's observed state.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router'
 import { Badge, ContextCard, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
+import { useAppPreview } from './appPreviewApi'
 
 const labels = {
   NotConfigured: 'Not configured', Stopped: 'Stopped', Starting: 'Starting',
-  Ready: 'Ready', Stopping: 'Stopping', Unavailable: 'Unavailable', Failed: 'Start failed',
+  Ready: 'Ready', Stopping: 'Stopping', Restarting: 'Updating from main', Unavailable: 'Unavailable', Failed: 'Preview failed',
 } as const
 
-type PreviewStatus = { state: keyof typeof labels; message: string; url: string | null; canStart: boolean; canStop: boolean }
+/** Shows the local runtime next to a confirmed merge, with a recovery action for older merges. */
+export function MergedFeaturePreview({ projectId }: { projectId: string }) {
+  const { status, change, data, active, appUrl } = useAppPreview(projectId)
+  if (data?.state === 'NotConfigured') return null
+  const liveFromMain = appUrl && data?.revision && !data.refreshFailed
 
-/** Reads or requests the fixed project preview without contacting a different browser origin. */
-async function previewRequest(path: string, options: RequestInit = {}): Promise<PreviewStatus> {
-  const response = await fetch(path, { cache: 'no-store', ...options })
-  if (!response.ok) {
-    const problem = await response.json().catch(() => null) as { title?: string } | null
-    throw new Error(problem?.title ?? 'Could not check the project preview.')
-  }
-  return response.json()
+  return <section className="delivery-next" aria-label="Live preview">
+    <span className="icon-tile"><Icon name="play" /></span>
+    <div>
+      <span className="eyebrow">App preview</span>
+      <h3>{liveFromMain ? 'Preview ready' : active ? 'Updating preview' : 'View the merged changes'}</h3>
+      <p role="status">{change.error?.message ?? (status.isError ? 'Preview status could not be checked.'
+        : data?.message ?? 'Checking the local preview…')}
+        {data?.revision ? <> GitHub main @ <code>{data.revision.slice(0, 12)}</code>.</> : null}</p>
+      {!active && appUrl && !data?.revision && !data?.refreshFailed ? <p>Restart from main to load the merged version.</p> : null}
+    </div>
+    <div className="button-row">
+      {liveFromMain ? <a className="button button-primary" href={appUrl} target="_blank" rel="noopener noreferrer">View live <Icon name="arrow" /></a> : null}
+      {data?.canRestartFromMain && !active ? <button type="button" className="button button-secondary" onClick={() => change.mutate('restart')}>Restart from main</button> : null}
+      <Link className="text-link" to={`/projects/${projectId}/preview`}>App preview</Link>
+    </div>
+  </section>
 }
 
 /** Starts, stops or opens the actual application from the active project's preview page. */
 export function AppPreview({ projectId }: { projectId: string }) {
-  const cache = useQueryClient()
-  const path = `/api/v1/projects/${projectId}/app-preview`
-  const key = ['project', projectId, 'app-preview'] as const
-  const status = useQuery({ queryKey: key, queryFn: ({ signal }) => previewRequest(path, { signal }),
-    refetchInterval: query => {
-      const state = query.state.data?.state
-      return state === 'Starting' || state === 'Stopping' ? 1200 : state === 'Ready' ? 15000 : false
-    }, refetchOnWindowFocus: true })
-  const change = useMutation({
-    mutationFn: (action: 'start' | 'stop') => previewRequest(`${path}/${action}`, { method: 'POST' }),
-    onMutate: () => cache.cancelQueries({ queryKey: key }),
-    onSuccess: result => cache.setQueryData(key, result),
-  })
-  const data = status.isSuccess ? status.data : undefined
-  const active = data?.state === 'Starting' || data?.state === 'Stopping'
-  const appUrl = data?.state === 'Ready' && data.url === 'http://127.0.0.1:5181/' ? data.url : null
+  const { status, change, data, active, appUrl } = useAppPreview(projectId)
 
   return <>
     <PageIntro eyebrow="Project / Runtime" title="App" accent="preview" description="Run the local DishRating application in Podman and open it in a new browser tab." />
     <WorkspaceColumns context={<ContextCard title="Local runtime" icon="info">
-      <p>The preview runs on this workstation, using a snapshot of the configured DishRating checkout. Restart it to pick up code changes.</p>
+      <p>The preview runs on this workstation. Restart from main to pick up merged changes, or start from the configured checkout to try local changes.</p>
     </ContextCard>}>
       <section className="panel" aria-labelledby="app-preview-title">
         <div className="panel-heading">
           <span className="icon-tile"><Icon name="play" /></span>
           <div><h2 id="app-preview-title">DishRating</h2><p>React frontend and .NET API</p></div>
-          <div className="app-preview-status" role="status"><Badge tone={data?.state === 'Ready' ? 'good'
+          <div className="app-preview-status" role="status"><Badge tone={data?.refreshFailed ? 'warning' : data?.state === 'Ready' ? 'good'
             : data?.state === 'Failed' || data?.state === 'Unavailable' || status.isError ? 'warning' : 'neutral'}>
-            {data ? labels[data.state] : status.isError ? 'Status unavailable' : 'Checking…'}
+            {data?.refreshFailed ? 'Previous build running' : data ? labels[data.state] : status.isError ? 'Status unavailable' : 'Checking…'}
           </Badge></div>
         </div>
-        {data ? <p className="secondary">{data.message}</p> : null}
+        {data ? <p className="secondary" role="status">{data.message}
+          {data.revision ? <> GitHub main @ <code>{data.revision.slice(0, 12)}</code>.</> : null}</p> : null}
         {status.isError || change.isError ? <p className="notice error" role="alert">{(change.error ?? status.error)?.message}</p> : null}
         <div className="button-row">
-          {data?.canStart ? <button type="button" className="button button-primary" disabled={change.isPending} onClick={() => change.mutate('start')}><Icon name="play" /> Start preview</button> : null}
-          {appUrl && !change.isPending ? <a className="button button-primary" href={appUrl} target="_blank" rel="noopener noreferrer">Open DishRating <Icon name="arrow" /></a> : null}
-          {data?.canStop ? <button type="button" className="button button-secondary" disabled={change.isPending} onClick={() => change.mutate('stop')}>Stop preview</button> : null}
+          {data?.canStart ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('start')}><Icon name="play" /> Start from checkout</button> : null}
+          {appUrl ? <a className="button button-primary" href={appUrl} target="_blank" rel="noopener noreferrer">{data?.refreshFailed ? 'View previous build' : 'View live'} <Icon name="arrow" /></a> : null}
+          {data?.canRestartFromMain ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('restart')}>Restart from main</button> : null}
+          {data?.canStop ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('stop')}>Stop preview</button> : null}
           {!active ? <button type="button" className="button button-secondary" disabled={status.isFetching || change.isPending}
             onClick={() => { change.reset(); void status.refetch() }}><Icon name="refresh" /> Check status</button> : null}
         </div>

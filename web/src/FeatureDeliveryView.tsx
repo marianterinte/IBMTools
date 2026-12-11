@@ -6,6 +6,8 @@ import { Badge, CreateDialog, Icon } from './WorkspaceUi'
 import { FeatureCodeReview, type TestedChange } from './FeatureCodeReview'
 import { FeatureBoardStatus, FeatureIssue, FeaturePull } from './FeatureSourceDetails'
 import { FeatureActivity } from './FeatureActivity'
+import { MergedFeaturePreview } from './AppPreview'
+import { appPreviewKey } from './appPreviewApi'
 import { deliveryPost, featureDeliveryRequest, implementationStages, publicationStages, useLivePull, type Delivery } from './featureDeliveryApi'
 
 const status: Record<string, string> = {
@@ -109,6 +111,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
       await cache.cancelQueries({ queryKey: key, exact: true })
       cache.setQueryData(key, result)
       setIntegration(null)
+      void cache.invalidateQueries({ queryKey: appPreviewKey(projectId), exact: true })
       void refreshGitHub()
       void cache.invalidateQueries({ queryKey: ['project', projectId, 'board'] })
     },
@@ -172,6 +175,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
   return <section className="panel" aria-label="Feature delivery">
     <div className="panel-heading"><div><h2>Delivery</h2><p>{delivery.repository} · main @ <code>{delivery.base.slice(0, 12)}</code></p></div>
       <span role="status"><Badge tone={deliveryTone}>{deliveryStatus}</Badge></span></div>
+    {merged ? <MergedFeaturePreview projectId={projectId} /> : null}
     {implementing ? <FeatureActivity title={status[delivery.state]} detail="Prism records each stage as it starts. You can leave this page and come back."
       steps={implementationSteps} current={implementationStep[delivery.state] ?? 0} /> : null}
     {publishing || publish.isPending ? <FeatureActivity title={publishTitle} detail={publishDetail} steps={pendingSteps} current={pendingStep} /> : null}

@@ -494,7 +494,7 @@ internal static partial class ProjectChatEndpoints
 
     /// <summary>Merges only a confirmed PR at the exact tested and reviewed head, subject to GitHub policy.</summary>
     private static Task<IResult> MergeWizardDelivery(Guid projectId, Guid featureId, WizardMerge input, DevPrismDbContext db,
-        IConfiguration configuration, DotNetReactBootstrap runner, RatingCodingPilot pilot, TimeProvider clock, CancellationToken ct) =>
+        IConfiguration configuration, DotNetReactBootstrap runner, RatingCodingPilot pilot, DishRatingPreview preview, TimeProvider clock, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
             if (!input.Approved || input.Number <= 0 || !GitHubRepoReader.ValidCommit(input.Head) || !GitHubRepoReader.ValidCommit(input.Base))
@@ -521,6 +521,7 @@ internal static partial class ProjectChatEndpoints
                 row.Publication = JsonSerializer.Serialize(new WizardPublication(current.Publication! with { PullRequest = merged }, current.BoardStatus));
                 row.UpdatedAt = clock.GetUtcNow();
                 await db.SaveChangesAsync(ct);
+                preview.RestartFromMain(projectId, current.Repository, afterMerge: true);
                 return Results.Ok(WizardView(row));
             }
             finally { pilot.Slot.Release(); }
