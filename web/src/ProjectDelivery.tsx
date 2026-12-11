@@ -2,10 +2,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { Link } from 'react-router'
+import { DemoResetReview } from './DemoResetReview'
 import { ContextCard, PageIntro, WorkspaceColumns, type ProjectOption } from './WorkspaceUi'
 
 export type DeliveryProject = ProjectOption & {
   version: number; backendStack?: string | null; frontendStack?: string | null; gitHubRepository?: string | null
+  demoResetReviewAvailable?: boolean
 }
 
 /** Edits non-secret project settings; the saved repo pre-fills manual GitHub handoff. */
@@ -59,6 +61,7 @@ export function ProjectDelivery({ project }: { project: DeliveryProject }) {
         {save.isSuccess ? <p role="status">Project settings saved.</p> : null}
         {save.error ? <p className="notice error" role="alert">{save.error.message}</p> : null}
       </form>
+      {project.demoResetReviewAvailable ? <DemoResetReview projectId={project.id} /> : null}
     </WorkspaceColumns>
   </>
 }

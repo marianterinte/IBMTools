@@ -44,7 +44,11 @@ internal static partial class ProjectEndpoints
         var owner = LocalWorkspace.OperatorId;
         var project = await db.Projects.AsNoTracking().Where(row => row.Id == projectId && row.OwnerId == owner)
             .Select(row => new ProjectSummary(row.Id, row.Slug, row.Name, row.Version, row.BackendStack, row.FrontendStack, row.GitHubRepository)).SingleOrDefaultAsync(ct);
-        return project is null ? Results.NotFound() : Results.Ok(project with { GitHubRepository = GitHubRepoRef.DeliveryTarget(project.GitHubRepository) });
+        return project is null ? Results.NotFound() : Results.Ok(project with
+        {
+            GitHubRepository = GitHubRepoRef.DeliveryTarget(project.GitHubRepository),
+            DemoResetReviewAvailable = DemoResetEndpoints.ReviewEnabled(projectId, configuration),
+        });
     }
 
     /// <summary>Saves local stack preferences and a manual delivery target, without accessing GitHub.</summary>
@@ -73,7 +77,8 @@ internal static partial class ProjectEndpoints
                 project.Version++;
                 await db.SaveChangesAsync(ct);
             }
-            return Results.Ok(new ProjectSummary(project.Id, project.Slug, project.Name, project.Version, backend, frontend, repository));
+            return Results.Ok(new ProjectSummary(project.Id, project.Slug, project.Name, project.Version, backend, frontend, repository,
+                DemoResetEndpoints.ReviewEnabled(projectId, configuration)));
         }
         catch (DbUpdateConcurrencyException) { return StaleDelivery(); }
         catch (Exception error) when (error is NpgsqlException or TimeoutException or DbUpdateException { InnerException: NpgsqlException })
@@ -133,7 +138,7 @@ internal static partial class ProjectEndpoints
 
     /// <summary>Project metadata returned without its owner or any source credentials.</summary>
     internal sealed record ProjectSummary(Guid Id, string Slug, string Name, long Version, string? BackendStack = null,
-        string? FrontendStack = null, string? GitHubRepository = null);
+        string? FrontendStack = null, string? GitHubRepository = null, bool DemoResetReviewAvailable = false);
 
     internal sealed record DeliveryRequest(long ExpectedVersion, string? BackendStack, string? FrontendStack, string? GitHubRepository);
 

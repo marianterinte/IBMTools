@@ -50,6 +50,7 @@ app.UseStaticFiles();
 
 var api = app.MapGroup("/api/v1");
 api.MapProjects();
+api.MapDemoReset();
 api.MapAppPreview();
 api.MapSourceSelections();
 api.MapProjectTrackers();
