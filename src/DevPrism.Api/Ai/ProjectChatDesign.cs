@@ -37,7 +37,9 @@ internal static partial class ProjectChatEndpoints
     /// <summary>Allows replanning only when no published or unconfirmed branch would be superseded.</summary>
     private static bool CanRefreshExistingPlan(FeatureDeliveryPlanRecord row)
     {
-        if (row.State is "BriefSaved" or "BriefPublished" or "BriefPending") return true;
+        if (row.State is "BriefSaved" or "BriefPublished") return true;
+        if (row.State == "BriefPending") return !ReadWizardSnapshot(row).ManualBrief
+            || WizardView(row).Publication?.Status is not ("BriefWriteStarted" or "IssueUnconfirmed");
         if (row.State is not ("NeedsNewPlan" or "Blocked" or "Interrupted")) return false;
         var publication = WizardView(row).Publication;
         return publication?.PullRequest is null && publication?.BranchUrl is null
@@ -52,7 +54,7 @@ internal static partial class ProjectChatEndpoints
             var row = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
             if (row is null) return Results.NotFound();
             var view = WizardView(row);
-            if (!CanRefreshExistingPlan(row)) return Conflict("This feature may already have a published branch or pull request. Reconcile the existing delivery first.");
+            if (!CanRefreshExistingPlan(row)) return Conflict("This feature may have an unconfirmed GitHub publication. Reconcile it from the feature overview before preparing implementation.");
             var target = ReadWizardSnapshot(row);
             var project = await db.Projects.AsNoTracking().SingleAsync(item => item.Id == projectId, ct);
             var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);

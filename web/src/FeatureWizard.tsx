@@ -172,7 +172,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
           <section className="wizard-card wizard-fields">
             <div className="wizard-card-heading"><span className="icon-tile"><Icon name={reviewing ? 'check' : 'file'} /></span><div>
               <h2 id={`${id}-step`} ref={heading} tabIndex={-1}>{reviewing ? 'Review your plan' : briefId ? 'Prepare implementation' : 'What should change?'}</h2>
-              <p>{reviewing ? briefId ? 'This plan uses the accepted brief as published.' : 'Check the expected behavior and edit the criteria before starting.' : 'Describe the outcome and how you’ll know it works.'}</p>
+              <p>{reviewing ? briefId ? 'This plan uses the accepted brief as saved.' : 'Check the expected behavior and edit the criteria before starting.' : 'Describe the outcome and how you’ll know it works.'}</p>
             </div></div>
             {draft.isPending ? <FeatureActivity title="Preparing your plan" detail={briefId ? 'Prism verifies the current main commit and loads the approved brief.' : 'Prism reads the current main commit and drafts the acceptance criteria.'} /> : null}
             {execute.isPending ? <FeatureActivity title="Starting implementation" detail="Prism checks the approved base and queues the feature." /> : null}
@@ -181,7 +181,8 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
                 <input id={`${id}-title`} required maxLength={120} value={reviewing.proposal.title} disabled={pending} readOnly={!!briefId} onChange={event => setProposal({ ...reviewing.proposal, title: event.target.value })} />
               </div>
               <div className="wizard-field"><label htmlFor={`${id}-scope`}>Expected behavior</label>
-                 <input id={`${id}-scope`} required maxLength={500} value={reviewing.proposal.description} disabled={pending} readOnly={!!briefId} onChange={event => setProposal({ ...reviewing.proposal, description: event.target.value })} />
+                 {briefId ? <textarea id={`${id}-scope`} rows={5} value={reviewing.proposal.description} readOnly />
+                   : <input id={`${id}-scope`} required maxLength={500} value={reviewing.proposal.description} disabled={pending} onChange={event => setProposal({ ...reviewing.proposal, description: event.target.value })} />}
               </div>
               <fieldset className="wizard-fields wizard-criteria" disabled={pending}><legend>Acceptance criteria</legend>
                 {reviewing.proposal.acceptanceCriteria.map((criterion, index) => <div className="wizard-criterion" key={index}>
@@ -263,7 +264,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
         <footer className="delivery-actionbar">
           <div className="wizard-width wizard-bar-content">
             <div className="delivery-action-note"><strong>{reviewing ? 'Starts implementation and checks' : 'Next: review the plan'}</strong>
-               <small>{reviewing ? 'Nothing is written to GitHub.' : briefId ? 'The existing feature is reused.' : 'No implementation starts at this step.'}</small></div>
+               <small>{reviewing ? 'Prism sends the approved plan and bounded code context to IBM. Nothing is written to GitHub.' : briefId ? 'The existing feature is reused.' : 'No implementation starts at this step.'}</small></div>
             <div className="wizard-bar-actions">
                {reviewing ? <button className="button button-secondary" type="button" disabled={pending} onClick={backToDescription}><Icon name="back" /> {briefId ? 'Back to brief' : 'Back to request'}</button> : null}
                {!reviewing && !briefId ? <button className="button button-secondary" type="button" disabled={pending} onClick={() => setLocal(true)}>Save local record</button> : null}

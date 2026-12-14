@@ -400,7 +400,7 @@ function McpProfileForm({ profile, projectId, expanded }: { profile: Profile; pr
         onClick={() => { setMessage(''); action.mutate('disconnect') }}>Disconnect locally</button> : null}
     </div>
     {unsaved ? <p className="secondary">Save the profile before testing these settings.</p> : null}
-    {needsFigmaSetup ? <p className="notice">Signing in to figma.com does not authorize DEV PRISM AI. Set up this app’s Remote OAuth client, then select Connect to authorize in the browser.</p> : null}
+    {needsFigmaSetup ? <p className="notice">Signing in to figma.com does not authorize IBM DEV PRISM-AI. Set up this app’s Remote OAuth client, then select Connect to authorize in the browser.</p> : null}
     {figma && !projectId ? <div id={`${id}-oauth-setup`} className="notice mcp-setup" hidden={!showFigmaSetup || !expanded}>
       {showFigmaSetup && expanded ? <FigmaCredentialSetup working={busy} setWorking={setCredentialBusy} onUpdated={() => setMessage('')} /> : null}
     </div> : null}

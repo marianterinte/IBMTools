@@ -26,6 +26,7 @@ internal static partial class ProjectChatEndpoints
     internal static void MapFeatureWizard(this RouteGroupBuilder api)
     {
         var project = api.MapGroup("/projects/{projectId:guid}");
+        MapFeatureBriefs(project);
         project.MapGet("/feature-plans/availability", WizardAvailability).Produces<WizardCapability>().Produces(404).ProducesProblem(503);
         project.MapPost("/feature-plans/check", CheckWizardSetup).Produces<WizardSetup>().Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapPost("/feature-plans", DraftWizardPlan).Produces<WizardDraft>().ProducesValidationProblem().Produces(404)
@@ -178,7 +179,8 @@ internal static partial class ProjectChatEndpoints
             if (profile is null) return Conflict("The IBM model is no longer available.");
             profile.PrepareTest(out var credential);
             if (credential is null || credential.ModelId != target.Model) return Conflict("The IBM profile changed. Refresh the plan.");
-            if (!ValidProposal(input.Proposal, credential.ApiKey)) return Invalid("proposal", "Use non-empty, single-line criteria and a title and description without control characters or secrets.");
+            if (target.ManualBrief ? !ValidManualBrief(input.Proposal, credential.ApiKey) : !ValidProposal(input.Proposal, credential.ApiKey))
+                return Invalid("proposal", "Use valid brief text and single-line criteria without credentials.");
             if (WizardPlanStructureChanged(input.Proposal, target.Proposal)) return Invalid("proposal", "Only the reviewed title, description, criteria and assumptions may be edited.");
             if (target.BriefFeatureId is not null && approved != JsonSerializer.Serialize(target.Proposal))
                 return Conflict("Implementation must use the accepted brief for this existing feature.");
@@ -296,11 +298,16 @@ internal static partial class ProjectChatEndpoints
             plan.Proposal, new(result.Run, diff, result.Review), result.Delivery, null, receipt.CreatedAt, false);
     }
 
-    /// <summary>Shows the stored Figma reference without making a provider call.</summary>
+    /// <summary>Shows a stored design link without making a provider call or claiming file access.</summary>
     private static Task<IResult> ReadWizardDesignLink(Guid projectId, Guid featureId, DevPrismDbContext db, IConfiguration configuration,
         CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
     {
-        return await FeatureFrame(projectId, featureId, db, ct) is { } source
+        var row = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
+        if (row is null) return Results.NotFound();
+        var target = ReadWizardSnapshot(row);
+        if (target.BriefDesign is { } link && TryBriefDesign(link.Provider, link.ScopeKey, out var design))
+            return Results.Ok(new WizardDesign("LinkOnly", design.SourceUrl, null, Provider: design.Provider));
+        return target.DesignId is { } id && await LoadWizardFrame(projectId, id, db, ct) is { } source
             ? Results.Ok(new WizardDesign("NotChecked", source.SourceUrl, null)) : Results.NotFound();
     });
 
@@ -617,7 +624,7 @@ internal static partial class ProjectChatEndpoints
         var publication = row.Publication is null ? null : JsonSerializer.Deserialize<WizardPublication>(row.Publication);
         return new(row.State, target.Repo, target.Base, target.Board, target.Request, JsonSerializer.Deserialize<PlanningProposal>(row.ApprovedPlan!)!,
             row.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(row.Evidence), publication?.Result, publication?.BoardStatus,
-            row.UpdatedAt, target.DesignId is not null, row.FeatureId, target.CheckProfile);
+            row.UpdatedAt, target.DesignId is not null || target.BriefDesign is not null, row.FeatureId, target.CheckProfile, target.ManualBrief);
     }
 
     internal sealed record WizardCapability(bool Enabled, string? Blocker = null, string? Reason = null, string? Runner = null);
@@ -636,13 +643,14 @@ internal static partial class ProjectChatEndpoints
     internal sealed record WizardSnapshot(string Request, string Repo, string Base, Guid TrackerVersion, string Board, long ProjectVersion,
         string Model, PlanningSource[] Sources, bool CanWriteBoard, PlanningProposal Proposal, Guid? DesignId = null, bool TrackDuringExecution = false,
         Guid? BriefFeatureId = null, string? Branch = null, DateTimeOffset? PreviousRevision = null,
-        string[]? Files = null, string? Clarification = null, string? CheckProfile = null);
+        string[]? Files = null, string? Clarification = null, string? CheckProfile = null, bool ManualBrief = false,
+        BriefDesignReference? BriefDesign = null);
     internal sealed record WizardEvidence(DotNetReactBootstrap.Result Run, string? Diff = null, FeatureReview? Review = null);
-    internal sealed record WizardPublication(DotNetReactBootstrap.DeliveryResult Result, string? BoardStatus);
+    internal sealed record WizardPublication(DotNetReactBootstrap.DeliveryResult Result, string? BoardStatus, BriefApproval? BriefApproval = null);
     internal sealed record WizardDelivery(string State, string Repository, string Base, string Board, string Request, PlanningProposal Proposal,
         WizardEvidence? Evidence, DotNetReactBootstrap.DeliveryResult? Publication, string? BoardStatus, DateTimeOffset UpdatedAt, bool HasDesign,
-        Guid? FeatureId = null, string? CheckProfile = null);
+        Guid? FeatureId = null, string? CheckProfile = null, bool ManualBrief = false);
     internal sealed record WizardDesign(string Status, string Url, DateTimeOffset? ObservedAt, string[]? Layers = null, byte[]? Png = null,
-        long? RetryAfterSeconds = null);
+        long? RetryAfterSeconds = null, string Provider = SourceSelection.Figma);
     internal sealed record WizardBoardObservation(string Status, string Url, DateTimeOffset ObservedAt, string? Column = null);
 }

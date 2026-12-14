@@ -59,10 +59,10 @@ function mergeTarget(delivery: Delivery) {
 export function FeatureBrief({ delivery }: { delivery: Delivery }) {
   return <>
     <p className="record-text">{delivery.proposal.description}</p>
-    <h3>Acceptance criteria</h3>
-    <ul className="compact-list">{delivery.proposal.acceptanceCriteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul>
-    <details><summary>Original request and assumptions</summary><p className="record-text">{delivery.request}</p>
-      {delivery.proposal.assumptions.length ? <ul>{delivery.proposal.assumptions.map((assumption, index) => <li key={index}>{assumption}</li>)}</ul> : null}</details>
+    {delivery.proposal.acceptanceCriteria.length ? <><h3>Acceptance criteria</h3>
+      <ul className="compact-list">{delivery.proposal.acceptanceCriteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul></> : null}
+    {!delivery.manualBrief ? <details><summary>Original request and assumptions</summary><p className="record-text">{delivery.request}</p>
+      {delivery.proposal.assumptions.length ? <ul>{delivery.proposal.assumptions.map((assumption, index) => <li key={index}>{assumption}</li>)}</ul> : null}</details> : null}
   </>
 }
 

@@ -1,11 +1,9 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, NavLink, useMatch, useNavigate } from 'react-router'
-import { useFigmaRestToken } from './figmaRestApi'
 import { githubCardStatus, useGitHubStatus } from './githubProjectsApi'
-import { isMcpConnected, useFigmaDesktopCheckState, useFigmaFrameEvidence, useMcpProfiles } from './mcpConnectionStatus'
+import { isMcpConnected, useDesignProviders, useMcpProfiles } from './mcpConnectionStatus'
 import { McpProviderIcon, type McpCardId } from './McpProviderIcon'
-import { penpotCardStatus, usePenpotStatus } from './penpotLocalApi'
 import { ThemeToggle } from './ThemeToggle'
 
 const icons = {
@@ -69,7 +67,7 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
       <aside className="sidebar" aria-label="Workspace sidebar">
         <Link className="brand" to="/projects">
           <span className="brand-mark"><Icon name="prism" /></span>
-          <span>DEV PRISM<span className="brand-ai"> AI</span><small>Project workspace</small></span>
+          <span><span className="brand-ibm">IBM</span> DEV PRISM<span className="brand-ai">-AI</span><small>Project workspace</small></span>
         </Link>
         <div className="project-switch">
           <label className="eyebrow" htmlFor="project-switch">Project</label>
@@ -100,7 +98,7 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
         <header className="topbar">
           <div className="topbar-title">
             <span className="icon-tile"><Icon name={project ? 'layers' : 'grid'} /></span>
-            <div><strong>{project?.name ?? 'Local workspace'}</strong><small>{project?.slug ?? 'DEV PRISM AI'}</small></div>
+            <div><strong>{project?.name ?? 'Local workspace'}</strong><small>{project?.slug ?? 'IBM DEV PRISM-AI'}</small></div>
           </div>
           <div className="topbar-heading" ref={setHeading} />
           <div className="topbar-status">
@@ -121,19 +119,11 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
 function ConnectedProviders({ to, projectId, figmaProjectId }: { to: string; projectId?: string; figmaProjectId?: string }) {
   const profiles = useMcpProfiles(projectId)
   const github = useGitHubStatus()
-  const penpot = usePenpotStatus()
-  const figmaToken = useFigmaRestToken()
-  const desktop = useFigmaDesktopCheckState()
-  const figmaVersion = figmaToken.isSuccess && figmaToken.data.configured && !figmaToken.data.unreadable ? figmaToken.data.version : undefined
-  const frames = useFigmaFrameEvidence(figmaProjectId, figmaVersion)
+  const [figma, penpot] = useDesignProviders(projectId, figmaProjectId)
   const scoped = profiles.isSuccess ? profiles.data : []
-  const figma = figmaVersion && frames.data?.length ? 'figma-rest'
-    : isMcpConnected(scoped.find(profile => profile.provider === 'Figma')) ? 'figma-mcp'
-      : desktop?.status === 'success' && desktop.data?.status === 'Connected' ? 'figma-desktop' : undefined
   const tools: { id: McpCardId; name: string; provider: string; connected: boolean }[] = [
     { id: 'GitHubProjects', name: 'GitHub', provider: 'github', connected: githubCardStatus(github).tone === 'good' },
-    { id: 'PenpotLocal', name: 'Penpot', provider: 'penpot', connected: penpotCardStatus(penpot).tone === 'good' },
-    { id: 'Figma', name: 'Figma', provider: figma ?? 'figma', connected: Boolean(figma) },
+    penpot, figma,
     { id: 'AzureDevOpsBoards', name: 'Azure DevOps', provider: 'azure', connected: isMcpConnected(scoped.find(profile => profile.provider === 'AzureDevOpsBoards')) },
   ]
   const connected = tools.filter(tool => tool.connected)

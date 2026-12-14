@@ -6,7 +6,7 @@ import { Badge } from './WorkspaceUi'
 import { featureDeliveryRequest, useLiveGitHubArtifact, type useLivePull } from './featureDeliveryApi'
 import { useGitHubStatus } from './githubProjectsApi'
 
-type Design = { status: string; url: string; observedAt?: string; layers?: string[]; png?: string; retryAfterSeconds?: number }
+type Design = { status: string; provider?: string; url: string; observedAt?: string; layers?: string[]; png?: string; retryAfterSeconds?: number }
 type Issue = { status: string; issue?: { number: number; title: string; state: string; description: string; truncated: boolean; observedAt: string } }
 type Board = { status: string; url: string; observedAt: string; column?: string }
 
@@ -38,6 +38,15 @@ export function FeatureDesign({ projectId, featureId }: { projectId: string; fea
     onError: () => { setOutline(undefined); setImage(undefined) },
   })
   const result = read.data
+  if (reference.isPending) return <p className="panel" role="status">Loading design reference…</p>
+  if (reference.isError) return <p className="notice" role="status">This design reference is unavailable.</p>
+  if (reference.data?.status === 'LinkOnly') {
+    const provider = reference.data.provider === 'PenpotLocal' ? 'Penpot' : 'Figma'
+    return <section className="panel" aria-label="Feature design">
+      <div className="panel-heading"><div><h2>Design</h2><p>Prism saved the link, not a copy of the design. Access is managed by {provider}.</p></div><Badge tone="neutral">{provider} · Link only</Badge></div>
+      <a className="button button-secondary" href={reference.data.url} target="_blank" rel="noreferrer">Open in {provider}</a>
+    </section>
+  }
   return <section className="panel" aria-label="Feature design">
     <div className="panel-heading"><div><h2>Design</h2><p>Read-only reference from Figma Remote MCP.</p></div><Badge tone="neutral">Figma frame</Badge></div>
     <div className="button-row">
@@ -45,7 +54,6 @@ export function FeatureDesign({ projectId, featureId }: { projectId: string; fea
       <button type="button" className="button button-secondary" disabled={!reference.data || read.isPending || !!retryAt} onClick={() => read.mutate(false)}>Read frame outline</button>
       <button type="button" className="button button-secondary" disabled={!reference.data || read.isPending || !!retryAt} onClick={() => read.mutate(true)}>Load preview</button>
     </div>
-    {reference.error ? <p className="notice" role="status">This design reference is unavailable.</p> : null}
     {read.error ? <p className="notice error" role="alert">{read.error.message}</p> : null}
     {read.isPending ? <p role="status">Reading Figma…</p> : null}
     {retryAt ? <p role="status">Figma is rate limiting reads. Try again after {new Date(retryAt).toLocaleString()}.</p> : null}

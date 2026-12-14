@@ -1,5 +1,7 @@
 // Spec: 03_UI_UX_SPEC and 06_CONNECTORS_AND_SYNC. Share redacted provider status between the cards and workspace shortcuts.
 import { skipToken, useMutationState, useQuery } from '@tanstack/react-query'
+import { useFigmaRestToken } from './figmaRestApi'
+import { penpotCardStatus, usePenpotStatus } from './penpotLocalApi'
 
 export type McpProvider = 'AzureDevOpsBoards' | 'Figma'
 export type McpProfile = {
@@ -52,4 +54,22 @@ export function figmaFrameEvidenceKey(projectId?: string, version?: string) {
 /** Shares verified link IDs in memory. No read is triggered by observing this evidence. */
 export function useFigmaFrameEvidence(projectId?: string, version?: string) {
   return useQuery<readonly string[]>({ queryKey: figmaFrameEvidenceKey(projectId, version), queryFn: skipToken })
+}
+
+/** Reuses scope-specific read evidence; green does not establish file access or design write permission. */
+export function useDesignProviders(projectId?: string, figmaProjectId = projectId) {
+  const profiles = useMcpProfiles(projectId)
+  const penpot = usePenpotStatus()
+  const token = useFigmaRestToken()
+  const desktop = useFigmaDesktopCheckState()
+  const version = token.isSuccess && token.data.configured && !token.data.unreadable ? token.data.version : undefined
+  const frames = useFigmaFrameEvidence(figmaProjectId, version)
+  const scoped = profiles.isSuccess ? profiles.data : []
+  const figma = version && frames.data?.length ? 'figma-rest'
+    : isMcpConnected(scoped.find(profile => profile.provider === 'Figma')) ? 'figma-mcp'
+      : desktop?.status === 'success' && desktop.data?.status === 'Connected' ? 'figma-desktop' : undefined
+  return [
+    { id: 'Figma', name: 'Figma', provider: figma ?? 'figma', connected: Boolean(figma), editor: 'https://www.figma.com/files/' },
+    { id: 'PenpotLocal', name: 'Penpot', provider: 'penpot', connected: penpotCardStatus(penpot).tone === 'good', editor: 'http://127.0.0.1:9001/' },
+  ] as const
 }

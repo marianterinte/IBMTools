@@ -6,6 +6,9 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { DecisionHighlights, DecisionMemory } from './DecisionMemory'
 import { FeatureDeleteDialog } from './FeatureDeleteDialog'
 import { FeatureBoardLinks } from './FeatureBoardLinks'
+import { FeatureBriefPublication } from './FeatureBriefPublication'
+import { useDesignProviders } from './mcpConnectionStatus'
+import { McpProviderIcon } from './McpProviderIcon'
 import { FeatureBrief, FeatureDeliveryView } from './FeatureDeliveryView'
 import { FeatureDesign, FeatureIssue } from './FeatureSourceDetails'
 import { useFeatureDelivery } from './featureDeliveryApi'
@@ -48,7 +51,7 @@ export function FeatureWorkspace({ projectId, featureId }: {
   return <>
     <PageIntro eyebrow="Project / Features" title="Features" description={source ? 'Work and status come from your active tracker. Open a linked feature for its details and decisions in Prism.' : 'See work and status from the active project tracker.'}
       action={<div className="button-row">
-         <DeliveryWizardLink page={page} />
+         <FeatureEntryActions page={page} projectId={projectId} />
          {source?.provider === 'GitHubProjects' ? <Link className="button button-secondary" to={`${page}?view=pulls`}>Open pull requests</Link> : null}
         {source ? <a className="button button-secondary" href={source.sourceUrl} target="_blank" rel="noreferrer">{source.provider === 'GitHubProjects' ? 'Open GitHub board' : 'Open Azure DevOps'}</a> : null}
         <Link className="button button-secondary" to={`${page}?view=prism`}>Prism features</Link>
@@ -58,10 +61,24 @@ export function FeatureWorkspace({ projectId, featureId }: {
   </>
 }
 
-/** Opens delivery setup even if the workstation is not ready to implement. */
-function DeliveryWizardLink({ page }: { page: string }) {
+/** Keeps design and delivery entry points together on the board and local registry. */
+function FeatureEntryActions({ page, projectId }: { page: string; projectId: string }) {
   const { search } = useLocation()
-  return <Link className="button button-primary" to={`${page}/new`} state={{ featureListSearch: search }}><Icon name="plus" /> New feature</Link>
+  const providers = useDesignProviders(projectId)
+  const connected = providers.filter(item => item.connected)
+  return <>
+    <Link className="button button-primary" to={`${page}/new`} state={{ featureListSearch: search }}><Icon name="plus" /> New feature</Link>
+    <span className="design-entry"><Link className="button button-secondary" to={`${page}/design`} state={{ featureListSearch: search }}><Icon name="layers" /> Design feature</Link>
+      <span className="design-providers" role="group" aria-label="Design provider connections">
+        {(connected.length ? connected : providers).map(item => {
+          const status = `${item.name}: ${item.connected ? 'Connected (not a write grant)' : 'Connection not verified'}`
+          return <Link key={item.id} className="design-provider" data-connected={item.connected} title={status} aria-label={status}
+            to={`/projects/${projectId}/connections?settings=1&provider=${item.provider}`}>
+            <McpProviderIcon provider={item.id} /><span className="connection-led" aria-hidden="true" />
+          </Link>
+        })}
+      </span></span>
+  </>
 }
 
 /** Lists the PostgreSQL registry and provides explicitly confirmed work item actions. */
@@ -103,7 +120,7 @@ function FeatureListView({ projectId, page, api, showBoard }: {
   return (
     <>
       <PageIntro eyebrow="Project / Features" title="Features" description="Manage Prism work items independently of your remote tracker."
-        action={<div className="button-row"><DeliveryWizardLink page={page} />
+        action={<div className="button-row"><FeatureEntryActions page={page} projectId={projectId} />
         {showBoard ? <Link className="button button-secondary" to={page}>Back to tracker</Link> : null}
         <Link className="button button-secondary" to={`${page}?view=tracker`}><Icon name="plug" /> Tracker settings</Link></div>} />
       <WorkspaceColumns context={<>
@@ -159,7 +176,10 @@ function FeatureDetail({ projectId, featureId, page, api, prismOnly }: {
   const [deleting, setDeleting] = useState<Feature>()
   const delivery = useFeatureDelivery(projectId, featureId)
   const [params] = useSearchParams()
+  const { state } = useLocation()
   const selectedTab = params.get('tab')
+  const isBrief = delivery.data?.state.startsWith('Brief') ?? false
+  const awaitingReconciliation = delivery.data?.manualBrief && ['BriefWriteStarted', 'IssueUnconfirmed'].includes(delivery.data.publication?.status ?? '')
   const deliveryTab = Boolean(delivery.data && !delivery.data.state.startsWith('Brief'))
     && (selectedTab === 'delivery' || (!selectedTab && Boolean(delivery.data?.publication?.pullRequest)))
   const designTab = delivery.data?.hasDesign && params.get('tab') === 'design'
@@ -168,12 +188,12 @@ function FeatureDetail({ projectId, featureId, page, api, prismOnly }: {
       <PageIntro eyebrow="Project / Features / Detail" title={featureData?.name ?? 'Feature details'} description="Feature brief, linked sources and decisions."
         action={<div className="button-row">
           {delivery.data?.state.startsWith('Brief') && delivery.data.publication?.issueUrl ? <a className="text-link" href={delivery.data.publication.issueUrl} target="_blank" rel="noreferrer">Open original issue</a> : null}
-          {delivery.data?.state.startsWith('Brief') ? <Link className="button button-primary" to={`${page}/new?brief=${featureId}`}>Implement feature <Icon name="arrow" /></Link> : null}
+          {isBrief && !awaitingReconciliation ? <Link className="button button-primary" to={`${page}/new?brief=${featureId}`}>Implement feature <Icon name="arrow" /></Link> : null}
           {delivery.data && !delivery.data.state.startsWith('Brief') && !deliveryTab ? <Link className={`button ${delivery.data.state === 'ReadyToPublish' ? 'button-primary' : 'button-secondary'}`} to={`${page}/${featureId}?tab=delivery`}>{delivery.data.state === 'ReadyToPublish' ? 'Review delivery' : 'View delivery'}</Link> : null}
           {deliveryTab ? <Link className="button button-secondary" to={`${page}/new`}><Icon name="plus" /> New feature</Link> : null}
-          {featureData ? <button type="button" className="button button-secondary" aria-haspopup="dialog"
+          {featureData && !delivery.data?.manualBrief ? <button type="button" className="button button-secondary" aria-haspopup="dialog"
             onClick={event => { event.currentTarget.focus(); setDeleting(featureData) }}>Delete {featureData.kind === 'user-story' ? 'user story' : 'feature'}</button> : null}
-          <Link className="button button-secondary" to={page}><Icon name="back" /> Features</Link>
+          <Link className="button button-secondary" to={delivery.data?.manualBrief && isBrief ? `${page}?view=prism` : page}><Icon name="back" /> Features</Link>
         </div>} />
       <WorkspaceColumns context={<>
         {featureData ? <>
@@ -186,20 +206,23 @@ function FeatureDetail({ projectId, featureId, page, api, prismOnly }: {
         {feature.isError ? <p className="notice error" role="alert">{feature.error.message}</p> : null}
         {delivery.error ? <p className="notice error" role="alert">{delivery.error.message} <button type="button" className="button button-secondary" onClick={() => void delivery.refetch()}>Retry loading delivery</button></p> : null}
         {featureData ? <>
-          {delivery.data && !delivery.data.state.startsWith('Brief') ? <nav className="explorer-views" aria-label="Feature views">
+          {delivery.data && (!isBrief || delivery.data.hasDesign) ? <nav className="explorer-views" aria-label="Feature views">
             <Link className={`button ${deliveryTab || designTab ? 'button-secondary' : 'button-primary'}`} aria-current={!deliveryTab && !designTab ? 'page' : undefined} to={`${page}/${featureId}?tab=overview`}>Overview</Link>
-            <Link className={`button ${deliveryTab ? 'button-primary' : 'button-secondary'}`} aria-current={deliveryTab ? 'page' : undefined} to={`${page}/${featureId}?tab=delivery`}>Delivery</Link>
+            {!isBrief ? <Link className={`button ${deliveryTab ? 'button-primary' : 'button-secondary'}`} aria-current={deliveryTab ? 'page' : undefined} to={`${page}/${featureId}?tab=delivery`}>Delivery</Link> : null}
             {delivery.data.hasDesign ? <Link className={`button ${designTab ? 'button-primary' : 'button-secondary'}`} aria-current={designTab ? 'page' : undefined} to={`${page}/${featureId}?tab=design`}>Design</Link> : null}
           </nav> : null}
           {deliveryTab && delivery.data ? <FeatureDeliveryView key={featureId} projectId={projectId} featureId={featureId} delivery={delivery.data} /> : designTab ? <FeatureDesign key={featureId} projectId={projectId} featureId={featureId} /> : <>
             <section className="panel" aria-labelledby="feature-overview-title">
-              <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="feature-overview-title">Feature overview</h2><p>Stored in this workspace.</p></div><Badge tone="accent">Local record</Badge></div>
+              <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="feature-overview-title">{isBrief ? 'Feature brief' : 'Feature overview'}</h2><p>Stored in this workspace.</p></div><Badge tone="accent">{isBrief ? 'Saved brief' : 'Local record'}</Badge></div>
+              {isBrief && state?.featureBriefSaved ? <p className="notice" role="status">Brief saved in Prism. No implementation was started.</p> : null}
               {delivery.data ? <FeatureBrief delivery={delivery.data} /> : <>
                 <p className="record-text">{featureData.description || 'No description has been recorded.'}</p>
                 {prismOnly && delivery.isSuccess ? <IssueDelivery key={featureId} item={featureData} projectId={projectId} /> : null}
               </>}
-              {delivery.data?.state.startsWith('Brief') && delivery.data.publication?.issueUrl ? <FeatureIssue projectId={projectId} featureId={featureId} /> : null}
-                {delivery.data?.state === 'BriefPending' ? <p className="notice">{delivery.data.publication?.message ?? 'The earlier issue publication was not confirmed.'} Open the wizard to continue with this feature; publication will verify the existing issue separately.</p> : null}
+              {isBrief && delivery.data?.manualBrief ? <FeatureBriefPublication projectId={projectId} featureId={featureId} delivery={delivery.data} /> : null}
+              {awaitingReconciliation ? <p className="notice">Reconcile the earlier GitHub attempt before preparing implementation.</p> : null}
+              {isBrief && delivery.data?.publication?.issueUrl ? <FeatureIssue projectId={projectId} featureId={featureId} /> : null}
+              {delivery.data?.state === 'BriefPending' && !delivery.data.manualBrief ? <p className="notice">{delivery.data.publication?.message ?? 'The earlier issue publication was not confirmed.'} Open the wizard to continue with this feature; publication will verify the existing issue separately.</p> : null}
             </section>
             <FeatureBoardLinks key={`board-links-${featureId}`} projectId={projectId} featureId={featureId} />
             <DecisionMemory key={featureId} projectId={projectId} featureId={featureId} />

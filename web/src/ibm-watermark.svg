@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 148 54">
+  <!-- Decorative striped lettering for the local workspace banner. -->
+  <defs>
+    <linearGradient id="blue" x2="1" y2="1">
+      <stop stop-color="#0f62fe"/>
+      <stop offset="1" stop-color="#78a9ff"/>
+    </linearGradient>
+    <pattern id="stripes" width="148" height="7" patternUnits="userSpaceOnUse">
+      <path fill="#fff" d="M0 0h148v4.75H0z"/>
+    </pattern>
+    <mask id="bars" maskUnits="userSpaceOnUse" x="0" y="0" width="148" height="54">
+      <path fill="url(#stripes)" d="M0 0h148v54H0z"/>
+    </mask>
+  </defs>
+  <path mask="url(#bars)" fill="url(#blue)" fill-rule="evenodd" d="M0 0h29v12h-7v30h7v12H0V42h7V12H0z M35 0h31c12 0 18 6 18 14 0 6-3 10-8 12 7 2 11 7 11 13 0 9-7 15-20 15H35V42h6V12h-6z M55 12v9h9c4 0 6-2 6-5s-2-4-6-4z M55 32v10h11c4 0 6-2 6-5s-2-5-6-5z M91 0h19l9 24 9-24h20v12h-6v30h6v12h-24V42h5V23l-10 26-10-26v19h5v12H91V42h6V12h-6z"/>
+</svg>

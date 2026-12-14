@@ -180,7 +180,7 @@ internal sealed partial class OpenCodeModelProbe
 
     private static bool ValidText(string? value, int max, string key) => value is { Length: > 0 }
         && value.Length <= max && !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl) && !Sensitive(value, key);
-    internal static bool Sensitive(string value, string key) => value.Contains(key, StringComparison.Ordinal)
+    internal static bool Sensitive(string value, string? key = null) => (key is { Length: > 0 } && value.Contains(key, StringComparison.Ordinal))
         || SecretLike().IsMatch(value) || OtherSecret().IsMatch(value);
 
     [GeneratedRegex(@"\A[a-z][a-z0-9-]{0,19}\z", RegexOptions.NonBacktracking)]

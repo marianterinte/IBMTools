@@ -18,6 +18,7 @@ type ProjectList = { items: Project[] }
 const api = '/api/v1/projects'
 const projectsKey = ['operator-projects'] as const
 const FeatureWizard = lazy(() => import('./FeatureWizard').then(module => ({ default: module.FeatureWizard })))
+const FeatureDesigner = lazy(() => import('./FeatureDesigner').then(module => ({ default: module.FeatureDesigner })))
 
 async function readJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { cache: 'no-store', ...init })
@@ -35,6 +36,7 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
   const routeProjectId = useMatch('/projects/:projectId/*')?.params.projectId
   const onProjectChat = !!useMatch('/projects/:projectId/chat')
   const onFeatureWizard = !!useMatch('/projects/:projectId/features/new')
+  const onFeatureDesigner = !!useMatch('/projects/:projectId/features/design')
   const onProjectDirectory = !!useMatch('/projects')
   const location = useLocation()
   const keepProject = onProjectDirectory || location.pathname.startsWith('/settings/') || location.pathname === '/'
@@ -57,13 +59,14 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
       </WorkspaceFrame>} />
       <Route path="/settings/ai" element={<Navigate to="/settings/mcp?tab=ai" replace />} />
       <Route path="/projects/:projectId/features/new" element={<ProjectView frame={frame} wizard />} />
+      <Route path="/projects/:projectId/features/design" element={<ProjectView frame={frame} designer />} />
       <Route path="/projects/:projectId/features/:featureId" element={<ProjectView frame={frame} />} />
       <Route path="/projects/:projectId/:section?" element={<ProjectView frame={frame} />} />
       <Route path="*" element={<WorkspaceFrame {...frame}>
         <PageIntro eyebrow="Local workspace" title="Page unavailable" description="Return to the project directory to continue." action={<Link className="button button-secondary" to="/projects"><Icon name="back" /> All projects</Link>} />
       </WorkspaceFrame>} />
     </Routes>
-    {!onProjectChat && !onFeatureWizard ? <ProjectChatLauncher key={location.key} project={active} projects={frame.projects ?? []} /> : null}
+    {!onProjectChat && !onFeatureWizard && !onFeatureDesigner ? <ProjectChatLauncher key={location.key} project={active} projects={frame.projects ?? []} /> : null}
   </>
 }
 
@@ -180,7 +183,7 @@ function ProjectPicker({ projects, activeId }: { projects: { data?: ProjectList;
   )
 }
 
-function ProjectView({ frame, wizard }: { frame: { health: WorkspaceHealth; projects?: ProjectOption[]; projectsLoading: boolean }; wizard?: boolean }) {
+function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHealth; projects?: ProjectOption[]; projectsLoading: boolean }; wizard?: boolean; designer?: boolean }) {
   const { projectId, featureId, section } = useParams()
   const project = useQuery({
     queryKey: ['project', projectId],
@@ -195,11 +198,14 @@ function ProjectView({ frame, wizard }: { frame: { health: WorkspaceHealth; proj
   if (wizard) return <Suspense fallback={<main className="workspace-main"><p role="status">Opening the feature wizard…</p></main>}>
     <FeatureWizard key={`${project.data.id}:${new URLSearchParams(location.search).get('brief') ?? 'new'}`} projectId={project.data.id} projectName={project.data.name} />
   </Suspense>
-  const current = featureId ? 'features' : section
+  const current = designer ? 'design-feature' : featureId ? 'features' : section
   if (!current) return <Navigate to={`${base}/features`} replace />
   return (
     <WorkspaceFrame {...frame} project={project.data}>
       {current === 'features' ? <FeatureWorkspace projectId={project.data.id} featureId={featureId} /> : null}
+      {designer ? <Suspense fallback={<p role="status">Opening Design feature…</p>}>
+        <FeatureDesigner key={project.data.id} projectId={project.data.id} />
+      </Suspense> : null}
       {current === 'chat' ? <ProjectChat key={project.data.id} projectId={project.data.id} /> : null}
       {current === 'preview' ? <AppPreview key={project.data.id} projectId={project.data.id} /> : null}
       {current === 'delivery' ? <ProjectDelivery key={project.data.id} project={project.data} /> : null}
@@ -210,7 +216,7 @@ function ProjectView({ frame, wizard }: { frame: { health: WorkspaceHealth; proj
         </WorkspaceColumns>
       </> : null}
       {current === 'connections' ? <ConnectivityPage project={project.data} scoped /> : null}
-      {!['features', 'preview', 'chat', 'delivery', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}
+      {!['features', 'design-feature', 'preview', 'chat', 'delivery', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}
     </WorkspaceFrame>
   )
 }

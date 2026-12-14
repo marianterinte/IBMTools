@@ -21,7 +21,7 @@ const messages: Record<string, string> = {
   UnverifiedBoard: 'GitHub replied, but the response did not match the selected board or the expected Projects format.',
   ProtocolError: 'The GitHub MCP server failed to complete this operation. This is separate from GitHub sign-in.',
   ReadTimedOut: 'GitHub did not finish the board read in time. Try Load board again.',
-  ReadFailed: 'DEV PRISM AI encountered an unexpected error while reading the board.',
+  ReadFailed: 'IBM DEV PRISM-AI encountered an unexpected error while reading the board.',
   Unavailable: 'The connection to GitHub MCP failed. Try again later.',
 }
 

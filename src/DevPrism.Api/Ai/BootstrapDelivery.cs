@@ -167,25 +167,30 @@ internal sealed partial class DotNetReactBootstrap
     /// <summary>Creates or verifies the approved task without pushing a branch or publishing any code.</summary>
     internal async Task<DeliveryResult> PrepareFeatureTask(Guid projectId, string repo, Guid featureId, OpenCodeModelProbe.PlanningProposal proposal,
         GitHubProjectRef board, McpSessionState.AccessToken? boardToken, string column, CancellationToken ct, string? expectedIssue = null,
-        bool includeAssumptions = false)
+        bool includeAssumptions = false, bool reconcileOnly = false, bool reviewedBrief = false)
     {
-        if (Target(projectId, repo, feature: true) is not { } target || !await CheckOrigin(target, ct))
-            return new("IssueUnavailable", "The configured repository could not be verified.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(32));
         var token = deadline.Token;
         string? issueUrl = null;
         try
         {
+            if (reviewedBrief && boardToken?.CanWriteProjects != true)
+                return new("BoardPermissionRequired", "GitHub Projects write access is no longer available.");
+            if (Target(projectId, repo, feature: true) is not { } target || !await CheckOrigin(target, token))
+                return new("IssueUnavailable", "The configured repository could not be verified.");
             var login = await Run(target.Git, ["-C", target.Directory, "credential", "fill"],
                 $"protocol=https\nhost=github.com\npath={repo}.git\n\n", token, 8192, nonInteractiveGit: true);
             var secret = login.Exit == 0 ? login.Output.Split('\n').Select(line => line.TrimEnd('\r'))
                 .FirstOrDefault(line => line.StartsWith("password=", StringComparison.Ordinal))?[9..] : null;
             if (string.IsNullOrWhiteSpace(secret)) return new("IssueAuthRequired", "Sign in through Git to let Prism create the GitHub issue.");
+            if (reviewedBrief && new[] { proposal.Title, FeatureIssueBody(proposal, featureId, null, null, includeAssumptions) }
+                .Any(text => OpenCodeModelProbe.Sensitive(text, secret) || OpenCodeModelProbe.Sensitive(text, boardToken?.Value)))
+                return new("SensitiveInput", "The reviewed issue appears to contain credentials. Nothing was sent to GitHub.");
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
             http.DefaultRequestHeaders.UserAgent.ParseAdd("DevPrism/1.0");
             http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-            var issue = await EnsureFeatureIssue(http, repo, target.Directory, secret, proposal, featureId, null, null, token, expectedIssue, includeAssumptions);
+            var issue = await EnsureFeatureIssue(http, repo, target.Directory, secret, proposal, featureId, null, null, token, expectedIssue, includeAssumptions, reconcileOnly);
             issueUrl = issue.Url;
             if (issue.Node is null) return new(issue.Status, issue.Message, IssueUrl: issueUrl);
             if (boardToken?.CanWriteProjects != true)
@@ -199,13 +204,27 @@ internal sealed partial class DotNetReactBootstrap
         { return new("IssueUnconfirmed", "Prism could not confirm the task or board update. A retry checks for the existing task first.", IssueUrl: issueUrl); }
     }
 
+    /// <summary>Builds the same issue body for review and dispatch, with a stable marker for reconciliation.</summary>
+    internal static string FeatureIssueBody(OpenCodeModelProbe.PlanningProposal? feature, Guid? featureId, string? branchUrl, string? commit,
+        bool includeAssumptions)
+    {
+        var content = feature is null ? "Initial ASP.NET Core and React project. Both builds, two API smoke tests and two frontend tests passed."
+            : feature.Description + (feature.AcceptanceCriteria.Length > 0 ? "\n\nAcceptance criteria:\n- " + string.Join("\n- ", feature.AcceptanceCriteria) : "")
+                + (includeAssumptions && feature.Assumptions.Length > 0 ? "\n\nAssumptions:\n- " + string.Join("\n- ", feature.Assumptions) : "")
+                + (commit is null ? "" : "\n\nVerified: .NET and React builds, API and frontend checks passed.");
+        return $"<!-- devprism:{FeatureIssueKey(featureId)} -->\n{content}" + (commit is null ? "" : $"\n\nBranch: {branchUrl}\nCommit: `{commit}`");
+    }
+
+    /// <summary>Provides stable issue identity across independently approved publication and delivery.</summary>
+    private static string FeatureIssueKey(Guid? id) => id is { } featureId ? "dishrating-feature-" + featureId.ToString("N") : "dishrating-starter-v1";
+
     /// <summary>Resolves one issue by its stable marker or recorded identity before attempting creation.</summary>
     private static async Task<IssueResult> EnsureFeatureIssue(HttpClient http, string repo, string directory, string secret,
         OpenCodeModelProbe.PlanningProposal? feature, Guid? featureId, string? branchUrl, string? commit, CancellationToken token, string? expectedIssue = null,
-        bool includeAssumptions = false)
+        bool includeAssumptions = false, bool reconcileOnly = false)
     {
             var endpoint = "https://api.github.com/repos/" + repo + "/issues";
-            var key = featureId is { } id ? "dishrating-feature-" + id.ToString("N") : "dishrating-starter-v1";
+            var key = FeatureIssueKey(featureId);
             var marker = $"<!-- devprism:{key} -->";
             if (expectedIssue is not null)
             {
@@ -253,21 +272,18 @@ internal sealed partial class DotNetReactBootstrap
                 if (more) return new("IssueUnconfirmed", "The bounded GitHub issue lookup was incomplete. Prism did not create another issue.");
                 if (issueNumber <= 0)
                 {
-                    if (known == "attempted") return new("IssueUnconfirmed", "An earlier issue request was not confirmed; Prism did not create another issue.");
+                    if (reconcileOnly || known == "attempted") return new("IssueUnconfirmed", "An earlier issue request was not confirmed; Prism did not create another issue.");
                     await File.WriteAllTextAsync(ledger, "attempted", token);
                     using var created = await Send(http, HttpMethod.Post, endpoint, secret, new
                     {
                         title = feature?.Title ?? "Initialize DishRating (.NET + React)",
-                        body = $"{marker}\n{(feature is null ? "Initial ASP.NET Core and React project. Both builds, two API smoke tests and two frontend tests passed."
-                             : feature.Description + "\n\nAcceptance criteria:\n- " + string.Join("\n- ", feature.AcceptanceCriteria)
-                             + (includeAssumptions && feature.Assumptions.Length > 0 ? "\n\nAssumptions:\n- " + string.Join("\n- ", feature.Assumptions) : "")
-                             + (commit is null ? "" : "\n\nVerified: .NET and React builds, API and frontend checks passed."))}"
-                            + (commit is null ? "" : $"\n\nBranch: {branchUrl}\nCommit: `{commit}`"),
+                        body = FeatureIssueBody(feature, featureId, branchUrl, commit, includeAssumptions),
                     }, token);
                     if (!created.IsSuccessStatusCode)
                     {
-                        if ((int)created.StatusCode is 400 or 401 or 403 or 404 or 410 or 422 or 429) File.Delete(ledger);
-                        return new("IssueUnavailable", $"GitHub issue creation was not confirmed (HTTP {(int)created.StatusCode}).");
+                        var rejected = (int)created.StatusCode is 400 or 401 or 403 or 404 or 410 or 422 or 429;
+                        if (rejected) File.Delete(ledger);
+                        return new(rejected ? "IssueUnavailable" : "IssueUnconfirmed", $"GitHub issue creation was not confirmed (HTTP {(int)created.StatusCode}).");
                     }
                     using var issue = await ReadJson(created, token);
                     issueNumber = issue.RootElement.GetProperty("number").GetInt32();
@@ -283,7 +299,7 @@ internal sealed partial class DotNetReactBootstrap
                 {
                     using var issue = await ReadJson(found, token);
                     if (McpJson.Text(issue.RootElement, "body")?.Contains(marker, StringComparison.Ordinal) == true
-                        || feature is not null && McpJson.Text(issue.RootElement, "title") == feature.Title && MatchesManualIssue(issue.RootElement, feature))
+                        || !includeAssumptions && feature is not null && McpJson.Text(issue.RootElement, "title") == feature.Title && MatchesManualIssue(issue.RootElement, feature))
                         nodeId = McpJson.Text(issue.RootElement, "node_id");
                 }
             }

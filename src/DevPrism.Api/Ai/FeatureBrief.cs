@@ -1,0 +1,194 @@
+// Spec: 09_CHAT_AND_ACTIONS, 11_API_AND_EVENTS, ADR-33. Standalone local feature design and reviewed GitHub publication.
+namespace DevPrism.Api.Ai;
+
+using System.Text.Json;
+using DevPrism.Api.Features;
+using DevPrism.Api.Local;
+using DevPrism.Api.Mcp;
+using DevPrism.Api.Projects;
+using DevPrism.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using static OpenCodeModelProbe;
+
+internal static partial class ProjectChatEndpoints
+{
+    /// <summary>Registers local brief creation and the separate GitHub review and approval operations.</summary>
+    private static void MapFeatureBriefs(RouteGroupBuilder project)
+    {
+        project.MapPost("/feature-briefs", SaveFeatureBrief).Produces<WizardAccepted>(201).Produces<WizardAccepted>()
+            .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        var brief = project.MapGroup("/features/{featureId:guid}/brief-publication");
+        brief.MapGet("", ReviewBriefPublication).Produces<BriefPublicationReview>().Produces(404).ProducesProblem(503);
+        brief.MapPost("", PublishReviewedBrief).Produces<WizardDelivery>().ProducesValidationProblem().Produces(404)
+            .ProducesProblem(409).ProducesProblem(503);
+    }
+
+    /// <summary>Saves the feature and its immutable brief atomically; no model, provider or worker is called.</summary>
+    private static Task<IResult> SaveFeatureBrief(Guid projectId, FeatureBriefInput input, DevPrismDbContext db,
+        IConfiguration configuration, TimeProvider clock, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
+    {
+        if (input.RequestId == Guid.Empty) return Invalid("requestId", "A save request identifier is required.");
+        var title = input.Title?.Trim() ?? "";
+        var description = input.Description?.ReplaceLineEndings("\n").Trim() ?? "";
+        if (input.Criteria?.Length > 4) return Invalid("criteria", "Use at most four acceptance criteria.");
+        var proposal = new PlanningProposal(FeatureRecord.Feature, title, description,
+            input.Criteria?.Select(line => line?.Trim() ?? "").ToArray() ?? [], [], []);
+        if (!ValidManualBrief(proposal)) return Invalid("brief", "Enter a title (up to 120 characters), a description (up to 2,000), and up to four single-line criteria (140 characters each). Do not include credentials or HTML comments.");
+        if (input.DesignSelectionId is not null && (input.DesignUrl is not null || input.DesignProvider is not null))
+            return Invalid("design", "Choose a saved design or paste a link, not both.");
+        SourceSelection? design = null;
+        if (input.DesignSelectionId is { } id)
+        {
+            var saved = await SourceSelectionEndpoints.SavedSelections(db, projectId).AsNoTracking().SingleOrDefaultAsync(row => row.Id == id, ct);
+            if (saved is null || !TryBriefDesign(saved.Provider, saved.ScopeKey, out design)) return Results.NotFound();
+        }
+        else if (input.DesignUrl is not null || input.DesignProvider is not null)
+        {
+            if (input.DesignProvider is not (SourceSelection.Figma or SourceSelection.Penpot)
+                || !SourceSelection.TryParse(input.DesignProvider, input.DesignUrl, out design))
+                return Invalid("designUrl", "Paste a Figma Design file or frame link, or a file link from local Penpot on port 9001.");
+        }
+        var link = design is null ? null : new BriefDesignReference(design.Provider, design.ScopeKey);
+        var approved = JsonSerializer.Serialize(proposal);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (!await LockBriefProject(projectId, db, ct)) return Results.NotFound();
+        var prior = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId && row.Id == input.RequestId, ct);
+        if (prior is not null)
+            return prior.FeatureId is { } existing && ReadWizardSnapshot(prior) is { ManualBrief: true } savedBrief
+                && savedBrief.BriefDesign == link && SameApproval(prior.ApprovedPlan, approved)
+                ? Results.Ok(new WizardAccepted(existing)) : Conflict("This save request already belongs to a different brief.");
+        var slug = FeatureKey(title);
+        slug = (slug.Length == 0 ? "feature" : slug[..Math.Min(slug.Length, 40)].TrimEnd('-')) + "-" + input.RequestId.ToString("N");
+        if (FeatureEndpoints.Validate(projectId, new(slug, title, description), clock, out var feature) is { } error) return error;
+        if (await db.Features.AnyAsync(row => row.ProjectId == projectId && row.Key == slug, ct)) return Conflict("This feature key already exists.");
+        var projectVersion = await db.Projects.Where(row => row.Id == projectId).Select(row => row.Version).SingleAsync(ct);
+        var snapshot = new WizardSnapshot(description, "", "", Guid.Empty, "", projectVersion, "", [], false, proposal,
+            ManualBrief: true, BriefDesign: link);
+        db.Features.Add(feature!);
+        db.FeatureDeliveryPlans.Add(new() { Id = input.RequestId, ProjectId = projectId, FeatureId = feature!.Id,
+            Snapshot = JsonSerializer.Serialize(snapshot), ApprovedPlan = approved, State = "BriefSaved", UpdatedAt = DatabaseTime(clock) });
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return Results.Created($"/api/v1/projects/{projectId:D}/features/{feature.Id:D}", new WizardAccepted(feature.Id));
+    });
+
+    /// <summary>Checks operator-authored content without imposing the model-generated task graph contract.</summary>
+    private static bool ValidManualBrief(PlanningProposal proposal, string? modelKey = null)
+    {
+        bool Valid(string? text, int max, bool multiline = false) => text is { Length: > 0 } && text.Length <= max
+            && !string.IsNullOrWhiteSpace(text) && !text.Any(ch => char.IsControl(ch) && !(multiline && ch == '\n'))
+            && !text.Contains("<!--", StringComparison.Ordinal) && !Sensitive(text, modelKey);
+        return proposal.Kind == FeatureRecord.Feature && Valid(proposal.Title, 120) && Valid(proposal.Description, 2000, multiline: true)
+            && proposal.AcceptanceCriteria is { Length: <= 4 } && proposal.AcceptanceCriteria.All(line => Valid(line, 140))
+            && proposal.Assumptions is { Length: 0 } && proposal.Tasks is { Length: 0 };
+    }
+
+    /// <summary>Allows only the two design providers and reconstructs their canonical, credential-free links.</summary>
+    private static bool TryBriefDesign(string provider, string scopeKey,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out SourceSelection? design)
+    {
+        design = null;
+        return provider is SourceSelection.Figma or SourceSelection.Penpot && SourceSelection.TryRead(provider, scopeKey, out design);
+    }
+
+    /// <summary>Reads the exact proposed issue and board operation without contacting a provider.</summary>
+    private static Task<IResult> ReviewBriefPublication(Guid projectId, Guid featureId, DevPrismDbContext db,
+        IConfiguration configuration, DotNetReactBootstrap runner, GitHubAuthorization github, TimeProvider clock, CancellationToken ct) =>
+        InProject(projectId, db, configuration, ct, async () =>
+        {
+            var row = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
+            if (row is null || !ReadWizardSnapshot(row).ManualBrief) return Results.NotFound();
+            return Results.Ok(await BuildBriefPublicationReview(row, db, runner, github, clock, ct));
+        });
+
+    /// <summary>Derives approval from server-stored content, the current destination, and the persisted attempt state.</summary>
+    private static async Task<BriefPublicationReview> BuildBriefPublicationReview(FeatureDeliveryPlanRecord row,
+        DevPrismDbContext db, DotNetReactBootstrap runner, GitHubAuthorization github, TimeProvider clock, CancellationToken ct)
+    {
+        if (row.State is not ("BriefSaved" or "BriefPending")) return new("This brief is no longer awaiting publication.");
+        var snapshot = ReadWizardSnapshot(row);
+        var project = await db.Projects.AsNoTracking().SingleAsync(item => item.Id == row.ProjectId, ct);
+        var tracker = await ProjectTrackerEndpoints.LoadActive(row.ProjectId, db, ct);
+        if (GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo || tracker is null || !TryWizardBoard(tracker, out var board))
+            return new("Configure a GitHub repository and an active GitHub Projects board to publish this brief.");
+        if (row.State == "BriefPending" && (!string.Equals(snapshot.Repo, repo, StringComparison.OrdinalIgnoreCase) || snapshot.Board != board.Url))
+            return new("An earlier attempt targeted a different repository or board. Restore that destination before checking the publication.");
+        if (!runner.IsFeatureConfigured(row.ProjectId, repo)) return new("GitHub publication is only enabled for the configured delivery repository on this PC.");
+        if (github.Token?.CanWriteProjects != true) return new("Connect GitHub Projects with write access before publishing. Repository issue access is checked separately.");
+        var view = WizardView(row);
+        var operation = view.Publication?.IssueUrl is not null ? "VerifyAndLink" : view.Publication?.Status is "BriefWriteStarted" or "IssueUnconfirmed" ? "ReconcileAndLink" : "CreateAndLink";
+        // Use a short server-derived approval window; replay still requires the identical stored brief and target.
+        const int windowSeconds = 600;
+        var window = clock.GetUtcNow().ToUnixTimeSeconds() / windowSeconds;
+        var approval = new BriefApproval(repo, board.Url, tracker.Version, project.Version, row.UpdatedAt,
+            DateTimeOffset.FromUnixTimeSeconds((window + 1) * windowSeconds),
+            view.Proposal.Title, DotNetReactBootstrap.FeatureIssueBody(view.Proposal, row.FeatureId, null, null, includeAssumptions: true),
+            "Todo", operation, view.Publication?.IssueUrl);
+        return new(null, approval);
+    }
+
+    /// <summary>Records the attempt before GitHub egress. Ambiguous creation can only be reconciled, never repeated blindly.</summary>
+    private static Task<IResult> PublishReviewedBrief(Guid projectId, Guid featureId, PublishBriefInput input, DevPrismDbContext db,
+        IConfiguration configuration, DotNetReactBootstrap runner, GitHubAuthorization github, RatingCodingPilot pilot, TimeProvider clock,
+        CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
+    {
+        if (!input.Approved || input.Review is null) return Invalid("approved", "Review and approve the exact GitHub publication first.");
+        if (!pilot.Slot.Wait(0)) return Conflict("Another delivery operation is in progress. Refresh and review again.");
+        try
+        {
+            FeatureDeliveryPlanRecord row;
+            BriefApproval approval;
+            GitHubProjectRef board;
+            McpSessionState.AccessToken token;
+            PlanningProposal proposal;
+            await using (var transaction = await db.Database.BeginTransactionAsync(ct))
+            {
+                if (!await LockBriefProject(projectId, db, ct)) return Results.NotFound();
+                var found = await db.FeatureDeliveryPlans.SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
+                if (found is null || !ReadWizardSnapshot(found).ManualBrief) return Results.NotFound();
+                row = found;
+                var review = await BuildBriefPublicationReview(row, db, runner, github, clock, ct);
+                if (review.Approval is not { } current) return Conflict(review.Reason!);
+                if (current != input.Review || !GitHubProjectRef.TryParse(new Uri(current.Board), out var verified)
+                    || github.Token is not { CanWriteProjects: true } granted)
+                    return Conflict("The brief, destination or permission changed. Refresh and review before publishing.");
+                approval = current;
+                board = verified;
+                token = granted;
+                proposal = WizardView(row).Proposal;
+                if (!ValidManualBrief(proposal)) return Invalid("brief", "Remove secret-like content before publication.");
+                var target = ReadWizardSnapshot(row) with { Repo = approval.Repository, Board = approval.Board,
+                    TrackerVersion = approval.TrackerVersion, ProjectVersion = approval.ProjectVersion };
+                row.Snapshot = JsonSerializer.Serialize(target);
+                row.Publication = JsonSerializer.Serialize(new WizardPublication(new("BriefWriteStarted",
+                    "GitHub publication is not yet confirmed. Prism checks for the existing issue before reconciling.", IssueUrl: approval.IssueUrl), null, approval));
+                await SaveWizardStage(db, row, "BriefPending", clock, ct);
+                await transaction.CommitAsync(ct);
+            }
+            var targetCurrent = await WizardTargetCurrent(projectId, ReadWizardSnapshot(row), db, ct);
+            var result = targetCurrent && approval.ExpiresAt > clock.GetUtcNow()
+                ? await runner.PrepareFeatureTask(projectId, approval.Repository, featureId, proposal, board,
+                    github.Token == token ? token : null, approval.Column, ct, expectedIssue: approval.IssueUrl, includeAssumptions: true,
+                    reconcileOnly: approval.Operation != "CreateAndLink", reviewedBrief: true)
+                : new DotNetReactBootstrap.DeliveryResult("ReviewRequired", "The target changed or approval expired before dispatch. Review publication again.");
+            if (approval.Operation == "ReconcileAndLink" && result.IssueUrl is null)
+                result = result with { Status = "IssueUnconfirmed" };
+            row.Publication = JsonSerializer.Serialize(new WizardPublication(result with { IssueUrl = result.IssueUrl ?? approval.IssueUrl }, result.BoardColumn, approval));
+            await SaveWizardStage(db, row, result is { IssueUrl: not null, BoardUrl: not null } ? "BriefPublished" : "BriefPending", clock, ct);
+            return Results.Ok(WizardView(row));
+        }
+        finally { pilot.Slot.Release(); }
+    });
+
+    /// <summary>Serializes brief changes with feature adoption, project reset and local deletion.</summary>
+    private static async Task<bool> LockBriefProject(Guid projectId, DevPrismDbContext db, CancellationToken ct) =>
+        await db.Database.SqlQuery<Guid>($"SELECT id FROM projects WHERE id = {projectId} AND owner_id = {LocalWorkspace.OperatorId} FOR UPDATE").ToArrayAsync(ct) is [_];
+
+    internal sealed record FeatureBriefInput(Guid RequestId, string? Title, string? Description, string?[]? Criteria,
+        Guid? DesignSelectionId = null, string? DesignProvider = null, string? DesignUrl = null);
+    internal sealed record BriefDesignReference(string Provider, string ScopeKey);
+    internal sealed record BriefPublicationReview(string? Reason, BriefApproval? Approval = null);
+    internal sealed record BriefApproval(string Repository, string Board, Guid TrackerVersion, long ProjectVersion,
+        DateTimeOffset BriefVersion, DateTimeOffset ExpiresAt, string Title, string Body, string Column, string Operation, string? IssueUrl = null);
+    internal sealed record PublishBriefInput(bool Approved, BriefApproval? Review);
+}
