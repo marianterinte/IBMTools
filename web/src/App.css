@@ -48,13 +48,13 @@
 .brand-ibm { color: #a6c8ff; }
 [data-theme='light'] .brand-ibm { color: #0043ce; }
 .brand-ai { color: var(--accent); }
-.sidebar small, .topbar small, .entity-label small, .source-row small { display: block; color: var(--muted); font-weight: 400; font-size: .77rem; letter-spacing: 0; }
+.sidebar small, .topbar small, .entity-label small { display: block; color: var(--muted); font-weight: 400; font-size: .77rem; letter-spacing: 0; }
 .eyebrow { display: block; color: var(--muted); font-size: .705rem; font-weight: 700; letter-spacing: .115em; text-transform: uppercase; }
 .project-switch label { margin-bottom: 7px; }
 .select-wrap { position: relative; }
 .select-wrap > svg { position: absolute; left: 11px; top: 11px; color: var(--muted); pointer-events: none; width: 16px; height: 16px; }
 .select-wrap select { width: 100%; min-height: 39px; padding: 6px 8px 6px 34px; }
-.workspace-nav { display: grid; gap: 4px; }
+.workspace-nav, .connectivity-nav { display: grid; gap: 4px; }
 .nav-label { padding: 0 10px 5px; }
 .workspace-nav a {
   display: flex;
@@ -112,7 +112,7 @@
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: url('./ibm-watermark.svg') center / auto 78% no-repeat;
+  background: url('./ibm-watermark.svg') left clamp(12px, 1.7vw, 24px) center / auto 78% no-repeat;
   opacity: .28;
 }
 [data-theme='light'] .topbar-heading::before { opacity: .19; }
@@ -165,10 +165,6 @@
 .context-card h2 svg { color: var(--accent); }
 .context-card p { color: var(--muted); font-size: .84rem; overflow-wrap: anywhere; }
 .context-card .text-link { margin-top: 11px; }
-.source-list { display: grid; gap: 8px; margin: 12px 0; }
-.source-row { display: flex; gap: 10px; align-items: center; padding: 8px; border: 1px solid #2b3045; border-radius: 10px; background: #10142095; font-size: .83rem; }
-.source-row .icon-tile { width: 31px; height: 31px; border-radius: 8px; }
-.source-row svg { width: 16px; height: 16px; }
 .badge { display: inline-flex; max-width: 100%; align-items: center; gap: 6px; border: 1px solid #41465e; border-radius: 99px; background: #1d2234; color: #d0d4e7; padding: 4px 9px; font-size: .72rem; font-weight: 650; overflow-wrap: anywhere; }
 .badge > span { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: currentColor; }
 .badge-good { color: var(--good); background: #142b28; border-color: #2f514a; }
@@ -336,6 +332,9 @@ form { min-width: 0; }
 .design-provider[data-connected='false'] .connection-led { background: currentColor; box-shadow: none; }
 .feature-designer, .feature-design-fields { display: grid; gap: 14px; min-width: 0; }
 .feature-design-fields { border: 0; padding: 0; margin: 0; }
+.button-generate-spec { background: #2563bb; border-color: #79adff; }
+.button-generate-spec:hover:not(:disabled):not(fieldset:disabled *) { background: #1d53a1; }
+.button-generate-spec:disabled, fieldset:disabled .button-generate-spec { background: #294262; border-color: #6380a7; color: #e1edff; opacity: 1; }
 .feature-design-actions { justify-content: flex-end; }
 .brief-issue-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15rem; overflow: auto; }
 .mcp-provider-detail { border-inline-start-color: var(--accent); overflow-wrap: anywhere; }
@@ -463,7 +462,7 @@ form { min-width: 0; }
 [data-theme='light'] .button-primary:hover { background: #174f9a; }
 [data-theme='light'] .button-secondary { color: #214a7d; background: #f0f6ff; border-color: #aac0dc; }
 [data-theme='light'] .button-secondary:hover { background: #e4efff; border-color: #7f9fc9; }
-[data-theme='light'] :is(.entity-link, .source-row, .decision-item, .review-panel, .compact-list li) { border-color: var(--line); background: var(--surface-low); }
+[data-theme='light'] :is(.entity-link, .decision-item, .review-panel, .compact-list li) { border-color: var(--line); background: var(--surface-low); }
 [data-theme='light'] a.entity-link:hover { background: #e4efff; border-color: #a2c1e7; }
 [data-theme='light'] .empty-state { border-color: #9ab4d5; background: #f2f7ff; }
 [data-theme='light'] .notice { color: #334f71; border-color: #c0d4ec; background: #eef5ff; }
@@ -479,7 +478,7 @@ form { min-width: 0; }
 
 /* Shared component treatment for the two high-legibility dark palettes. */
 :root:is([data-theme='graphite'], [data-theme='midnight']) {
-  & :is(.sidebar, .topbar, .github-board-column, .source-row, .entity-link, .empty-state, .decision-item, .review-panel, .compact-list li) {
+  & :is(.sidebar, .topbar, .github-board-column, .entity-link, .empty-state, .decision-item, .review-panel, .compact-list li) {
     background: var(--surface-low);
     border-color: var(--line);
   }
@@ -533,6 +532,7 @@ form { min-width: 0; }
   .brand-mark svg { width: 21px; height: 21px; }
   .sidebar-footer, .nav-label { display: none; }
   .workspace-nav { grid-column: 1 / -1; display: flex; flex-wrap: wrap; }
+  .connectivity-nav { flex-basis: 100%; display: flex; flex-wrap: wrap; }
   .workspace-nav a { min-height: 36px; gap: 5px; padding: 5px 8px; font-size: .78rem; }
   .workspace-nav svg { width: 15px; height: 15px; }
   .connected-providers { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px; margin-inline-start: 0; border: 0; padding: 0; }

@@ -13,10 +13,7 @@ internal static class PenpotCanvas
     private static readonly Uri Endpoint = new("http://localhost:4401/mcp");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    internal static bool ValidSession(string? value) => value is { Length: > 0 and <= 128 }
-        && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
-
-    /// <summary>Uses only the exact local editor file and page; the caller must supply the connected plugin session.</summary>
+    /// <summary>Resolves a canonical local editor destination from a verified or previously approved link.</summary>
     internal static bool TryTarget(string? url, out Target? target)
     {
         target = null;
@@ -27,12 +24,61 @@ internal static class PenpotCanvas
         return true;
     }
 
-    /// <summary>Checks the target in the plugin before any operation. Reads can reconcile already saved frames without creating another one.</summary>
-    internal static async Task<Observation> Observe(Target target, string session, Guid operation, Guid? frameId, CanvasLayout? create,
+    /// <summary>Discovers the sole connected workspace without making a canvas edit.</summary>
+    internal static async Task<Destination> Discover(PenpotLocalSession penpot, CancellationToken ct)
+    {
+        var (status, text) = await Call(DescribeProgram, TimeSpan.FromSeconds(10), ct);
+        if (text is null) return new(status);
+        try
+        {
+            var workspace = JsonSerializer.Deserialize<Workspace>(text, Json);
+            if (workspace?.Status == "EditorRequired") return new(workspace.Status);
+            if (workspace is not { Status: "Ready", File: { } file, Page: { } page }
+                || file == Guid.Empty || page == Guid.Empty) return new("UnverifiedResponse");
+
+            // Older plugin runtimes may not supply team metadata. Resolve it by file ID via the existing read-only PAT.
+            var team = workspace.Team;
+            if (team is null || team == Guid.Empty)
+            {
+                var token = penpot.Token;
+                if (token is null) return new("ConnectPenpotAccount");
+                team = await PenpotLocal.ReadFileTeam(file, token, ct);
+                if (team is null || token != penpot.Token) return new("TeamUnverified");
+            }
+
+            var url = $"{SourceSelection.PenpotOrigin}/?screen=workspace&file-id={file:D}&page-id={page:D}&team-id={team:D}";
+            return new("Ready", url, Label(workspace.FileName, "Penpot file"), Label(workspace.PageName, "Connected page"));
+        }
+        catch (JsonException) { return new("UnverifiedResponse"); }
+    }
+
+    private static string Label(string? value, string fallback) => value is { Length: > 0 and <= 250 } && !value.Any(char.IsControl)
+        ? value : fallback;
+
+    /// <summary>Checks the exact approved file and page inside the tool call before touching the canvas.</summary>
+    internal static async Task<Observation> Observe(Target target, Guid operation, Guid? frameId, CanvasLayout? create,
         CancellationToken ct)
     {
+        var args = JsonSerializer.Serialize(new { target.File, target.Page, target.Team, operation, frameId, layout = create }, Json);
+        var (status, text) = await Call("const input = " + args + ";\n" + CanvasProgram,
+            create is null ? TimeSpan.FromSeconds(20) : TimeSpan.FromSeconds(120), ct);
+        if (text is null) return new(status);
+        try
+        {
+            var observed = JsonSerializer.Deserialize<Observation>(text, Json);
+            if (observed?.Status is "DifferentTarget" or "FrameMissing" or "FrameIncomplete" or "UnsupportedLayout") return new(observed.Status);
+            if (observed is not { Status: "Confirmed", FrameId: { } confirmed, Layout: { } layout } || confirmed == Guid.Empty
+                || (frameId is Guid expected && expected != confirmed) || !ValidCanvas(layout)) return new("UnverifiedResponse");
+            return observed;
+        }
+        catch (JsonException) { return new("UnverifiedResponse"); }
+    }
+
+    /// <summary>Leaves session selection to Penpot's sole-session rule, including at dispatch time.</summary>
+    private static async Task<(string Status, string? Text)> Call(string code, TimeSpan timeout, CancellationToken ct)
+    {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(create is null ? TimeSpan.FromSeconds(20) : TimeSpan.FromSeconds(120));
+        deadline.CancelAfter(timeout);
         using var http = new HttpClient(new McpEndpointHandler(Endpoint)) { Timeout = Timeout.InfiniteTimeSpan };
         var transport = new HttpClientTransport(new HttpClientTransportOptions
         {
@@ -42,30 +88,41 @@ internal static class PenpotCanvas
         {
             await using var client = await McpClient.CreateAsync(transport, new McpClientOptions { ProtocolVersion = "2025-11-25" }, cancellationToken: deadline.Token);
             var tools = await client.ListToolsAsync(cancellationToken: deadline.Token);
-            if (tools.All(tool => tool.Name != "execute_code")) return new("UnsupportedTools");
-            var args = JsonSerializer.Serialize(new { target.File, target.Page, operation, frameId, layout = create }, Json);
+            if (tools.All(tool => tool.Name != "execute_code")) return ("UnsupportedTools", null);
             var result = await client.CallToolAsync("execute_code", new Dictionary<string, object?>
             {
-                ["sessionId"] = session, ["code"] = "const input = " + args + ";\n" + CanvasProgram,
+                ["code"] = code,
             }, cancellationToken: deadline.Token);
             if (result.IsError == true || result.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text is not { Length: > 0 and <= 30_000 } text)
-                return new("PluginRejected");
+                return ("PluginRejected", null);
             // The official adapter returns plugin failures as text blocks, even on HTTP 200.
-            if (text.StartsWith("Tool execution failed:", StringComparison.Ordinal)) return new("PluginRejected");
-            var observed = JsonSerializer.Deserialize<Observation>(text, Json);
-            if (observed?.Status is "DifferentTarget" or "FrameMissing" or "FrameIncomplete" or "UnsupportedLayout") return new(observed.Status);
-            if (observed is not { Status: "Confirmed", FrameId: { } confirmed, Layout: { } layout } || confirmed == Guid.Empty
-                || (frameId is Guid expected && expected != confirmed) || !ValidCanvas(layout)) return new("UnverifiedResponse");
-            return observed;
+            if (text.StartsWith("Tool execution failed:", StringComparison.Ordinal))
+            {
+                if (text.Contains("No Penpot sessions are connected", StringComparison.Ordinal)) return ("PluginNotConnected", null);
+                if (text.Contains("Multiple Penpot sessions are connected", StringComparison.Ordinal)) return ("MultipleSessions", null);
+                return ("PluginRejected", null);
+            }
+            return ("Ready", text);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is (HttpRequestException or IOException or JsonException or McpException or OperationCanceledException or InvalidOperationException))
-        { return new("McpUnavailable"); }
+        { return ("McpUnavailable", null); }
     }
+
+    private const string DescribeProgram = """
+        const file = penpot.currentFile;
+        const page = penpot.currentPage;
+        if (!file || !page) return {status: 'EditorRequired'};
+        const workspace = typeof penpotMgmt === 'undefined' ? null : penpotMgmt?.workspace;
+        return {status: 'Ready', file: file.id, page: page.id, team: workspace?.fileId === file.id ? workspace.teamId : null,
+          fileName: file.name, pageName: page.name};
+        """;
 
     // All execution is authored here. The JSON prefix is encoded by System.Text.Json, including untrusted text.
     private const string CanvasProgram = """
         const page = penpot.currentPage;
         if (penpot.currentFile?.id !== input.file || page?.id !== input.page) return {status: 'DifferentTarget'};
+        const workspace = typeof penpotMgmt === 'undefined' ? null : penpotMgmt?.workspace;
+        if (workspace?.teamId && workspace.teamId !== input.team) return {status: 'DifferentTarget'};
         const marker = 'prism-design-' + input.operation;
         const matches = input.frameId ? [] : page.findShapes({type: 'board'}).filter(s => s.getPluginData('prism-operation') === input.operation);
         if (matches.length > 1) return {status: 'FrameIncomplete'};
@@ -115,4 +172,6 @@ internal static class PenpotCanvas
         internal string FrameUrl(Guid id) => Url + $"&board-id={id:D}";
     }
     internal sealed record Observation(string Status, Guid? FrameId = null, CanvasLayout? Layout = null, long? Revision = null);
+    internal sealed record Destination(string Status, string? Url = null, string? FileName = null, string? PageName = null);
+    private sealed record Workspace(string Status, Guid? File, Guid? Page, Guid? Team, string? FileName, string? PageName);
 }

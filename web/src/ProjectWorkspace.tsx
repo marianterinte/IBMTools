@@ -9,7 +9,7 @@ import { ProjectChat, ProjectChatLauncher } from './ProjectChat'
 import { SyncHistory } from './SyncHistory'
 import { FeatureWorkspace } from './FeatureWorkspace'
 import { McpProfilesPanel } from './McpSettings'
-import { Badge, ContextCard, CreateDialog, EmptyState, Icon, PageIntro, SourceContext, WorkspaceColumns, WorkspaceFrame, type ProjectOption, type WorkspaceHealth } from './WorkspaceUi'
+import { Badge, ContextCard, CreateDialog, EmptyState, Icon, PageIntro, WorkspaceColumns, WorkspaceFrame, type ProjectOption, type WorkspaceHealth } from './WorkspaceUi'
 import { projectReturn, rememberedProject, rememberProject } from './workspaceContext'
 import { useWorkspaceSession } from './workspaceSessionContext'
 
@@ -103,12 +103,7 @@ function ConnectivityPage({ project, projects, projectsLoading, scoped = false }
       <AiSettings />
     </> : <>
       <SettingsScope project={project} scoped={scoped} provider={params.get('provider')} />
-    <WorkspaceColumns context={scoped && project ? <ContextCard title="Ce se aplică acestui proiect?" icon="info">
-      <p>Linkurile sunt ale acestui proiect. Conturile GitHub Projects și Penpot sunt comune pe acest PC; deconectarea lor afectează toate proiectele, dar nu șterge linkurile.</p>
-      <p>Un profil Figma Remote MCP sau Azure DevOps salvat aici are prioritate doar pentru acest proiect, fără să suprascrie setările globale.</p>
-      <p>Conectarea contului nu confirmă accesul la fiecare fișier sau board. Pentru a folosi un board drept tracker, salvează linkul aici și activează-l în Features.</p>
-      <div className="button-row"><Link className="text-link" to={`/projects/${project.id}/features?view=tracker`}>Set active tracker <Icon name="arrow" /></Link></div>
-    </ContextCard> : <ContextCard title="Global sau pe proiect?" icon="info">
+      <WorkspaceColumns context={scoped ? null : <ContextCard title="Global sau pe proiect?" icon="info">
       <p><strong>GitHub Projects și Penpot:</strong> fiecare folosește un singur cont conectat pe acest PC. Un proiect nu înlocuiește contul; își salvează separat linkurile către boarduri sau fișiere.</p>
       <p><strong>Figma Remote MCP și Azure DevOps:</strong> setările globale sunt implicite. Un profil salvat în This project are prioritate doar acolo. Revenirea la setările moștenite nu modifică profilul global.</p>
     </ContextCard>}>
@@ -158,27 +153,25 @@ function ProjectPicker({ projects, activeId, canCreate }: { projects: { data?: P
           create.reset()
           setCreating(true)
         }}><Icon name="plus" /> New project</button> : undefined} />
-      <WorkspaceColumns context={<><SourceContext /><ContextCard title="Where data lives" icon="database"><p>Projects, features and decisions are saved in the configured PostgreSQL database. Creating a project does not contact Azure DevOps or Figma.</p></ContextCard></>}>
-        <section className="panel" aria-labelledby="local-projects-title">
-          <div className="panel-heading"><span className="icon-tile"><Icon name="grid" /></span><div><h2 id="local-projects-title">Projects</h2><p>Browse all projects or select one to open its workspace.</p></div></div>
-          {projects.isPending ? <p role="status">Loading projects…</p> : null}
-          {projects.error ? <p className="notice error" role="alert">{projects.error.message}</p> : null}
-          {projects.isSuccess && !projects.data?.items.length ? <EmptyState title="No projects yet" icon="grid">Create your first project to start organizing local work.</EmptyState> : null}
-          {projects.isSuccess && projects.data?.items.length ? <ul className="entity-list" aria-label="All projects">
-            {projects.data.items.map((project) => {
-              const current = project.id === activeId
-              return <li key={project.id}>
-                <Link className="entity-link" aria-current={current ? 'true' : undefined}
-                  to={current ? projectReturn(project.id) : `/projects/${project.id}/features`}>
-                  <span className="icon-tile"><Icon name="layers" /></span>
-                  <span className="entity-label"><strong>{project.name}</strong><small>{project.slug}</small></span>
-                  {current ? <Badge tone="accent">Active project</Badge> : null}<Icon name="chevron" />
-                </Link>
-              </li>
-            })}
-          </ul> : null}
-        </section>
-      </WorkspaceColumns>
+      <section className="panel" aria-labelledby="local-projects-title">
+        <div className="panel-heading"><span className="icon-tile"><Icon name="grid" /></span><div><h2 id="local-projects-title">Projects</h2><p>Browse all projects or select one to open its workspace.</p></div></div>
+        {projects.isPending ? <p role="status">Loading projects…</p> : null}
+        {projects.error ? <p className="notice error" role="alert">{projects.error.message}</p> : null}
+        {projects.isSuccess && !projects.data?.items.length ? <EmptyState title="No projects yet" icon="grid">Create your first project to start organizing local work.</EmptyState> : null}
+        {projects.isSuccess && projects.data?.items.length ? <ul className="entity-list" aria-label="All projects">
+          {projects.data.items.map((project) => {
+            const current = project.id === activeId
+            return <li key={project.id}>
+              <Link className="entity-link" aria-current={current ? 'true' : undefined}
+                to={current ? projectReturn(project.id) : `/projects/${project.id}/features`}>
+                <span className="icon-tile"><Icon name="layers" /></span>
+                <span className="entity-label"><strong>{project.name}</strong><small>{project.slug}</small></span>
+                {current ? <Badge tone="accent">Active project</Badge> : null}<Icon name="chevron" />
+              </Link>
+            </li>
+          })}
+        </ul> : null}
+      </section>
       {creating ? <CreateDialog title="Create a project" description="Give the workspace a name and a short, unique slug."
         submitLabel="Create project" pendingLabel="Creating project…" pending={create.isPending} error={create.error}
         onSubmit={submit} onDismiss={() => setCreating(false)}>
@@ -221,9 +214,7 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
       {current === 'delivery' ? <ProjectDelivery key={project.data.id} project={project.data} /> : null}
       {current === 'sync' ? <>
         <PageIntro eyebrow="Project / Activity" title="Sync" accent="history" />
-        <WorkspaceColumns context={<><SourceContext connectionPath={`${base}/connections`} /><ContextCard title="About this history" icon="history"><p>This view reads the local attempt journal. Opening it does not start a provider operation.</p></ContextCard></>}>
-          <section className="panel" aria-labelledby="sync-attempts-title"><div className="panel-heading"><span className="icon-tile"><Icon name="history" /></span><div><h2 id="sync-attempts-title">Synchronization attempts</h2><p>Run status and timestamps, from the local database.</p></div></div><SyncHistory projectId={project.data.id} /></section>
-        </WorkspaceColumns>
+        <section className="panel" aria-labelledby="sync-attempts-title"><div className="panel-heading"><span className="icon-tile"><Icon name="history" /></span><div><h2 id="sync-attempts-title">Synchronization attempts</h2><p>Run status and timestamps, from the local database.</p></div></div><SyncHistory projectId={project.data.id} /></section>
       </> : null}
       {current === 'connections' ? session?.account.canManageWorkstation ? <ConnectivityPage project={project.data} scoped /> : <p>Ask a manager to configure connections.</p> : null}
       {!['features', 'design-feature', 'preview', 'chat', 'delivery', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}

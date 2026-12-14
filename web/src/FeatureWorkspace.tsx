@@ -17,7 +17,7 @@ import { IssueDelivery } from './IssueDelivery'
 import { ProjectBoard, ProjectTrackerSettings } from './ProjectBoard'
 import { OpenPullRequests } from './OpenPullRequests'
 import { useTrackerSettings } from './projectTrackerApi'
-import { Badge, ContextCard, EmptyState, Icon, PageIntro, SourceContext, WorkspaceColumns } from './WorkspaceUi'
+import { Badge, ContextCard, EmptyState, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
 
 import { kindLabel, registryParams, type Feature, type RegistryFilter, type RegistryPage } from './featureRegistry'
 
@@ -125,7 +125,6 @@ function FeatureListView({ projectId, page, api, showBoard, canManage }: {
         {showBoard ? <Link className="button button-secondary" to={page}>Back to tracker</Link> : null}
         {canManage ? <Link className="button button-secondary" to={`${page}?view=tracker`}><Icon name="plug" /> Tracker settings</Link> : null}</div>} />
       <WorkspaceColumns context={<>
-        <SourceContext connectionPath={`${base}/connections`} />
         <ContextCard title="Decision memory" icon="book"><p>Open a feature to draft an operator decision, review its exact wording, and approve it locally.</p></ContextCard>
         <ContextCard title="Project activity" icon="history"><p>Review any attempts recorded in this project's local sync journal.</p><Link className="text-link" to={`${base}/sync`}>View sync history <Icon name="arrow" /></Link></ContextCard>
       </>}>
@@ -201,7 +200,6 @@ function FeatureDetail({ projectId, featureId, page, api, prismOnly, canManage }
           <ContextCard title="Feature record" icon="layers"><dl className="record-fields"><div><dt>Type</dt><dd>{kindLabel(featureData.kind)}</dd></div><div><dt>Key</dt><dd>{featureData.key}</dd></div><div><dt>Local revision</dt><dd>{featureData.version}</dd></div></dl></ContextCard>
           <DecisionHighlights projectId={projectId} featureId={featureId} />
         </> : null}
-        <SourceContext connectionPath={`/projects/${projectId}/connections`} />
       </>}>
         {feature.isPending ? <p className="panel" role="status">Loading feature…</p> : null}
         {feature.isError ? <p className="notice error" role="alert">{feature.error.message}</p> : null}

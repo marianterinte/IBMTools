@@ -1,7 +1,7 @@
 // Spec: Documentation V2.0/09-demo-echipa.md. Project-scoped demo account provisioning.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useRef, useState, type FormEvent } from 'react'
-import { Badge, ContextCard, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
+import { Badge, Icon, PageIntro } from './WorkspaceUi'
 
 type Member = { id: string; name: string; email: string; role: string }
 type MemberList = { items: Member[]; truncated: boolean }
@@ -64,9 +64,7 @@ function ProjectMembers({ project }: { project: { id: string; name: string } }) 
     }
   }
 
-  return <WorkspaceColumns context={<ContextCard title="Project access" icon="info">
-    <p>New accounts have the Developer role in <strong>{project.name}</strong>. Prism does not send an invitation email.</p>
-  </ContextCard>}>
+  return <div className="workspace-content">
     <section className="panel" aria-label="Add developer">
       <div className="panel-heading"><span className="icon-tile"><Icon name="plus" /></span><div><h2>Add developer</h2><p>{project.name} · Prism generates an initial password.</p></div></div>
       <form className="field-grid" onSubmit={create}>
@@ -91,5 +89,5 @@ function ProjectMembers({ project }: { project: { id: string; name: string } }) 
       </li>)}</ul> : members.isSuccess ? <p>No members found.</p> : null}
       {members.data?.truncated ? <p className="notice">Showing the first 100 members.</p> : null}
     </section>
-  </WorkspaceColumns>
+  </div>
 }

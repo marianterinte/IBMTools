@@ -92,11 +92,15 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
           {project ? sections.filter(([section]) => section !== 'delivery' || project.canManage).map(([section, label, icon]) => (
             <NavLink key={section} to={`/projects/${project.id}/${section}`}><Icon name={icon} />{label}</NavLink>
           )) : null}
-          {session?.account.canManageWorkstation ? <NavLink to={connectivity} end><Icon name="plug" /> Connectivity</NavLink> : null}
-          {session?.account.canManageWorkstation ? <NavLink to={project ? `/admin?project=${encodeURIComponent(project.id)}` : '/admin'} end><Icon name="grid" /> Admin dashboard</NavLink> : null}
-          {session?.account.canManageWorkstation && health.tone === 'good' && window.location.origin === 'https://localhost:5081'
-            ? <ConnectedProviders to={connectivity} projectId={globalConnectivity ? undefined : project?.id}
-              figmaProjectId={project?.id ?? (globalConnectivity ? projects[0]?.id : undefined)} /> : null}
+          {session?.account.canManageWorkstation ? <>
+            <div className="connectivity-nav" role="group" aria-label="Connectivity">
+              <NavLink to={connectivity} end><Icon name="plug" /> Connectivity</NavLink>
+              {health.tone === 'good' && window.location.origin === 'https://localhost:5081'
+                ? <ConnectedProviders to={connectivity} projectId={globalConnectivity ? undefined : project?.id}
+                  figmaProjectId={project?.id ?? (globalConnectivity ? projects[0]?.id : undefined)} /> : null}
+            </div>
+            <NavLink to={project ? `/admin?project=${encodeURIComponent(project.id)}` : '/admin'} end><Icon name="grid" /> Admin dashboard</NavLink>
+          </> : null}
         </nav>
         <div className="sidebar-footer"><span className="marker" aria-hidden="true" /> <span>{session?.account.name ?? 'Local workspace'}<small>{session ? session.account.canManageWorkstation ? 'Manager' : 'Developer' : 'Local access'}</small></span></div>
       </aside>
@@ -148,6 +152,7 @@ function ConnectedProviders({ to, projectId, figmaProjectId }: { to: string; pro
 }
 
 export function WorkspaceColumns({ children, context }: { children: ReactNode; context: ReactNode }) {
+  if (context == null) return <div className="workspace-content">{children}</div>
   return <div className="workspace-columns"><div className="workspace-content">{children}</div><aside className="context-rail" aria-label="Workspace context">{context}</aside></div>
 }
 
@@ -222,24 +227,4 @@ export function ContextCard({ title, icon, children }: { title: string; icon: Ic
 
 export function EmptyState({ title, children, icon = 'layers' }: { title: string; children: ReactNode; icon?: IconName }) {
   return <div className="empty-state"><span className="icon-tile large"><Icon name={icon} /></span><strong>{title}</strong><p>{children}</p></div>
-}
-
-const sources = [
-  { name: 'Azure DevOps', area: 'Boards work items', icon: 'boards' },
-  { name: 'Figma', area: 'Design frame context', icon: 'design' },
-] as const
-
-export function SourceContext({ connectionPath }: { connectionPath?: string }) {
-  return (
-    <ContextCard title="Source availability" icon="plug">
-      <div className="source-list">
-        {sources.map((source) => <div className="source-row" key={source.name}>
-          <span className="icon-tile"><Icon name={source.icon} /></span>
-          <div><strong>{source.name}</strong><small>{source.area}</small></div>
-        </div>)}
-      </div>
-      <p>Check the connection and individual source links manually. Saving a link does not import content.</p>
-      <Link className="text-link" to={connectionPath ?? '/settings/mcp'}>Open Connectivity <Icon name="arrow" /></Link>
-    </ContextCard>
-  )
 }

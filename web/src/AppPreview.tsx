@@ -1,6 +1,6 @@
 // Spec: 03_UI_UX_SPEC and ADR-26. The project view reflects the local Podman preview's observed state.
 import { Link } from 'react-router'
-import { Badge, ContextCard, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
+import { Badge, Icon, PageIntro } from './WorkspaceUi'
 import { useAppPreview } from './appPreviewApi'
 
 const labels = {
@@ -40,33 +40,28 @@ export function AppPreview({ projectId, canManage }: { projectId: string; canMan
 
   return <>
     <PageIntro eyebrow="Project / Runtime" title="App" accent="preview" description="Run the local DishRating application in Podman and open it in a new browser tab." />
-    <WorkspaceColumns context={<ContextCard title="Local runtime" icon="info">
-      <p>Start from the configured checkout to try local changes, or restart from main to pick up merged changes.</p>
-      <p>Start Podman only starts the existing machine. Stop preview only stops DishRating and leaves the shared Podman machine running.</p>
-    </ContextCard>}>
-      <section className="panel" aria-labelledby="app-preview-title">
-        <div className="panel-heading">
-          <span className="icon-tile"><Icon name="play" /></span>
-          <div><h2 id="app-preview-title">DishRating</h2><p>React frontend and .NET API</p></div>
-          <div className="app-preview-status" role="status"><Badge tone={data?.refreshFailed ? 'warning' : data?.state === 'Ready' ? 'good'
-            : data?.state === 'Failed' || data?.state === 'Unavailable' || data?.state === 'PodmanStopped' || status.isError ? 'warning' : 'neutral'}>
-            {data?.refreshFailed ? 'Previous build running' : data ? labels[data.state] : status.isError ? 'Status unavailable' : 'Checking…'}
-          </Badge></div>
-        </div>
-        {data ? <p className="secondary" role="status">{data.message}
-          {data.revision ? <> GitHub main @ <code>{data.revision.slice(0, 12)}</code>.</> : null}</p> : null}
-        {status.isError || change.isError ? <p className="notice error" role="alert">{(change.error ?? status.error)?.message}</p> : null}
-        <div className="button-row">
-          {canManage && (data?.state === 'PodmanStopped' || data?.state === 'StartingPodman') ? <button type="button" className="button button-primary"
-            disabled={active} onClick={() => change.mutate('podman/start')}><Icon name="play" />{active ? 'Starting Podman…' : 'Start Podman'}</button> : null}
-          {canManage && data?.canStart ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('start')}><Icon name="play" /> Start from checkout</button> : null}
-          {appUrl ? <a className="button button-primary" href={appUrl} target="_blank" rel="noopener noreferrer">{data?.refreshFailed ? 'View previous build' : 'View live'} <Icon name="arrow" /></a> : null}
-          {canManage && data?.canRestartFromMain ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('restart')}>Restart from main</button> : null}
-          {canManage && data?.canStop ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('stop')}>Stop preview</button> : null}
-          {!active ? <button type="button" className="button button-secondary" disabled={status.isFetching || change.isPending}
-            onClick={() => { change.reset(); void status.refetch() }}><Icon name="refresh" /> Check status</button> : null}
-        </div>
-      </section>
-    </WorkspaceColumns>
+    <section className="panel" aria-labelledby="app-preview-title">
+      <div className="panel-heading">
+        <span className="icon-tile"><Icon name="play" /></span>
+        <div><h2 id="app-preview-title">DishRating</h2><p>React frontend and .NET API</p></div>
+        <div className="app-preview-status" role="status"><Badge tone={data?.refreshFailed ? 'warning' : data?.state === 'Ready' ? 'good'
+          : data?.state === 'Failed' || data?.state === 'Unavailable' || data?.state === 'PodmanStopped' || status.isError ? 'warning' : 'neutral'}>
+          {data?.refreshFailed ? 'Previous build running' : data ? labels[data.state] : status.isError ? 'Status unavailable' : 'Checking…'}
+        </Badge></div>
+      </div>
+      {data ? <p className="secondary" role="status">{data.message}
+        {data.revision ? <> GitHub main @ <code>{data.revision.slice(0, 12)}</code>.</> : null}</p> : null}
+      {status.isError || change.isError ? <p className="notice error" role="alert">{(change.error ?? status.error)?.message}</p> : null}
+      <div className="button-row">
+        {canManage && (data?.state === 'PodmanStopped' || data?.state === 'StartingPodman') ? <button type="button" className="button button-primary"
+          disabled={active} onClick={() => change.mutate('podman/start')}><Icon name="play" />{active ? 'Starting Podman…' : 'Start Podman'}</button> : null}
+        {canManage && data?.canStart ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('start')}><Icon name="play" /> Start from checkout</button> : null}
+        {appUrl ? <a className="button button-primary" href={appUrl} target="_blank" rel="noopener noreferrer">{data?.refreshFailed ? 'View previous build' : 'View live'} <Icon name="arrow" /></a> : null}
+        {canManage && data?.canRestartFromMain ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('restart')}>Restart from main</button> : null}
+        {canManage && data?.canStop ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('stop')}>Stop preview</button> : null}
+        {!active ? <button type="button" className="button button-secondary" disabled={status.isFetching || change.isPending}
+          onClick={() => { change.reset(); void status.refetch() }}><Icon name="refresh" /> Check status</button> : null}
+      </div>
+    </section>
   </>
 }

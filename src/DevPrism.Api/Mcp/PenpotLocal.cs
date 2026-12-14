@@ -28,6 +28,13 @@ internal static class PenpotLocal
         return token is null ? "Ready" : id == Guid.Empty ? "SignInRequired" : "Connected";
     }
 
+    /// <summary>Reads team identity for a file when the MCP plugin cannot provide it.</summary>
+    internal static async Task<Guid?> ReadFileTeam(Guid file, string token, CancellationToken ct)
+    {
+        var (status, team) = await Read("get-team", new { fileId = file }, token, ct);
+        return status == "Ready" && Guid.TryParse(McpJson.Text(team, "id"), out var id) && id != Guid.Empty ? id : null;
+    }
+
     internal static async Task<Observation> Inspect(Guid file, string token, CancellationToken ct)
     {
         var summary = Read("get-file-summary", new { id = file }, token, ct);

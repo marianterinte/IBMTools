@@ -19,6 +19,8 @@ internal static partial class ProjectChatEndpoints
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapPost("/feature-briefs/generate", GenerateDesignDraft).Produces<DesignDraftResult>()
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(429).ProducesProblem(502).ProducesProblem(503).ProducesProblem(504);
+        project.MapPost("/feature-briefs/penpot/destination", DiscoverPenpotDestination).WorkstationOnly().Produces<PenpotCanvas.Destination>()
+            .Produces(403).Produces(404).ProducesProblem(503);
         project.MapPost("/feature-briefs/penpot", CreatePenpotDesign).WorkstationOnly().Produces<PenpotCreated>()
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
         var brief = project.MapGroup("/features/{featureId:guid}/brief-publication");

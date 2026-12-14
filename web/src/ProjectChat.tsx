@@ -1,9 +1,9 @@
 // Spec: 03_UI_UX_SPEC and 09_CHAT_AND_ACTIONS. Shared project-scoped chat view, modal and persisted history.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type FormEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { ChatAssistantMessage, ChatReplyText, ChatUserMessage, ChatWaiting } from './ChatPresentation'
-import { Badge, ContextCard, Icon, PageIntro, WorkspaceColumns, type ProjectOption } from './WorkspaceUi'
+import { Badge, Icon, PageIntro, WorkspaceColumns, type ProjectOption } from './WorkspaceUi'
 import { kindLabel, registryParams, type FeatureKind, type RegistryFilter, type RegistryPage } from './featureRegistry'
 import { type Delivery } from './featureDeliveryApi'
 import { AskPrismSearch } from './AskPrismSearch'
@@ -71,12 +71,7 @@ async function chatRequest<T>(path: string, options?: RequestInit): Promise<T> {
 export function ProjectChat({ projectId }: { projectId: string }) {
   return <>
     <PageIntro eyebrow="Project / Chat" title="Ask" accent="Prism" />
-    <Conversation key={projectId} projectId={projectId} fullPage scope={<><AskPrismSearch projectId={projectId} /><ContextCard title="Project scope" icon="info">
-      <p>Ask Prism răspunde din registrul proiectului. Cu verificarea activată, poate consulta și codul, istoricul Git și boardul GitHub Projects. Crearea de lucrări rămâne în New feature.</p>
-      <p>Conversations are stored in the workspace database. Do not enter secrets.</p>
-      <p><Link to={`/projects/${projectId}/features`} className="text-link">Browse features <Icon name="arrow" /></Link></p>
-      <Link to="/settings/mcp?tab=ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab) <Icon name="arrow" /></Link>
-    </ContextCard></>} />
+    <Conversation key={projectId} projectId={projectId} fullPage />
   </>
 }
 
@@ -117,7 +112,7 @@ function lastSelected(projectId: string) {
 }
 
 /** Uses server-persisted transcripts; choosing a new session never overwrites previous ones. */
-function Conversation({ projectId, fullPage = false, scope }: { projectId: string; fullPage?: boolean; scope?: ReactNode }) {
+function Conversation({ projectId, fullPage = false }: { projectId: string; fullPage?: boolean }) {
   const id = useId()
   const cache = useQueryClient()
   const [selected, setSelected] = useState(() => lastSelected(projectId))
@@ -197,8 +192,9 @@ function Conversation({ projectId, fullPage = false, scope }: { projectId: strin
       listKey={key} onSending={setSending} ibmModel={ibmModel} enabled={enabled} checkingAi={checkingAi} changingSession={change.isPending}
       onConsentChange={(value) => setConsent(value && ibmModel ? { sessionId: active.id, modelId: ibmModel } : undefined)} /> : null}
   </section>
-  return fullPage ? <WorkspaceColumns context={scope}>{conversation}</WorkspaceColumns>
-    : <><AskPrismSearch projectId={projectId} />{conversation}</>
+  const search = <AskPrismSearch projectId={projectId} />
+  return fullPage ? <WorkspaceColumns context={search}>{conversation}</WorkspaceColumns>
+    : <>{search}{conversation}</>
 }
 
 /** Explains which local prerequisite is missing without treating a saved key as verified. */

@@ -84,12 +84,11 @@ internal static partial class ProjectChatEndpoints
             ReviewedPenpotContext? designContext = null;
             if (input?.UsePenpot == true)
             {
-                if (!PenpotCanvas.ValidSession(input.SessionId)) return Invalid("sessionId", "Enter the connected Penpot plugin session ID.");
                 if (target.BriefDesign is not { Provider: SourceSelection.Penpot, FrameId: { } frame, OperationId: { } operation } link
                     || !TryBriefDesign(link.Provider, link.ScopeKey, out var source)
                     || !PenpotCanvas.TryTarget(source.SourceUrl, out var destination) || destination is null)
                     return Conflict("This feature has no Penpot frame created and confirmed by Prism. Use the specification alone.");
-                var observation = await PenpotCanvas.Observe(destination, input.SessionId!, operation, frame, null, ct);
+                var observation = await PenpotCanvas.Observe(destination, operation, frame, null, ct);
                 if (observation is not { Status: "Confirmed", Layout: { } layout }) return PenpotDesignProblem(observation.Status);
                 if (!OpenCodeModelProbe.ValidCanvas(layout, credential.ApiKey)) return Invalid("design", "The frame contains unsupported or sensitive content.");
                 designContext = new(destination.FrameUrl(frame), layout, clock.GetUtcNow(), observation.Revision);
@@ -105,7 +104,7 @@ internal static partial class ProjectChatEndpoints
             return Results.Ok(SavedWizardDraft(draft, next));
         });
 
-    internal sealed record BriefImplementationInput(bool UsePenpot, string? SessionId = null);
+    internal sealed record BriefImplementationInput(bool UsePenpot);
 
     /// <summary>Persists a reviewed brief and reconciles one issue; it cannot queue a coding job.</summary>
     private static Task<IResult> PublishFeatureDesign(Guid projectId, Guid sessionId, Guid version, ExecutePlanInput input,

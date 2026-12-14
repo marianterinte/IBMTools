@@ -48,7 +48,6 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
   const [local, setLocal] = useState(Boolean(boardCard))
   const [now, setNow] = useState(Date.now)
   const [usePenpot, setUsePenpot] = useState(false)
-  const [penpotSession, setPenpotSession] = useState('')
   const api = `/api/v1/projects/${projectId}/feature-plans`
   const home = `/projects/${projectId}/features`
   const listSearch = typeof location.state?.featureListSearch === 'string' ? location.state.featureListSearch : ''
@@ -63,7 +62,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
   const draft = useMutation({
     mutationFn: ({ answer, requestId }: { answer?: string; requestId: string }) => briefId
       ? featureDeliveryRequest<Draft>(`/api/v1${home}/${encodeURIComponent(briefId)}/implementation-plan`,
-          deliveryPost({ usePenpot, ...(usePenpot ? { sessionId: penpotSession.trim() } : {}) }))
+          deliveryPost({ usePenpot }))
       : featureDeliveryRequest<Draft>(api, deliveryPost({ request, answer, requestId, allowIbm: true, designId: designId || undefined, checkProfile })),
     onSuccess: response => setFields(current => ({ ...current, draft: response, proposal: response.proposal, attempt: undefined })),
   })
@@ -85,7 +84,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
   const expired = Boolean(savedDraft?.expiresAt && Date.parse(savedDraft.expiresAt) <= now)
   const runnerReady = available.data?.runner === 'Ready'
   const canSubmit = enabled && !pending && !boardCard && (reviewing ? runnerReady && !expired
-    : Boolean(briefId ? !usePenpot || penpotSession.trim() : request.trim() && (!question || answer.trim())))
+    : Boolean(briefId || (request.trim() && (!question || answer.trim()))))
 
   useEffect(() => {
     if (boardCard) return
@@ -210,9 +209,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
                 <p>Prism verifies a fresh GitHub main commit and keeps the existing feature and any confirmed issue.</p>
                 {savedBrief.data?.hasPenpotFrame && account?.account.canManageWorkstation ? <div className="wizard-field">
                   <label className="check-row"><input type="checkbox" checked={usePenpot} disabled={pending} onChange={event => setUsePenpot(event.target.checked)} /> Use the reviewed Penpot design in code</label>
-                  {usePenpot ? <><label htmlFor={`${id}-penpot-session`}>Connected Penpot plugin session ID</label>
-                    <input id={`${id}-penpot-session`} value={penpotSession} maxLength={128} required autoComplete="off" disabled={pending} onChange={event => setPenpotSession(event.target.value)} />
-                    <small>Open the attached frame's page and connect the plugin. Prism reads supported layers for your review; starting implementation sends that snapshot to IBM.</small></> : null}
+                  {usePenpot ? <small>Keep the attached frame’s page as the only Penpot tab connected to MCP. Prism reads the frame for your review; starting implementation sends that snapshot to IBM.</small> : null}
                 </div> : null}
               </> : <>
               <div className="wizard-field"><label htmlFor={`${id}-request`}>Describe the feature</label>
