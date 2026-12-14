@@ -126,7 +126,7 @@ internal static class McpProfiles
 
     internal static Task<bool> HasProject(DevPrismDbContext db, Guid? projectId, CancellationToken ct) => projectId is null
         ? Task.FromResult(true)
-        : db.Projects.AnyAsync(row => row.Id == projectId && row.OwnerId == LocalWorkspace.OperatorId, ct);
+        : WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == projectId, ct);
     internal static bool Configured(IConfiguration configuration) => !string.IsNullOrWhiteSpace(configuration.GetConnectionString("DevPrism"));
     internal static bool DbFailure(Exception error) => error is NpgsqlException or TimeoutException or DbUpdateException { InnerException: NpgsqlException };
     internal static IResult Unavailable() => Results.Problem(statusCode: 503, title: "MCP configuration is unavailable");

@@ -10,7 +10,7 @@ const labels = {
 } as const
 
 /** Shows the local runtime next to a confirmed merge, with a recovery action for older merges. */
-export function MergedFeaturePreview({ projectId }: { projectId: string }) {
+export function MergedFeaturePreview({ projectId, canManage }: { projectId: string; canManage: boolean }) {
   const { status, change, data, active, appUrl } = useAppPreview(projectId)
   if (data?.state === 'NotConfigured') return null
   const liveFromMain = appUrl && data?.revision && !data.refreshFailed
@@ -28,14 +28,14 @@ export function MergedFeaturePreview({ projectId }: { projectId: string }) {
     </div>
     <div className="button-row">
       {liveFromMain ? <a className="button button-primary" href={appUrl} target="_blank" rel="noopener noreferrer">View live <Icon name="arrow" /></a> : null}
-      {data?.canRestartFromMain && !active ? <button type="button" className="button button-secondary" onClick={() => change.mutate('restart')}>Restart from main</button> : null}
+      {canManage && data?.canRestartFromMain && !active ? <button type="button" className="button button-secondary" onClick={() => change.mutate('restart')}>Restart from main</button> : null}
       <Link className="text-link" to={`/projects/${projectId}/preview`}>App preview</Link>
     </div>
   </section>
 }
 
 /** Starts, stops or opens the actual application from the active project's preview page. */
-export function AppPreview({ projectId }: { projectId: string }) {
+export function AppPreview({ projectId, canManage }: { projectId: string; canManage: boolean }) {
   const { status, change, data, active, appUrl } = useAppPreview(projectId)
 
   return <>
@@ -57,12 +57,12 @@ export function AppPreview({ projectId }: { projectId: string }) {
           {data.revision ? <> GitHub main @ <code>{data.revision.slice(0, 12)}</code>.</> : null}</p> : null}
         {status.isError || change.isError ? <p className="notice error" role="alert">{(change.error ?? status.error)?.message}</p> : null}
         <div className="button-row">
-          {data?.state === 'PodmanStopped' || data?.state === 'StartingPodman' ? <button type="button" className="button button-primary"
+          {canManage && (data?.state === 'PodmanStopped' || data?.state === 'StartingPodman') ? <button type="button" className="button button-primary"
             disabled={active} onClick={() => change.mutate('podman/start')}><Icon name="play" />{active ? 'Starting Podman…' : 'Start Podman'}</button> : null}
-          {data?.canStart ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('start')}><Icon name="play" /> Start from checkout</button> : null}
+          {canManage && data?.canStart ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('start')}><Icon name="play" /> Start from checkout</button> : null}
           {appUrl ? <a className="button button-primary" href={appUrl} target="_blank" rel="noopener noreferrer">{data?.refreshFailed ? 'View previous build' : 'View live'} <Icon name="arrow" /></a> : null}
-          {data?.canRestartFromMain ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('restart')}>Restart from main</button> : null}
-          {data?.canStop ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('stop')}>Stop preview</button> : null}
+          {canManage && data?.canRestartFromMain ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('restart')}>Restart from main</button> : null}
+          {canManage && data?.canStop ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('stop')}>Stop preview</button> : null}
           {!active ? <button type="button" className="button button-secondary" disabled={status.isFetching || change.isPending}
             onClick={() => { change.reset(); void status.refetch() }}><Icon name="refresh" /> Check status</button> : null}
         </div>

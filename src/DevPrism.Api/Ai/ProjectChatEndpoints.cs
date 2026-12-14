@@ -18,8 +18,8 @@ internal static partial class ProjectChatEndpoints
     internal static void MapProjectChat(this RouteGroupBuilder api)
     {
         var chat = api.MapGroup("/projects/{projectId:guid}/chat");
-        chat.MapPost("/messages", Send).Produces<Reply>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
-        chat.MapPost("/evidence/check", InspectEvidence).Produces<EvidenceSource[]>().ProducesValidationProblem().Produces(404).ProducesProblem(503);
+        chat.MapPost("/messages", Send).AllowProjectMember().Produces<Reply>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        chat.MapPost("/evidence/check", InspectEvidence).AllowProjectMember().Produces<EvidenceSource[]>().ProducesValidationProblem().Produces(404).ProducesProblem(503);
         MapSessions(chat);
     }
 
@@ -32,7 +32,7 @@ internal static partial class ProjectChatEndpoints
             return Invalid("text", "Enter a message of at most 2200 characters.");
         try
         {
-            if (!await db.Projects.AnyAsync(row => row.Id == projectId && row.OwnerId == LocalWorkspace.OperatorId, ct))
+            if (!await WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == projectId, ct))
                 return Results.NotFound();
             var result = await Evaluate(projectId, input.Intent, text, db, ct);
             return result.Error ?? Results.Ok(result.Reply);

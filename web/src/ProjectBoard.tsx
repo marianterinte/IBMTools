@@ -47,7 +47,7 @@ async function readBoard(url: string, signal: AbortSignal): Promise<BoardRead> {
 }
 
 /** Shows the active board without loading saved source choices. */
-export function ProjectBoard({ projectId }: { projectId: string }) {
+export function ProjectBoard({ projectId, canManage }: { projectId: string; canManage: boolean }) {
   const id = useId()
   const page = `/projects/${projectId}/features`
   const settings = useTrackerSettings(projectId)
@@ -66,10 +66,10 @@ export function ProjectBoard({ projectId }: { projectId: string }) {
     </> : null}
     {settings.isSuccess && !active ? <>
       <EmptyState icon="boards" title="No active tracker">Choose a source to show work on this board.</EmptyState>
-      <div className="button-row"><Link className="button button-secondary" to={`${page}?view=tracker`}>Set active tracker <Icon name="arrow" /></Link></div>
+      {canManage ? <div className="button-row"><Link className="button button-secondary" to={`${page}?view=tracker`}>Set active tracker <Icon name="arrow" /></Link></div> : null}
     </> : null}
     {settings.isSuccess && active ? active.boardReadSupported
-      ? <ConnectedBoard key={active.version} projectId={projectId} version={active.version} />
+      ? <ConnectedBoard key={active.version} projectId={projectId} version={active.version} canManage={canManage} />
       : <div className="notice"><p>Azure DevOps board listing is not enabled in Prism. Single work item checks are available in Connections.</p>
         <a className="button button-secondary" href={active.sourceUrl} target="_blank" rel="noreferrer">Open Azure DevOps</a></div> : null}
   </section>
@@ -141,7 +141,7 @@ export function ProjectTrackerSettings({ projectId }: { projectId: string }) {
 }
 
 /** Refreshes the live board when a local delivery checkpoint changes. */
-function ConnectedBoard({ projectId, version }: { projectId: string; version: string }) {
+function ConnectedBoard({ projectId, version, canManage }: { projectId: string; version: string; canManage: boolean }) {
   const cache = useQueryClient()
   const github = useGitHubStatus()
   const connected = github.isSuccess && github.data.connected
@@ -179,7 +179,7 @@ function ConnectedBoard({ projectId, version }: { projectId: string; version: st
     {board.data && (!board.isError || board.error instanceof BoardReadBusy) ? (
       <GitHubBoard board={board.data.board} featurePath={`/projects/${projectId}/features`} renderCardActions={(card) => card.linkedFeatureId
         ? <div className="button-row board-card-actions"><Link className="button button-secondary" to={`/projects/${projectId}/features/${card.linkedFeatureId}`}>Open in Prism <Icon name="arrow" /></Link></div>
-        : card.linkProof && !board.isFetching ? <div className="button-row board-card-actions">
+        : canManage && card.linkProof && !board.isFetching ? <div className="button-row board-card-actions">
           <button className="button button-secondary" type="button" aria-haspopup="dialog" onClick={() => setReview({ title: card.title, proof: card.linkProof! })}>Link existing feature</button>
           <Link className="button button-secondary" to={`/projects/${projectId}/features/new`}
             state={{ boardCard: { key: `github-card-${card.id}`, name: card.title.slice(0, 160), proof: card.linkProof } }}>Add Prism details</Link>

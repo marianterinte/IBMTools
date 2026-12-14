@@ -239,6 +239,38 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                     b.ToTable("feature_board_links", (string)null);
                 });
 
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureComment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AuthorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("FeatureId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AuthorId");
+
+                    b.HasIndex("ProjectId", "FeatureId", "CreatedAt", "Id");
+
+                    b.ToTable("feature_comments", (string)null);
+                });
+
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureDeliveryPlanRecord", b =>
                 {
                     b.Property<Guid>("ProjectId")
@@ -409,6 +441,9 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
 
+                    b.Property<Guid?>("WorkspaceUserId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("ProjectId", "Id");
 
                     b.ToTable("project_chat_sessions", (string)null);
@@ -459,6 +494,24 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("project_chat_turns", (string)null);
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ProjectMembership", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("CanManageProject")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("ProjectId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("project_memberships", (string)null);
                 });
 
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ProjectRecord", b =>
@@ -536,6 +589,34 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                     b.HasIndex("ProjectId", "SelectionId");
 
                     b.ToTable("project_trackers", (string)null);
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.RatingConflictReview", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("FeatureId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Fingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<bool>("Confirmed")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset>("ReviewedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ReviewerId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("ProjectId", "FeatureId", "Fingerprint");
+
+                    b.HasIndex("ReviewerId");
+
+                    b.ToTable("rating_conflict_reviews", (string)null);
                 });
 
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.SyncRunRecord", b =>
@@ -616,6 +697,38 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.WorkspaceUser", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("CanManageWorkstation")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(254)
+                        .HasColumnType("character varying(254)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("PasswordHash")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Email")
+                        .IsUnique();
+
+                    b.ToTable("workspace_users", (string)null);
+                });
+
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ChatPlanReceiptRecord", b =>
                 {
                     b.HasOne("DevPrism.Infrastructure.Persistence.FeatureRecord", null)
@@ -669,6 +782,22 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_feature_board_links_scoped_connection");
                 });
 
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureComment", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.WorkspaceUser", null)
+                        .WithMany()
+                        .HasForeignKey("AuthorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DevPrism.Infrastructure.Persistence.FeatureRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "FeatureId")
+                        .HasPrincipalKey("ProjectId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureDeliveryPlanRecord", b =>
                 {
                     b.HasOne("DevPrism.Infrastructure.Persistence.ProjectRecord", null)
@@ -719,6 +848,21 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ProjectMembership", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("DevPrism.Infrastructure.Persistence.WorkspaceUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ProjectTrackerRecord", b =>
                 {
                     b.HasOne("DevPrism.Infrastructure.Persistence.ConnectionRecord", null)
@@ -728,6 +872,22 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_project_trackers_scoped_connection");
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.RatingConflictReview", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.WorkspaceUser", null)
+                        .WithMany()
+                        .HasForeignKey("ReviewerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DevPrism.Infrastructure.Persistence.FeatureRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "FeatureId")
+                        .HasPrincipalKey("ProjectId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.SyncRunRecord", b =>

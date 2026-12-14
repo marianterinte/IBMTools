@@ -30,7 +30,7 @@ Invoke-WebRequest 'http://127.0.0.1:9001/api/rpc/command/get-profile' `
 
 1. Dacă `/api/v1/health` răspunde `ready` și pachetul este cel dorit, refolosește procesul.
 2. Altfel, verifică PostgreSQL și pornește pachetul cu lansatorul privat al stației. Cu PostgreSQL nativ, setează `$env:DOTNET_ENVIRONMENT = 'Production'` și rulează `& .\.local\start-bootstrap-preview.ps1 -Publish '<numele-directorului-din-.local>'`, dacă lansatorul există. Pe această stație, pachetul verificat la instalarea Penpot este `publish-dev-14b8650`. La un rebuild, folosește pachetul nou și păstrează profilul privat `AppPreview` din `appsettings.Production.json`. Pentru Neon, folosește lansatorul dedicat al stației, dacă este provisionat. Pentru build și configurare de la zero, vezi [Pornire și operare](05-pornire-si-operare.md#1-construiește-pachetul).
-3. Confirmă `Invoke-RestMethod 'https://localhost:5081/api/v1/health'` și deschide proiectul DishRating din workspace.
+3. Confirmă `Invoke-RestMethod 'https://localhost:5081/api/v1/health'`. Pe buildul cu autentificare, [provisionează conturile](09-demo-echipa.md#1-provisionarea-conturilor) la prima instalare, apoi intră ca manager și deschide proiectul DishRating.
 
 ## 3. Pornește preview-ul DishRating
 

@@ -101,8 +101,7 @@ internal static partial class FeatureEndpoints
     /// <summary>Checks the local workspace and its project boundary before a feature operation.</summary>
     private static Task<bool> OwnsProject(DevPrismDbContext db, Guid projectId, CancellationToken ct)
     {
-        var owner = LocalWorkspace.OperatorId;
-        return db.Projects.AnyAsync(row => row.Id == projectId && row.OwnerId == owner, ct);
+        return WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == projectId, ct);
     }
 
     /// <summary>Builds validated local fields identically for manual, chat, and board-derived creation.</summary>

@@ -29,8 +29,7 @@ internal static partial class ProjectEndpoints
         DevPrismDbContext db, IConfiguration configuration, CancellationToken ct)
     {
         if (!DatabaseConfigured(configuration)) return DatabaseUnavailable();
-        var owner = LocalWorkspace.OperatorId;
-        var items = await db.Projects.AsNoTracking().Where(row => row.OwnerId == owner)
+        var items = await WorkspaceAccess.Visible(db).AsNoTracking()
             .OrderBy(row => row.Slug).Take(100)
             .Select(row => new ProjectSummary(row.Id, row.Slug, row.Name, row.Version)).ToArrayAsync(ct);
         return Results.Ok(new ProjectList(items));
@@ -41,13 +40,13 @@ internal static partial class ProjectEndpoints
         Guid projectId, DevPrismDbContext db, IConfiguration configuration, CancellationToken ct)
     {
         if (!DatabaseConfigured(configuration)) return DatabaseUnavailable();
-        var owner = LocalWorkspace.OperatorId;
-        var project = await db.Projects.AsNoTracking().Where(row => row.Id == projectId && row.OwnerId == owner)
+        var project = await WorkspaceAccess.Visible(db).AsNoTracking().Where(row => row.Id == projectId)
             .Select(row => new ProjectSummary(row.Id, row.Slug, row.Name, row.Version, row.BackendStack, row.FrontendStack, row.GitHubRepository)).SingleOrDefaultAsync(ct);
         return project is null ? Results.NotFound() : Results.Ok(project with
         {
             GitHubRepository = GitHubRepoRef.DeliveryTarget(project.GitHubRepository),
             DemoResetAvailable = DemoResetEndpoints.IsEnabled(projectId, configuration),
+            CanManage = await db.ProjectMemberships.AnyAsync(row => row.ProjectId == projectId && row.UserId == db.WorkspaceUserId && row.CanManageProject, ct),
         });
     }
 
@@ -66,7 +65,7 @@ internal static partial class ProjectEndpoints
         if (errors.Count != 0) return Results.ValidationProblem(errors);
         try
         {
-            var project = await db.Projects.SingleOrDefaultAsync(row => row.Id == projectId && row.OwnerId == LocalWorkspace.OperatorId, ct);
+            var project = await WorkspaceAccess.Visible(db).SingleOrDefaultAsync(row => row.Id == projectId, ct);
             if (project is null) return Results.NotFound();
             if (project.Version != input.ExpectedVersion) return StaleDelivery();
             if (project.BackendStack != backend || project.FrontendStack != frontend || project.GitHubRepository != repository)
@@ -78,7 +77,7 @@ internal static partial class ProjectEndpoints
                 await db.SaveChangesAsync(ct);
             }
             return Results.Ok(new ProjectSummary(project.Id, project.Slug, project.Name, project.Version, backend, frontend, repository,
-                DemoResetEndpoints.IsEnabled(projectId, configuration)));
+                DemoResetEndpoints.IsEnabled(projectId, configuration), true));
         }
         catch (DbUpdateConcurrencyException) { return StaleDelivery(); }
         catch (Exception error) when (error is NpgsqlException or TimeoutException or DbUpdateException { InnerException: NpgsqlException })
@@ -102,9 +101,10 @@ internal static partial class ProjectEndpoints
 
         var row = new ProjectRecord
         {
-            Id = Guid.NewGuid(), OwnerId = LocalWorkspace.OperatorId, Name = name, Slug = slug, CreatedAt = clock.GetUtcNow(),
+            Id = Guid.NewGuid(), OwnerId = db.WorkspaceUserId!.Value, Name = name, Slug = slug, CreatedAt = clock.GetUtcNow(),
         };
         db.Projects.Add(row);
+        db.ProjectMemberships.Add(new() { ProjectId = row.Id, UserId = row.OwnerId, CanManageProject = true });
         try
         {
             await db.SaveChangesAsync(ct);
@@ -138,7 +138,7 @@ internal static partial class ProjectEndpoints
 
     /// <summary>Project metadata returned without its owner or any source credentials.</summary>
     internal sealed record ProjectSummary(Guid Id, string Slug, string Name, long Version, string? BackendStack = null,
-        string? FrontendStack = null, string? GitHubRepository = null, bool DemoResetAvailable = false);
+        string? FrontendStack = null, string? GitHubRepository = null, bool DemoResetAvailable = false, bool CanManage = false);
 
     internal sealed record DeliveryRequest(long ExpectedVersion, string? BackendStack, string? FrontendStack, string? GitHubRepository);
 

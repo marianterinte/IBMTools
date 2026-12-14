@@ -2,6 +2,7 @@
 namespace DevPrism.Api.Ai;
 
 using System.Text.Json;
+using DevPrism.Api.Local;
 using DevPrism.Api.Mcp;
 using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
@@ -18,10 +19,10 @@ internal static partial class ProjectChatEndpoints
     {
         var sessions = chat.MapGroup("/sessions");
         sessions.MapGet("", ListSessions).Produces<Sessions>().Produces(404).ProducesProblem(503);
-        sessions.MapPost("", CreateSession).Produces<Session>(201).Produces(404).ProducesProblem(409).ProducesProblem(503);
+        sessions.MapPost("", CreateSession).AllowProjectMember().Produces<Session>(201).Produces(404).ProducesProblem(409).ProducesProblem(503);
         sessions.MapGet("/{sessionId:guid}", GetSession).Produces<History>().Produces(404).ProducesProblem(503);
-        sessions.MapDelete("/{sessionId:guid}", DeleteSession).Produces(204).Produces(404).ProducesProblem(503);
-        sessions.MapPost("/{sessionId:guid}/messages", SaveTurn).Produces<Turn>().Produces(404)
+        sessions.MapDelete("/{sessionId:guid}", DeleteSession).AllowProjectMember().Produces(204).Produces(404).ProducesProblem(503);
+        sessions.MapPost("/{sessionId:guid}/messages", SaveTurn).AllowProjectMember().Produces<Turn>().Produces(404)
             .ProducesValidationProblem().ProducesProblem(409).ProducesProblem(422).ProducesProblem(429)
             .ProducesProblem(502).ProducesProblem(503).ProducesProblem(504);
         sessions.MapGet("/{sessionId:guid}/plans/{version:guid}/publish-design", ReadFeatureDesign)
@@ -29,24 +30,24 @@ internal static partial class ProjectChatEndpoints
     }
 
     /// <summary>Lists session metadata, newest activity first, without loading transcripts or contacting a provider.</summary>
-    private static Task<IResult> ListSessions(Guid projectId, DevPrismDbContext db, IConfiguration configuration, CancellationToken ct) =>
+    private static Task<IResult> ListSessions(Guid projectId, HttpContext context, DevPrismDbContext db, IConfiguration configuration, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () => Results.Ok(new Sessions(
-            await db.ChatSessions.AsNoTracking().Where(row => row.ProjectId == projectId)
+            await VisibleSessions(db, projectId, context.CanManageProject()).AsNoTracking()
                 .OrderByDescending(row => row.UpdatedAt).ThenBy(row => row.Id)
                 .Select(row => new Session(row.Id, row.CreatedAt, row.UpdatedAt, row.TurnCount)).Take(MaxSessions).ToArrayAsync(ct))));
 
     /// <summary>Starts a new independent thread, leaving earlier sessions intact.</summary>
-    private static Task<IResult> CreateSession(Guid projectId, DevPrismDbContext db, IConfiguration configuration, TimeProvider clock, CancellationToken ct) =>
+    private static Task<IResult> CreateSession(Guid projectId, HttpContext context, DevPrismDbContext db, IConfiguration configuration, TimeProvider clock, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             // Lock a single project row while applying the project-wide limit.
             if (await db.Database.SqlQuery<Guid>($"SELECT id FROM projects WHERE id = {projectId} FOR UPDATE").ToArrayAsync(ct) is not [_])
                 return Results.NotFound();
-            if (await db.ChatSessions.CountAsync(row => row.ProjectId == projectId, ct) >= MaxSessions)
-                return Conflict("This project has 30 chat sessions. Delete an old session before starting a new one.");
+            if (await VisibleSessions(db, projectId, context.CanManageProject()).CountAsync(ct) >= MaxSessions)
+                return Conflict("You have 30 chat sessions in this project. Delete an old session before starting a new one.");
             var now = DatabaseTime(clock);
-            var session = new ProjectChatSessionRecord { Id = Guid.NewGuid(), ProjectId = projectId, CreatedAt = now, UpdatedAt = now };
+            var session = new ProjectChatSessionRecord { Id = Guid.NewGuid(), ProjectId = projectId, WorkspaceUserId = db.WorkspaceUserId, CreatedAt = now, UpdatedAt = now };
             db.ChatSessions.Add(session);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
@@ -54,11 +55,11 @@ internal static partial class ProjectChatEndpoints
         });
 
     /// <summary>Returns a single consistent scoped transcript, in turn order.</summary>
-    private static Task<IResult> GetSession(Guid projectId, Guid sessionId, DevPrismDbContext db, IConfiguration configuration, CancellationToken ct) =>
+    private static Task<IResult> GetSession(Guid projectId, Guid sessionId, HttpContext context, DevPrismDbContext db, IConfiguration configuration, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
             await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
-            var session = await db.ChatSessions.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId && row.Id == sessionId, ct);
+            var session = await VisibleSessions(db, projectId, context.CanManageProject()).AsNoTracking().SingleOrDefaultAsync(row => row.Id == sessionId, ct);
             if (session is null) return Results.NotFound();
             var rows = await db.ChatTurns.AsNoTracking().Where(row => row.ProjectId == projectId && row.SessionId == sessionId)
                 .OrderBy(row => row.Position).Take(MaxTurns).ToArrayAsync(ct);
@@ -68,17 +69,18 @@ internal static partial class ProjectChatEndpoints
         });
 
     /// <summary>Deletes exactly one scoped transcript. Does not undo any separately saved feature.</summary>
-    private static Task<IResult> DeleteSession(Guid projectId, Guid sessionId, DevPrismDbContext db, IConfiguration configuration, CancellationToken ct) =>
+    private static Task<IResult> DeleteSession(Guid projectId, Guid sessionId, HttpContext context, DevPrismDbContext db, IConfiguration configuration, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
-            await db.ChatSessions.Where(row => row.ProjectId == projectId && row.Id == sessionId).ExecuteDeleteAsync(ct) == 0
+            await VisibleSessions(db, projectId, context.CanManageProject()).Where(row => row.Id == sessionId).ExecuteDeleteAsync(ct) == 0
                 ? Results.NotFound() : Results.NoContent());
 
     /// <summary>Records one exchange. AI sends require explicit approval for this message and support replay of completed results.</summary>
-    private static Task<IResult> SaveTurn(Guid projectId, Guid sessionId, PostTurn input, DevPrismDbContext db, IConfiguration configuration,
+    private static Task<IResult> SaveTurn(Guid projectId, Guid sessionId, PostTurn input, HttpContext context, DevPrismDbContext db, IConfiguration configuration,
         IbmProfiles profiles, OpenCodeModelProbe probe, TimeProvider clock, GitHubRepoReader repos, DotNetReactBootstrap runner,
         GitHubAuthorization github, ILoggerFactory logs, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
+            if (!await VisibleSessions(db, projectId, context.CanManageProject()).AnyAsync(row => row.Id == sessionId, ct)) return Results.NotFound();
             var text = input.Text?.Trim();
             if (input.RequestId == Guid.Empty) return Invalid("requestId", "Supply a message ID.");
             if (text is not { Length: > 0 and <= 2200 } || text.Contains('\0')) return Invalid("text", "Enter a message of at most 2200 characters.");
@@ -143,6 +145,10 @@ internal static partial class ProjectChatEndpoints
     }
 
     private static IResult SessionFull() => Conflict("This session reached 50 exchanges. Start a new session to continue.");
+
+    /// <summary>Isolates new personal chats and preserves legacy chat access for project managers.</summary>
+    private static IQueryable<ProjectChatSessionRecord> VisibleSessions(DevPrismDbContext db, Guid projectId, bool manager) =>
+        db.ChatSessions.Where(row => row.ProjectId == projectId && (row.WorkspaceUserId == db.WorkspaceUserId || (manager && row.WorkspaceUserId == null)));
 
     /// <summary>Checks project scope and maps local database failures without exposing stored conversation data.</summary>
     private static async Task<IResult> InProject(Guid projectId, DevPrismDbContext db, IConfiguration configuration,

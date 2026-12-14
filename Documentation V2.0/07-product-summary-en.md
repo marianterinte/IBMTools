@@ -12,13 +12,13 @@ Prism demonstrates where we think software development is heading: **AI uses con
 - **Keeps context beyond the chat.** Decisions and delivery evidence stay linked to the feature. With **Ask Prism**, you can search the registry and check a sample of the repository and board on demand, including without sending data to IBM.
 - **Shows an AI-assisted workflow from requirement to review.** In the DishRating demo, you review the plan and inspect the actual diff and test results. Publishing and merging require separate confirmations. **VS Code** remains the place to edit and debug; **Prism** shows the bigger picture: the requirement, decisions, and delivery status.
 
-Today, Prism is a local, single-operator prototype.
+Prism runs locally. The team demo supports Manager and Developer accounts, project access, and feature comments. It also includes a focused rating-rule check with human review and source revisions.
 
 ## 3. Scaling for internal use
 
 - **Invitation to join the pilot.** If the demo generates interest, invite developers, architects, reviewers, and managers to bring real workflows to a small pilot. Evaluate whether Prism reduces switching between tools and makes it easier to find the context needed for review.
-- **A shared workspace with clear roles.** For the multi-user demo, propose sign-in with test accounts seeded in PostgreSQL. An architect or manager configures the project, integrations, and access; developers use the same workspace, comment on work items, and follow reviews. For internal use, evaluate corporate sign-in and project-level permissions.
+- **A shared workspace with clear roles.** Build on the demo roles and comments for an internal pilot, with corporate sign-in and project access management.
 - **Resources for a robust cloud deployment.** If the pilot demonstrates value, propose allocating engineering time and cloud resources for a team-ready version: an Azure-hosted web app, managed PostgreSQL, project-level access controls, secrets management, audit logging, and monitoring. **Azure Functions** is an option to evaluate for event handling and some background tasks; code execution would need an isolated environment.
-- **Project memory and business rule conflict detection.** One example to validate: an approved rule allows half-star ratings, but a new requirement or the code only accepts whole numbers. Prism would point to the sources and revisions so the team could confirm the conflict. Today we have versioned decisions and keyword search in PostgreSQL; semantic retrieval (for example, RAG with `pgvector`) and automated conflict detection are future work.
+- **Project memory and business rule conflict detection.** Extend the initial check (an approved decision allows half-star ratings while a requirement rules them out) to more rules and phrasings. Semantic retrieval, such as RAG with `pgvector`, is an option to evaluate.
 
 **What we’re asking for after the demo:** identify one or two volunteer teams and one workflow per team to try. The pilot results will inform whether to invest in a broader rollout.

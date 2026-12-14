@@ -45,8 +45,8 @@ function focusReview(node: HTMLElement | null) {
 }
 
 /** Displays approved memory and requires a separate confirmation for the exact draft. */
-export function DecisionMemory({ projectId, featureId }: {
-  projectId: string; featureId: string
+export function DecisionMemory({ projectId, featureId, canManage }: {
+  projectId: string; featureId: string; canManage: boolean
 }) {
   const [review, setReview] = useState<{ draft: Decision; baseline: Decision | null } | null>(null)
   const [draftKey, setDraftKey] = useState('')
@@ -102,7 +102,7 @@ export function DecisionMemory({ projectId, featureId }: {
                   <div className="decision-title"><strong>{entry.key} · v{entry.revision}</strong><Badge tone={entry.state === 'Approved' ? 'good' : entry.state === 'Draft' ? 'accent' : 'neutral'}>{entry.state}</Badge></div>
                   <p className="record-text">{entry.statement}</p><p className="record-text secondary">{entry.rationale}</p>
                   {entry.approvedAt ? <p className="secondary">Approved <time dateTime={entry.approvedAt}>{new Date(entry.approvedAt).toLocaleString()}</time></p> : null}
-                  {entry.state === 'Draft' ? (
+                  {canManage && entry.state === 'Draft' ? (
                     <button className="button button-secondary" type="button" disabled={approve.isPending} onClick={() => {
                       approve.reset()
                       setReview({ draft: entry, baseline: decisions.data.items.find((row) => row.key === entry.key && row.state === 'Approved') ?? null })
@@ -123,14 +123,14 @@ export function DecisionMemory({ projectId, featureId }: {
             </section>
           ) : null}
           {approve.isError ? <p className="notice error" role="alert">{approve.error.message}</p> : null}
-          <form className="form-divider" onSubmit={save}>
+           {canManage ? <form className="form-divider" onSubmit={save}>
             <h3>Draft a decision</h3>
             <div className="form-field"><label htmlFor="decision-key">Decision key</label><input id="decision-key" required maxLength={80} placeholder="e.g. BR-006" value={draftKey} onChange={(e) => setDraftKey(e.target.value)} /></div>
             <div className="form-field"><label htmlFor="decision-statement">Statement</label><textarea id="decision-statement" rows={3} required maxLength={2000} value={statement} onChange={(e) => setStatement(e.target.value)} /></div>
             <div className="form-field"><label htmlFor="decision-rationale">Rationale</label><textarea id="decision-rationale" rows={3} required maxLength={2000} value={rationale} onChange={(e) => setRationale(e.target.value)} /></div>
             <button className="button button-primary" type="submit" disabled={draft.isPending}><Icon name="plus" />{draft.isPending ? 'Saving draft…' : 'Save draft'}</button>
             {draft.isError ? <p className="notice error" role="alert">{draft.error.message}</p> : null}
-          </form>
+           </form> : null}
         </>
       ) : null}
     </section>

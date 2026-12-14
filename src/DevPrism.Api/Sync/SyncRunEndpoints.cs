@@ -30,10 +30,9 @@ internal static class SyncRunEndpoints
         DevPrismDbContext db, IConfiguration configuration, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(configuration.GetConnectionString("DevPrism"))) return Unavailable();
-        var ownerId = LocalWorkspace.OperatorId;
         try
         {
-            if (!await db.Projects.AnyAsync(row => row.Id == projectId && row.OwnerId == ownerId, ct))
+            if (!await WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == projectId, ct))
                 return Results.NotFound();
 
             var runs = db.SyncRuns.AsNoTracking().Where(row => row.ProjectId == projectId);

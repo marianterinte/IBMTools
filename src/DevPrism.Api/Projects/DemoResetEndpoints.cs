@@ -34,7 +34,7 @@ internal static class DemoResetEndpoints
         var token = deadline.Token;
         try
         {
-            if (!await db.Projects.AnyAsync(row => row.Id == projectId && row.OwnerId == LocalWorkspace.OperatorId, token))
+            if (!await WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == projectId, token))
                 return Results.NotFound();
             var busy = pilot.Slot.CurrentCount == 0 || await HasActiveWork(projectId, db, token);
             return Results.Ok(new ResetAvailability(!busy, busy ? BusyReason : null));
@@ -64,7 +64,7 @@ internal static class DemoResetEndpoints
             await using var transaction = await db.Database.BeginTransactionAsync(token);
             // Lock the project against new project-scoped inserts while the existing work is cleared.
             var owned = await db.Projects.FromSqlInterpolated($"""
-                SELECT * FROM projects WHERE id = {projectId} AND owner_id = {LocalWorkspace.OperatorId} FOR UPDATE
+                SELECT * FROM projects WHERE id = {projectId} FOR UPDATE
                 """).AsNoTracking().ToListAsync(token);
             if (owned.Count == 0) return Results.NotFound();
 

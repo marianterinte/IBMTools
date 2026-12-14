@@ -7,6 +7,7 @@ import { ThemeToggle } from './ThemeToggle'
 import { deliveryCheckProfiles, deliveryPost, featureDeliveryRequest, useFeatureWizard, type FeatureProposal } from './featureDeliveryApi'
 import { FeatureActivity } from './FeatureActivity'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
+import { useWorkspaceSession } from './workspaceSessionContext'
 import './FeatureDelivery.css'
 
 type Draft = { kind: string; message: string; planId?: string; repository?: string; base?: string; board?: string; branch?: string; proposal?: FeatureProposal;
@@ -27,6 +28,7 @@ function readWizardFields(key: string, initial?: string): WizardFields {
 
 /** Keeps one request and editable review outside chat and opens the feature after durable queue admission. */
 export function FeatureWizard({ projectId, projectName }: { projectId: string; projectName: string }) {
+  const account = useWorkspaceSession()
   const id = useId()
   const cache = useQueryClient()
   const navigate = useNavigate()
@@ -34,7 +36,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
   const available = useFeatureWizard(projectId)
   const briefId = new URLSearchParams(location.search).get('brief')
   const boardCard = location.state?.boardCard as { key: string; name: string; proof: string } | undefined
-  const storageKey = `devprism.wizard.${projectId}.${briefId ?? 'new'}`
+  const storageKey = `devprism.wizard.${account?.account.id ?? 'signed-out'}.${projectId}.${briefId ?? 'new'}`
   const [fields, setFields] = useState(() => {
     const initial = typeof location.state?.featureRequest === 'string' ? location.state.featureRequest : undefined
     const saved = readWizardFields(storageKey)

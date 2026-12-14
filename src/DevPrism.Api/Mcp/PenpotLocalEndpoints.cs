@@ -2,6 +2,7 @@
 namespace DevPrism.Api.Mcp;
 
 using System.Security.Cryptography;
+using DevPrism.Api.Local;
 using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -19,8 +20,8 @@ internal static class PenpotLocalEndpoints
         settings.MapPost("/disconnect", Disconnect).Produces<PenpotLocalSession.Status>().ProducesProblem(409).ProducesProblem(503);
 
         var penpot = api.MapGroup("/projects/{projectId:guid}/penpot-local");
-        penpot.MapPost("/check", Check).Produces<PenpotLocal.Observation>().Produces(404).ProducesProblem(503);
-        penpot.MapPost("/{selectionId:guid}/inspect", Inspect).Produces<PenpotLocal.Observation>()
+        penpot.MapPost("/check", Check).AllowProjectMember().Produces<PenpotLocal.Observation>().Produces(404).ProducesProblem(503);
+        penpot.MapPost("/{selectionId:guid}/inspect", Inspect).AllowProjectMember().Produces<PenpotLocal.Observation>()
             .Produces(404).ProducesProblem(409).ProducesProblem(503);
     }
 

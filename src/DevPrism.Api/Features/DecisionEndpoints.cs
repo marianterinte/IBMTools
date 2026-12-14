@@ -60,7 +60,7 @@ internal static class DecisionEndpoints
             {
                 Id = Guid.NewGuid(), ProjectId = projectId, FeatureId = featureId, Key = key,
                 Revision = (latest?.Revision ?? 0) + 1, Statement = statement, Rationale = rationale,
-                AuthoredBy = LocalWorkspace.OperatorId, CreatedAt = time.GetUtcNow(), State = DecisionState.Draft,
+                AuthoredBy = db.WorkspaceUserId!.Value, CreatedAt = time.GetUtcNow(), State = DecisionState.Draft,
             };
             db.Decisions.Add(draft);
             await db.SaveChangesAsync(ct);
@@ -97,7 +97,7 @@ internal static class DecisionEndpoints
                 if (updated != 1) return Conflict();
             }
             draft.State = DecisionState.Approved;
-            draft.ApprovedBy = LocalWorkspace.OperatorId;
+            draft.ApprovedBy = db.WorkspaceUserId!.Value;
             draft.ApprovedAt = time.GetUtcNow();
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
@@ -111,9 +111,8 @@ internal static class DecisionEndpoints
     /// <summary>Checks the local workspace and the relationship between the supplied IDs.</summary>
     private static Task<bool> OwnsFeature(DevPrismDbContext db, Guid projectId, Guid featureId, CancellationToken ct)
     {
-        var owner = LocalWorkspace.OperatorId;
         return db.Features.AnyAsync(feature => feature.Id == featureId && feature.ProjectId == projectId
-            && db.Projects.Any(project => project.Id == feature.ProjectId && project.OwnerId == owner), ct);
+            && WorkspaceAccess.Visible(db).Any(project => project.Id == feature.ProjectId), ct);
     }
 
     /// <summary>Checks whether local storage is configured without exposing its settings.</summary>

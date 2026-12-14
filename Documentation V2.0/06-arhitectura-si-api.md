@@ -31,7 +31,7 @@ Referințele compuse din schema EF păstrează legăturile în același proiect.
 
 ## Limita de acces
 
-Kestrel ascultă pe loopback HTTPS la `localhost:5081`. Serverul verifică peer-ul local, Host, Origin și Fetch Metadata; pentru API/media, metodele altele decât GET/HEAD cer originea exactă `https://localhost:5081`. Există o excepție îngustă pentru readiness prin Vite. Un client local nativ poate face GET/HEAD fără `Origin`. Aceasta este o limită pentru un PC de încredere, nu o izolare între utilizatori sau procese ale sistemului. Nu folosi aplicația drept serviciu expus în rețea. Endpointurile de proiect verifică identitatea operatorului local și apartenența resursei; autorizarea de furnizor se verifică separat. Rutele API nemapate nu primesc fallback-ul SPA.
+Kestrel ascultă pe loopback HTTPS la `localhost:5081`. Serverul verifică peer-ul local, Host, Origin și Fetch Metadata; pentru API/media, metodele altele decât GET/HEAD cer originea exactă `https://localhost:5081`. Readiness are o excepție îngustă pentru Vite. API-ul workspace-ului cere sesiune; endpointurile de proiect verifică apartenența și rolul. `workspace_users`, `project_memberships`, `feature_comments` și `rating_conflict_reviews` păstrează conturile, accesul, discuțiile și verdictele. Autorizarea la furnizori rămâne separată; această configurare este pentru stația demo, nu pentru expunere în rețea. Rutele API nemapate nu primesc fallback-ul SPA. Vezi [contractul demo de echipă](09-demo-echipa.md#contract-și-dovezi-ale-incrementului).
 
 ## Rute HTTP principale
 

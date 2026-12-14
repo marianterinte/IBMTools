@@ -2,7 +2,7 @@
 
 ## Proiecte și navigare
 
-1. Deschide Prism la [https://localhost:5081](https://localhost:5081). Workspace-ul apare când baza de date este `ready`; nu există login sau pairing Prism.
+1. Deschide Prism la [https://localhost:5081](https://localhost:5081). Când baza este `ready`, autentifică-te cu unul dintre [conturile provisionate](09-demo-echipa.md). Vezi numai proiectele atribuite contului.
 2. În **Projects**, alege un proiect sau creează unul cu **New project** (nume și slug unic). Crearea nu contactează furnizori.
 3. **Features** este ecranul de lucru. **Connectivity/Connections** configurează conturile, profilurile și sursele; **Delivery settings** salvează stack-ul și repo-ul țintă; **App preview** arată runtime-ul demo. **Sync** afișează jurnalul local de încercări, fără să declanșeze o sincronizare. **Ask Prism** folosește proiectul activ, inclusiv când este deschis din Settings.
 

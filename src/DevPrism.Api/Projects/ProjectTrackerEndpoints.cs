@@ -2,6 +2,7 @@
 namespace DevPrism.Api.Projects;
 
 using DevPrism.Api.Features;
+using DevPrism.Api.Local;
 using DevPrism.Api.Mcp;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -18,7 +19,7 @@ internal static class ProjectTrackerEndpoints
         tracker.MapGet("/{version:guid}/board/revision", BoardRevision).Produces<BoardCheckpoint>().Produces(404).ProducesProblem(409).ProducesProblem(503);
         tracker.MapPut("", Save).Produces<Settings>().ProducesValidationProblem().Produces(404)
             .ProducesProblem(409).ProducesProblem(503);
-        tracker.MapPost("/{version:guid}/board/read", Read).Produces<GitHubProjectsRemote.Observation>()
+        tracker.MapPost("/{version:guid}/board/read", Read).AllowProjectMember().Produces<GitHubProjectsRemote.Observation>()
             .Produces<GitHubProjectsRemote.Observation>(401).Produces<GitHubProjectsRemote.Observation>(403)
             .Produces<GitHubProjectsRemote.Observation>(404).ProducesProblem(409).Produces<GitHubProjectsRemote.Observation>(429)
             .Produces<GitHubProjectsRemote.Observation>(500).ProducesProblem(501).Produces<GitHubProjectsRemote.Observation>(502)

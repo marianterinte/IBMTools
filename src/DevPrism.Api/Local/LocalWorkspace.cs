@@ -1,13 +1,11 @@
-// Spec: Documentation/dev-prism-ai-specs/12_SECURITY_AND_OPERATIONS.md (single-operator boundary).
+// Spec: Documentation V2.0/06-arhitectura-si-api.md (loopback request boundary).
 namespace DevPrism.Api.Local;
 
 using System.Net;
 
-/// <summary>Defines the local operator and the only supported browser origin.</summary>
+/// <summary>Enforces loopback transport and the only supported workspace origin.</summary>
 internal static class LocalWorkspace
 {
-    // Retain the original operator ID so existing rows remain visible after removing pairing.
-    internal static readonly Guid OperatorId = new("9d95cc2f-af03-4494-9ac4-8ad034aa2b36");
     internal const int Port = 5081;
     internal const string Origin = "https://localhost:5081";
     internal const string DevOrigin = "http://127.0.0.1:5173";

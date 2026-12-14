@@ -10,16 +10,16 @@ internal static class McpOperations
 {
     internal static void Map(RouteGroupBuilder routes)
     {
-        routes.MapPost("/profiles/{provider}/connect", Connect).Produces<OperationResult>();
-        routes.MapPost("/profiles/{provider}/refresh", Refresh).Produces<OperationResult>();
-        routes.MapPost("/profiles/{provider}/disconnect", Disconnect).Produces<OperationResult>();
+        routes.MapPost("/profiles/{provider}/connect", Connect).WorkstationOnly().Produces<OperationResult>();
+        routes.MapPost("/profiles/{provider}/refresh", Refresh).WorkstationOnly().Produces<OperationResult>();
+        routes.MapPost("/profiles/{provider}/disconnect", Disconnect).WorkstationOnly().Produces<OperationResult>();
     }
 
-    internal static void MapCallbacks(WebApplication app)
+    internal static void MapCallbacks(WebApplication app, RouteGroupBuilder api)
     {
-        app.MapGet(McpAuthorization.FigmaCallbackPath, FigmaCallback).ExcludeFromDescription();
-        app.MapPost("/api/v1/projects/{projectId:guid}/mcp/profiles/{provider}/sources/{selectionId:guid}/check", CheckSource)
-            .Produces<OperationResult>();
+        app.MapGet(McpAuthorization.FigmaCallbackPath, FigmaCallback).RequireAuthorization(policy => policy.RequireRole(WorkspaceAccess.Manager)).ExcludeFromDescription();
+        api.MapPost("/projects/{projectId:guid}/mcp/profiles/{provider}/sources/{selectionId:guid}/check", CheckSource)
+            .AllowProjectMember().Produces<OperationResult>();
     }
 
     private static Task<IResult> Connect(HttpContext context, string provider, OperationRequest request, DevPrismDbContext db,

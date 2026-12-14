@@ -182,7 +182,7 @@ internal static partial class ProjectChatEndpoints
 
     /// <summary>Serializes brief changes with feature adoption, project reset and local deletion.</summary>
     private static async Task<bool> LockBriefProject(Guid projectId, DevPrismDbContext db, CancellationToken ct) =>
-        await db.Database.SqlQuery<Guid>($"SELECT id FROM projects WHERE id = {projectId} AND owner_id = {LocalWorkspace.OperatorId} FOR UPDATE").ToArrayAsync(ct) is [_];
+        await db.Database.SqlQuery<Guid>($"SELECT id FROM projects WHERE id = {projectId} FOR UPDATE").ToArrayAsync(ct) is [_];
 
     internal sealed record FeatureBriefInput(Guid RequestId, string? Title, string? Description, string?[]? Criteria,
         Guid? DesignSelectionId = null, string? DesignProvider = null, string? DesignUrl = null);

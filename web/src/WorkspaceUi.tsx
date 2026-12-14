@@ -5,6 +5,7 @@ import { githubCardStatus, useGitHubStatus } from './githubProjectsApi'
 import { isMcpConnected, useDesignProviders, useMcpProfiles } from './mcpConnectionStatus'
 import { McpProviderIcon, type McpCardId } from './McpProviderIcon'
 import { ThemeToggle } from './ThemeToggle'
+import { useWorkspaceSession } from './workspaceSessionContext'
 
 const icons = {
   prism: 'M12 2 3 7v10l9 5 9-5V7L12 2Z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5v10',
@@ -38,7 +39,7 @@ export function Icon({ name }: { name: IconName }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d={icons[name]} /></svg>
 }
 
-export type ProjectOption = { id: string; slug: string; name: string }
+export type ProjectOption = { id: string; slug: string; name: string; canManage?: boolean }
 export type WorkspaceHealth = { label: string; tone: 'good' | 'warning' | 'neutral'; checking: boolean; refresh: () => void }
 
 const WorkspaceHeading = createContext<HTMLDivElement | null>(null)
@@ -56,6 +57,7 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
   health: WorkspaceHealth; projects?: ProjectOption[]; project?: ProjectOption; projectsLoading?: boolean; children: ReactNode
 }) {
   const navigate = useNavigate()
+  const session = useWorkspaceSession()
   const [heading, setHeading] = useState<HTMLDivElement | null>(null)
   const globalConnectivity = useMatch('/settings/mcp')
   // Keep Connectivity active in both scopes; enter the current project's view when coming from elsewhere.
@@ -84,15 +86,15 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
         <nav aria-label="Workspace" className="workspace-nav">
           <span className="eyebrow nav-label">Workspace</span>
           <NavLink to="/projects" end><Icon name="grid" /> Projects</NavLink>
-          {project ? sections.map(([section, label, icon]) => (
+          {project ? sections.filter(([section]) => section !== 'delivery' || project.canManage).map(([section, label, icon]) => (
             <NavLink key={section} to={`/projects/${project.id}/${section}`}><Icon name={icon} />{label}</NavLink>
           )) : null}
-          <NavLink to={connectivity} end><Icon name="plug" /> Connectivity</NavLink>
-          {health.tone === 'good' && window.location.origin === 'https://localhost:5081'
+          {session?.account.canManageWorkstation ? <NavLink to={connectivity} end><Icon name="plug" /> Connectivity</NavLink> : null}
+          {session?.account.canManageWorkstation && health.tone === 'good' && window.location.origin === 'https://localhost:5081'
             ? <ConnectedProviders to={connectivity} projectId={globalConnectivity ? undefined : project?.id}
               figmaProjectId={project?.id ?? (globalConnectivity ? projects[0]?.id : undefined)} /> : null}
         </nav>
-        <div className="sidebar-footer"><span className="marker" aria-hidden="true" /> <span>Local workspace<small>Single operator</small></span></div>
+        <div className="sidebar-footer"><span className="marker" aria-hidden="true" /> <span>{session?.account.name ?? 'Local workspace'}<small>{session ? session.account.canManageWorkstation ? 'Manager' : 'Developer' : 'Local access'}</small></span></div>
       </aside>
       <div className="workspace-body">
         <header className="topbar">
@@ -103,11 +105,13 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
           <div className="topbar-heading" ref={setHeading} />
           <div className="topbar-status">
             <ThemeToggle />
+            {session ? <button className="button button-secondary" type="button" disabled={session.pending} onClick={session.signOut}>Sign out</button> : null}
             <span role="status"><Badge tone={health.tone}>{health.label}</Badge></span>
             <button className="icon-button" type="button" aria-label="Check database status" title="Check database status" disabled={health.checking} onClick={health.refresh}><Icon name="refresh" /></button>
           </div>
         </header>
         <main id="workspace-main" tabIndex={-1} className="workspace-main">
+          {session?.error ? <p role="alert" className="notice error">{session.error}</p> : null}
           <WorkspaceHeading.Provider value={heading}>{children}</WorkspaceHeading.Provider>
         </main>
       </div>

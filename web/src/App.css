@@ -549,3 +549,6 @@ form { min-width: 0; }
   .workspace-nav a:is([aria-current='page'], .nav-current), .connectivity-tabs a[aria-current='page'] { border-color: Highlight; }
   .connection-led { background: Highlight; forced-color-adjust: none; }
 }
+.sign-in-shell { min-height: 100vh; display: grid; place-items: center; }
+.sign-in-panel { width: min(100%, 28rem); }
+.sign-in-panel .field-grid { grid-template-columns: 1fr; }

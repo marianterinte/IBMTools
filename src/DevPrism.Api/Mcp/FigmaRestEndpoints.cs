@@ -3,6 +3,7 @@ namespace DevPrism.Api.Mcp;
 
 using System.Security.Cryptography;
 using System.Text.Json;
+using DevPrism.Api.Local;
 using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -19,7 +20,7 @@ internal static class FigmaRestEndpoints
             .ProducesValidationProblem().ProducesProblem(409).ProducesProblem(503);
         settings.MapDelete("", (FigmaPat pat) => Update(pat, pat.Remove)).Produces<FigmaPat.Status>()
             .ProducesProblem(409).ProducesProblem(503);
-        api.MapPost("/projects/{projectId:guid}/figma/rest/sources/{selectionId:guid}/read", Read)
+        api.MapPost("/projects/{projectId:guid}/figma/rest/sources/{selectionId:guid}/read", Read).AllowProjectMember()
             .Produces<FigmaRest.Observation>().Produces(404).ProducesProblem(409).ProducesProblem(503);
     }
 

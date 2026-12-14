@@ -4,6 +4,8 @@ namespace DevPrism.Infrastructure.Persistence;
 /// <summary>A durable conversation in one project. Activity and turn count change only after a turn is recorded.</summary>
 public sealed class ProjectChatSessionRecord
 {
+    /// <summary>Null identifies a legacy transcript; only a project manager may access it.</summary>
+    public Guid? WorkspaceUserId { get; init; }
     public Guid Id { get; init; }
     public Guid ProjectId { get; init; }
     public DateTimeOffset CreatedAt { get; init; }

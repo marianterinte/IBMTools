@@ -67,7 +67,7 @@ export function FeatureBrief({ delivery }: { delivery: Delivery }) {
 }
 
 /** Keeps the reviewed diff and exact publication target together on the feature. */
-export function FeatureDeliveryView({ projectId, featureId, delivery }: { projectId: string; featureId: string; delivery: Delivery }) {
+export function FeatureDeliveryView({ projectId, featureId, delivery, canManage }: { projectId: string; featureId: string; delivery: Delivery; canManage: boolean }) {
   const [confirmBoard, setConfirmBoard] = useState<'In Review' | 'Done'>()
   const [codeReview, setCodeReview] = useState<TestedChange & { mode: 'publish' | 'inspect' }>()
   const [integration, setIntegration] = useState<ReturnType<typeof mergeTarget>>(null)
@@ -176,7 +176,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
   return <section className="panel" aria-label="Feature delivery">
     <div className="panel-heading"><div><h2>Delivery</h2><p>{delivery.repository} · main @ <code>{delivery.base.slice(0, 12)}</code></p></div>
       <span role="status"><Badge tone={deliveryTone}>{deliveryStatus}</Badge></span></div>
-    {merged ? <MergedFeaturePreview projectId={projectId} /> : null}
+    {merged ? <MergedFeaturePreview projectId={projectId} canManage={canManage} /> : null}
     {implementing ? <FeatureActivity title={status[delivery.state]} detail="Prism records each stage as it starts. You can leave this page and come back."
       steps={implementationSteps} current={implementationStep[delivery.state] ?? 0} /> : null}
     {publishing || publish.isPending ? <FeatureActivity title={publishTitle} detail={publishDetail} steps={pendingSteps} current={pendingStep} /> : null}
@@ -188,7 +188,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
       {failure?.location ? <p><code>{failure.location}</code></p> : null}
       {failure?.excerpt ? <pre className="delivery-diff" tabIndex={0}>{failure.excerpt}</pre> : null}
       {!pull ? <p>Prism did not open a pull request for this run.</p> : null}
-      {canFix ? <div className="button-row">
+      {canManage && canFix ? <div className="button-row">
         <button type="button" className="button button-primary" disabled={resume.isPending}
           onClick={() => resume.mutate()}>{resume.isPending ? 'Queuing fix…' : 'Fix and rerun checks'}</button>
         <span>Uses the failed check and approved plan to guide the fix. The same checks run again before publishing is available.</span>
@@ -196,14 +196,14 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
       {canFix && resume.error ? <p role="alert">{resume.error.message}</p> : null}
     </section> : evidence && !implementing ? <p>{evidence.run.message}</p> : null}
     {publication ? <p className={['PublishPartial', 'PublishUnknown'].includes(delivery.state) ? 'notice' : undefined}>{publication.message}</p> : null}
-    {canPublish && tested ? <div className="delivery-next">
+    {canManage && canPublish && tested ? <div className="delivery-next">
       <span className="icon-tile"><Icon name="code" /></span><div><span className="eyebrow">Next step</span><h3>Review the tested changes</h3>
         <p>Inspect the diff and check results before opening the pull request.</p></div>
       <button type="button" className="button button-primary" aria-haspopup="dialog" disabled={active || review.isPending || merge.isPending}
         onClick={() => { publish.reset(); setCodeReview({ ...tested, mode: 'publish' }) }}>
         {delivery.state === 'ReadyToPublish' ? 'Review changes and publish' : 'Review and retry publishing'} <Icon name="arrow" />
       </button>
-    </div> : target && !merged ? <div className="delivery-next">
+    </div> : canManage && target && !merged ? <div className="delivery-next">
       <span className="icon-tile"><Icon name="branch" /></span><div><span className="eyebrow">Next step</span><h3>Merge the pull request</h3>
         <p>{mergeBlocked ?? 'Review the tested commit and confirm the merge into main.'}</p></div>
       <button type="button" className="button button-primary" aria-haspopup="dialog" disabled={active || review.isPending || merge.isPending || Boolean(mergeBlocked)}
@@ -228,16 +228,16 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
     {evidence?.run.output ? <details><summary>Build and test output</summary><pre className="delivery-diff" tabIndex={0}>{evidence.run.output}</pre></details> : null}
     {evidence?.diff && !tested ? <details><summary>Recorded diff</summary><pre className="delivery-diff" tabIndex={0}>{evidence.diff}</pre></details> : null}
     <div className="button-row form-divider">
-      {tested && !canPublish ? <button type="button" className="button button-secondary" aria-haspopup="dialog"
+       {tested && (!canManage || !canPublish) ? <button type="button" className="button button-secondary" aria-haspopup="dialog"
         onClick={() => setCodeReview({ ...tested, mode: 'inspect' })}><Icon name="code" /> View tested diff</button> : null}
-      {delivery.state === 'Interrupted' || (canRetry && !canFix) ? <button type="button" className="button button-primary" disabled={resume.isPending}
+       {canManage && (delivery.state === 'Interrupted' || (canRetry && !canFix)) ? <button type="button" className="button button-primary" disabled={resume.isPending}
         onClick={() => resume.mutate()}>{resume.isPending ? 'Starting…' : canRetry ? 'Retry implementation' : 'Resume implementation'}</button> : null}
-      {publication?.status === 'BoardPermissionRequired' ? <Link to={`/projects/${projectId}/connections?provider=github`}>Authorize board writing</Link> : null}
-      {canSyncBoard ? <button type="button" className="button button-secondary" disabled={active || review.isPending || merge.isPending}
+       {canManage && publication?.status === 'BoardPermissionRequired' ? <Link to={`/projects/${projectId}/connections?provider=github`}>Authorize board writing</Link> : null}
+       {canManage && canSyncBoard ? <button type="button" className="button button-secondary" disabled={active || review.isPending || merge.isPending}
         onClick={() => { publish.reset(); setConfirmBoard(boardColumn) }}>Update board to {boardColumn}</button> : null}
       {canSyncBoard && publication?.boardUrl && delivery.boardStatus !== 'Done'
         ? <a className="text-link" href={publication.boardUrl} target="_blank" rel="noreferrer">Open GitHub project</a> : null}
-      {checksPassed && !active && delivery.state !== 'Legacy' && !merged ? <button type="button" className="button button-secondary" disabled={review.isPending || publish.isPending || merge.isPending} onClick={() => review.mutate()}>
+       {canManage && checksPassed && !active && delivery.state !== 'Legacy' && !merged ? <button type="button" className="button button-secondary" disabled={review.isPending || publish.isPending || merge.isPending} onClick={() => review.mutate()}>
          {review.isPending ? 'Reviewing…' : 'Review with IBM AI'}</button> : null}
     </div>
     {!canFix && resume.error ? <p className="notice error" role="alert">{resume.error.message}</p> : null}

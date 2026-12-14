@@ -39,6 +39,8 @@ dotnet tool run dotnet-ef database update --project src/DevPrism.Infrastructure 
 
 ## 3. Pornește și verifică
 
+Pentru prima pornire a buildului cu autentificare, [provisionează conturile demo](09-demo-echipa.md#1-provisionarea-conturilor) după ce schema este la zi. Dacă folosești upgrade-ul automat, aplică întâi schema prin pornirea opt-in sau rulează migrarea manual; seed-ul nu aplică migrări.
+
 ```powershell
 Push-Location .local/publish
 try { dotnet DevPrism.Api.dll } finally { Pop-Location }

@@ -2,6 +2,7 @@ namespace DevPrism.Api.Mcp;
 
 using System.Security.Cryptography;
 using System.Text.Json;
+using DevPrism.Api.Local;
 using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -17,13 +18,13 @@ internal static class GitHubProjectsEndpoints
         github.MapDelete("/credentials", RemoveCredentials).Produces<Status>();
         github.MapPost("/connect", Connect).Produces<AuthorizationStart>();
         github.MapPost("/disconnect", Disconnect).Produces<Status>();
-        api.MapPost("/projects/{projectId:guid}/mcp/github/boards/{selectionId:guid}/read", ReadBoard)
+        api.MapPost("/projects/{projectId:guid}/mcp/github/boards/{selectionId:guid}/read", ReadBoard).AllowProjectMember()
             .Produces<GitHubProjectsRemote.Observation>()
             .Produces<GitHubProjectsRemote.Observation>(401).Produces<GitHubProjectsRemote.Observation>(403)
             .Produces<GitHubProjectsRemote.Observation>(404).Produces<GitHubProjectsRemote.Observation>(429)
             .Produces<GitHubProjectsRemote.Observation>(500).Produces<GitHubProjectsRemote.Observation>(502)
             .Produces<GitHubProjectsRemote.Observation>(504).ProducesProblem(409).ProducesProblem(503);
-        app.MapGet(GitHubAuthorization.Callback, Complete).ExcludeFromDescription();
+        app.MapGet(GitHubAuthorization.Callback, Complete).RequireAuthorization(policy => policy.RequireRole(WorkspaceAccess.Manager)).ExcludeFromDescription();
     }
 
     private static Status Describe(GitHubCredentials credentials, GitHubAuthorization auth)
@@ -79,7 +80,7 @@ internal static class GitHubProjectsEndpoints
         finally { auth.Gate.Release(); }
     }
 
-    private static async Task<IResult> Complete(HttpContext context, GitHubAuthorization auth,
+    private static async Task<IResult> Complete(HttpContext context, GitHubAuthorization auth, DevPrismDbContext db,
         ILoggerFactory logs, CancellationToken ct)
     {
         context.Response.Headers.CacheControl = "no-store";
@@ -98,6 +99,8 @@ internal static class GitHubProjectsEndpoints
             deadline.CancelAfter(TimeSpan.FromSeconds(35));
             try
             {
+                if (attempt.ProjectId is Guid project && !await WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == project, deadline.Token))
+                    return Return(null, "failed");
                 var token = await auth.Exchange(code, attempt, deadline.Token);
                 if (token is null) return Return(attempt.ProjectId, "failed");
                 var verification = await GitHubProjectsRemote.Read(token, null, logs.CreateLogger("DevPrism.GitHubProjects"), deadline.Token);

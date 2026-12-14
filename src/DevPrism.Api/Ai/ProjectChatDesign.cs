@@ -3,6 +3,7 @@ namespace DevPrism.Api.Ai;
 
 using System.Text.Json;
 using DevPrism.Api.Features;
+using DevPrism.Api.Local;
 using DevPrism.Api.Mcp;
 using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
@@ -23,9 +24,10 @@ internal static partial class ProjectChatEndpoints
     }
 
     /// <summary>Restores accepted briefs in the original conversation without making a provider call.</summary>
-    private static Task<IResult> ReadFeatureDesign(Guid projectId, Guid sessionId, Guid version, DevPrismDbContext db,
+    private static Task<IResult> ReadFeatureDesign(Guid projectId, Guid sessionId, Guid version, HttpContext context, DevPrismDbContext db,
         IConfiguration configuration, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
     {
+        if (!await VisibleSessions(db, projectId, context.CanManageProject()).AnyAsync(row => row.Id == sessionId, ct)) return Results.NotFound();
         var turn = await db.ChatTurns.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId && row.SessionId == sessionId
             && row.Id == version && row.Intent == PlanIntent, ct);
         if (turn is null || ToTurn(turn).Reply.Plan?.Design is null) return Results.NotFound();

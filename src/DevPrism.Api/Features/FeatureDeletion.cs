@@ -35,7 +35,7 @@ internal static partial class FeatureEndpoints
             await using var transaction = await db.Database.BeginTransactionAsync(token);
             // Follow the project-first lock order used by reset and approvals. Lock the item against new FK references.
             var owned = await db.Database.SqlQuery<Guid>($"""
-                SELECT id FROM projects WHERE id = {projectId} AND owner_id = {LocalWorkspace.OperatorId} FOR UPDATE
+                SELECT id FROM projects WHERE id = {projectId} FOR UPDATE
                 """).ToArrayAsync(token);
             if (owned is not [_]) return Results.NotFound();
             var versions = await db.Database.SqlQuery<long>($"""

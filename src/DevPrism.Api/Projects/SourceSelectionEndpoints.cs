@@ -115,7 +115,7 @@ internal static class SourceSelectionEndpoints
             && row.ScopeKey.StartsWith(SourceSelection.Prefix));
 
     internal static Task<bool> OwnsProject(DevPrismDbContext db, Guid projectId, CancellationToken ct) =>
-        db.Projects.AnyAsync(row => row.Id == projectId && row.OwnerId == LocalWorkspace.OperatorId, ct);
+        WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == projectId, ct);
 
     private static bool Configured(IConfiguration config) => !string.IsNullOrWhiteSpace(config.GetConnectionString("DevPrism"));
     private static IResult Unavailable() => Results.Problem(statusCode: 503, title: "Source selections are unavailable");

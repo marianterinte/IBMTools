@@ -3,6 +3,7 @@ namespace DevPrism.Api.Ai;
 
 using System.Text.Json;
 using DevPrism.Api.Features;
+using DevPrism.Api.Local;
 using DevPrism.Api.Mcp;
 using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
@@ -39,11 +40,11 @@ internal static partial class ProjectChatEndpoints
         project.MapPost("/features/{featureId:guid}/delivery/resume", ResumeWizardDelivery).Produces<WizardAccepted>(202)
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapGet("/features/{featureId:guid}/delivery/design", ReadWizardDesignLink).Produces<WizardDesign>().Produces(404).ProducesProblem(503);
-        project.MapPost("/features/{featureId:guid}/delivery/design/read", ReadWizardDesign).Produces<WizardDesign>().Produces(404).ProducesProblem(409).ProducesProblem(503);
-        project.MapPost("/features/{featureId:guid}/delivery/issue/read", ReadWizardIssue).Produces<DotNetReactBootstrap.IssueObservation>().Produces(404).ProducesProblem(503);
-        project.MapPost("/features/{featureId:guid}/delivery/pull/read", ReadWizardPull).Produces<DotNetReactBootstrap.PullObservation>().Produces(404).ProducesProblem(503);
-        project.MapPost("/features/open-pulls/read", ReadOpenWizardPulls).Produces<DotNetReactBootstrap.OpenPulls>().Produces(404).ProducesProblem(503);
-        project.MapPost("/features/{featureId:guid}/delivery/board/read", ReadWizardBoard).Produces<WizardBoardObservation>().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        project.MapPost("/features/{featureId:guid}/delivery/design/read", ReadWizardDesign).AllowProjectMember().Produces<WizardDesign>().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        project.MapPost("/features/{featureId:guid}/delivery/issue/read", ReadWizardIssue).AllowProjectMember().Produces<DotNetReactBootstrap.IssueObservation>().Produces(404).ProducesProblem(503);
+        project.MapPost("/features/{featureId:guid}/delivery/pull/read", ReadWizardPull).AllowProjectMember().Produces<DotNetReactBootstrap.PullObservation>().Produces(404).ProducesProblem(503);
+        project.MapPost("/features/open-pulls/read", ReadOpenWizardPulls).AllowProjectMember().Produces<DotNetReactBootstrap.OpenPulls>().Produces(404).ProducesProblem(503);
+        project.MapPost("/features/{featureId:guid}/delivery/board/read", ReadWizardBoard).AllowProjectMember().Produces<WizardBoardObservation>().Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapPost("/features/{featureId:guid}/delivery/review", ReviewWizardChanges).Produces<WizardDelivery>().Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapPost("/features/{featureId:guid}/delivery/publish", PublishWizardDelivery).Produces<WizardDelivery>()
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);

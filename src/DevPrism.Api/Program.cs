@@ -18,6 +18,7 @@ builder.WebHost.ConfigureKestrel(options =>
     options.ListenLocalhost(LocalWorkspace.Port, endpoint => endpoint.UseHttps());
 });
 builder.Services.AddProblemDetails();
+builder.Services.AddWorkspaceAuth();
 builder.Services.AddOpenApi("v1");
 builder.Services.AddDbContext<DevPrismDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DevPrism")));
@@ -48,8 +49,14 @@ app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.Use(LocalWorkspace.EnforceBoundary);
 app.UseStaticFiles();
+app.UseRouting();
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
+app.Use(WorkspaceAccess.Enforce);
 
-var api = app.MapGroup("/api/v1");
+var api = app.MapGroup("/api/v1").RequireAuthorization();
+api.MapWorkspaceAuth();
 api.MapProjects();
 api.MapDemoReset();
 api.MapAppPreview();
@@ -65,13 +72,14 @@ api.MapProjectChat();
 api.MapFeatureWizard();
 api.MapPost("/mcp/figma-desktop/check", FigmaDesktopCheck.Run)
     .Produces<FigmaDesktopCheck.Observation>().ProducesProblem(409);
-McpOperations.MapCallbacks(app);
+McpOperations.MapCallbacks(app, api);
 api.MapFeatures();
 api.MapFeatureBoardLinks();
 api.MapDecisions();
+api.MapFeatureCollaboration();
 api.MapSyncRuns();
 app.MapOpenApi("/api/openapi/{documentName}.json");
-api.MapGet("/health", LocalHealth.Check).Produces<LocalHealth.Status>().Produces<LocalHealth.Status>(503);
+api.MapGet("/health", LocalHealth.Check).AllowAnonymous().Produces<LocalHealth.Status>().Produces<LocalHealth.Status>(503);
 
 app.MapFallback(static async context =>
 {
@@ -98,6 +106,13 @@ app.MapFallback(static async context =>
         await context.Response.SendFileAsync(index, context.RequestAborted);
     }
 });
+
+if (args.Contains("--seed-demo", StringComparer.Ordinal))
+{
+    var exit = await WorkspaceSeed.Run(app.Services, app.Configuration, app.Logger);
+    await app.DisposeAsync();
+    return exit;
+}
 
 // Do not start HTTP traffic or hosted workers until the opted-in database upgrade succeeds.
 if (!await StartupMigrations.ApplyIfEnabledAsync(app.Configuration, app.Logger))

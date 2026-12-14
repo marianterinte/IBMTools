@@ -1,6 +1,7 @@
 // Spec: Documentation/dev-prism-ai-specs/03_UI_UX_SPEC.md (local workspace).
 import { useQuery } from '@tanstack/react-query'
 import { ProjectWorkspace } from './ProjectWorkspace'
+import { WorkspaceSession } from './WorkspaceSession'
 import { ContextCard, Icon, PageIntro, WorkspaceColumns, WorkspaceFrame, type WorkspaceHealth } from './WorkspaceUi'
 import './App.css'
 
@@ -40,7 +41,7 @@ export default function App() {
     refresh: () => void database.refetch(),
   }
 
-  if (packagedOrigin && ready) return <ProjectWorkspace health={health} />
+  if (packagedOrigin && ready) return <WorkspaceSession><ProjectWorkspace health={health} /></WorkspaceSession>
 
   return (
     <WorkspaceFrame health={health}>

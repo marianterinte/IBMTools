@@ -57,7 +57,7 @@ export function LinkExistingFeatureDialog({ projectId, proof, title, onDismiss }
 }
 
 /** Shows immutable source provenance and a deliberate local-only unlink. */
-export function FeatureBoardLinks({ projectId, featureId }: { projectId: string; featureId: string }) {
+export function FeatureBoardLinks({ projectId, featureId, canManage }: { projectId: string; featureId: string; canManage: boolean }) {
   const id = useId()
   const cache = useQueryClient()
   const url = `/api/v1/projects/${projectId}/features/${featureId}/board-links`
@@ -80,8 +80,8 @@ export function FeatureBoardLinks({ projectId, featureId }: { projectId: string;
         <strong className="record-text">{link.title}</strong>
         <small>Card {link.itemId} · observed {new Date(link.observedAt).toLocaleString()}</small>
         {link.sourceUrl ? <a className="button button-secondary" href={link.sourceUrl} target="_blank" rel="noopener noreferrer">Open source <Icon name="arrow" /></a> : null}
-        <button className="button button-secondary" type="button" disabled={remove.isPending} aria-label={`Unlink ${link.title}`}
-          onClick={() => { if (window.confirm('Remove the local link? The remote card and local feature will not change.')) remove.mutate(link.id) }}>Unlink</button>
+         {canManage ? <button className="button button-secondary" type="button" disabled={remove.isPending} aria-label={`Unlink ${link.title}`}
+           onClick={() => { if (window.confirm('Remove the local link? The remote card and local feature will not change.')) remove.mutate(link.id) }}>Unlink</button> : null}
       </li>)}
     </ul> : null}
     {links.data?.truncated ? <p className="notice">Showing the first 100 links.</p> : null}

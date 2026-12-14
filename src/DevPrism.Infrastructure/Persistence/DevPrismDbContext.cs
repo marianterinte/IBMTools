@@ -35,6 +35,14 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
     public DbSet<ChatPlanReceiptRecord> ChatPlanReceipts => Set<ChatPlanReceiptRecord>();
     public DbSet<FeatureDeliveryPlanRecord> FeatureDeliveryPlans => Set<FeatureDeliveryPlanRecord>();
 
+    /// <summary>Authenticated actor for a request scope, never populated by background jobs.</summary>
+    public Guid? WorkspaceUserId { get; set; }
+
+    public DbSet<WorkspaceUser> WorkspaceUsers => Set<WorkspaceUser>();
+    public DbSet<ProjectMembership> ProjectMemberships => Set<ProjectMembership>();
+    public DbSet<FeatureComment> FeatureComments => Set<FeatureComment>();
+    public DbSet<RatingConflictReview> RatingConflictReviews => Set<RatingConflictReview>();
+
     /// <summary>Defines stable IDs, provider scope keys, and optimistic concurrency.</summary>
     /// <param name="modelBuilder">The EF Core schema builder.</param>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -99,6 +107,42 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         ConfigureDecisions(modelBuilder);
         ConfigureChat(modelBuilder);
         ConfigureFeatureDelivery(modelBuilder);
+        ConfigureWorkspaceAccounts(modelBuilder);
+    }
+
+    /// <summary>Enforces user identity and project-scoped feature collaboration references.</summary>
+    private static void ConfigureWorkspaceAccounts(ModelBuilder modelBuilder)
+    {
+        var user = modelBuilder.Entity<WorkspaceUser>();
+        user.ToTable("workspace_users");
+        user.HasKey(row => row.Id);
+        user.Property(row => row.Email).HasMaxLength(254);
+        user.Property(row => row.Name).HasMaxLength(100);
+        user.Property(row => row.PasswordHash).HasMaxLength(512);
+        user.HasIndex(row => row.Email).IsUnique();
+
+        var membership = modelBuilder.Entity<ProjectMembership>();
+        membership.ToTable("project_memberships");
+        membership.HasKey(row => new { row.ProjectId, row.UserId });
+        membership.HasOne<ProjectRecord>().WithMany().HasForeignKey(row => row.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        membership.HasOne<WorkspaceUser>().WithMany().HasForeignKey(row => row.UserId).OnDelete(DeleteBehavior.Restrict);
+
+        var comment = modelBuilder.Entity<FeatureComment>();
+        comment.ToTable("feature_comments");
+        comment.HasKey(row => row.Id);
+        comment.Property(row => row.Text).HasMaxLength(2000);
+        comment.HasIndex(row => new { row.ProjectId, row.FeatureId, row.CreatedAt, row.Id });
+        comment.HasOne<FeatureRecord>().WithMany().HasForeignKey(row => new { row.ProjectId, row.FeatureId })
+            .HasPrincipalKey(row => new { row.ProjectId, row.Id }).OnDelete(DeleteBehavior.Cascade);
+        comment.HasOne<WorkspaceUser>().WithMany().HasForeignKey(row => row.AuthorId).OnDelete(DeleteBehavior.Restrict);
+
+        var review = modelBuilder.Entity<RatingConflictReview>();
+        review.ToTable("rating_conflict_reviews");
+        review.HasKey(row => new { row.ProjectId, row.FeatureId, row.Fingerprint });
+        review.Property(row => row.Fingerprint).HasMaxLength(64);
+        review.HasOne<FeatureRecord>().WithMany().HasForeignKey(row => new { row.ProjectId, row.FeatureId })
+            .HasPrincipalKey(row => new { row.ProjectId, row.Id }).OnDelete(DeleteBehavior.Cascade);
+        review.HasOne<WorkspaceUser>().WithMany().HasForeignKey(row => row.ReviewerId).OnDelete(DeleteBehavior.Restrict);
     }
 
     /// <summary>Constrains delivery to a project and keeps one initial plan per feature in the pilot.</summary>

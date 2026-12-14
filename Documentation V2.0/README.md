@@ -1,8 +1,8 @@
 # DEV PRISM AI — Documentation V2.0
 
-Documentație a comportamentului din `IBMTools`, bazată pe codul React și .NET de pe ramura `DEV`, la commitul `14b8650` (15 decembrie 2026). `V2.0` este versiunea documentației, nu o versiune lansată a aplicației.
+Documentație a comportamentului din `IBMTools`, bazată pe codul React și .NET. Auditul inițial pornește de la `14b8650`; [demo-ul de echipă](09-demo-echipa.md) descrie incrementul ulterior. `V2.0` este versiunea documentației, nu o versiune lansată a aplicației.
 
-Prism este un workspace web pentru un singur operator, deschis local la `https://localhost:5081`. În jurul unui feature adună înregistrarea din Prism, deciziile aprobate și, unde există, legături către carduri, design și rezultate de livrare. PostgreSQL păstrează datele workspace-ului; autentificările la furnizori sunt separate. **DishRating** este aplicația demo țintă a runnerului și a funcției **App preview**, nu aplicația Prism.
+Prism este un workspace web local, deschis la `https://localhost:5081`. În jurul unui feature adună înregistrarea din Prism, deciziile aprobate și, unde există, legături către carduri, design și rezultate de livrare. În incrementul de demo de echipă, conturile Manager și Developer au acces la proiectul atribuit. PostgreSQL păstrează datele workspace-ului; autentificările la furnizori sunt separate. **DishRating** este aplicația demo țintă a runnerului și a funcției **App preview**.
 
 ## De unde începi
 
@@ -11,6 +11,7 @@ Prism este un workspace web pentru un singur operator, deschis local la `https:/
 | Prezinți avantajele, diferențiatorii și direcția de produs | [Rezumat de produs (RO)](07-rezumat-produs-ro.md) · [Product Summary (EN)](07-product-summary-en.md) |
 | Pornești aplicația sau remediezi probleme de configurare | [Pornire și operare pe Windows](05-pornire-si-operare.md) |
 | Pornești demo-ul complet, inclusiv Penpot și DishRating | [Runbook demo local](08-demo-local.md) |
+| Configurezi conturile Manager/Developer sau repeți proba de conflict | [Demo de echipă și review integrări](09-demo-echipa.md) |
 | Creezi un proiect, folosești registrul sau asociezi un card | [Workspace, Features și decizii](01-workspace.md) |
 | Folosești Ask Prism sau verifici ce date ajung la IBM | [Ask Prism și AI settings](02-ask-prism.md) |
 | Configurezi un board ori verifici accesul la un work item sau design | [Conectivitate și surse](03-conectivitate.md) |

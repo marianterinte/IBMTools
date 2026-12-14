@@ -58,7 +58,7 @@ internal static class AppPreviewEndpoints
         ProjectRecord? project;
         try
         {
-            project = await db.Projects.AsNoTracking().SingleOrDefaultAsync(row => row.Id == id && row.OwnerId == LocalWorkspace.OperatorId, ct);
+            project = await WorkspaceAccess.Visible(db).AsNoTracking().SingleOrDefaultAsync(row => row.Id == id, ct);
         }
         catch (Exception error) when (error is NpgsqlException or TimeoutException or InvalidOperationException)
         {
