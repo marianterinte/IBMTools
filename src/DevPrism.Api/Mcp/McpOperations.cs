@@ -138,10 +138,14 @@ internal static class McpOperations
     private static async Task<IResult> Observe(DevPrismDbContext db, Guid? projectId, McpSessionState sessions, McpProfile profile,
         McpSessionState.AccessToken? token, SourceSelection? selection, CancellationToken ct)
     {
+        if (profile.Provider == SourceSelection.Figma && selection is not null && sessions.FigmaCooldown() is { } wait)
+            return Results.Ok(new OperationResult("RateLimited", RetryAfterSeconds: wait));
         var probe = await McpRemote.Check(profile, token, selection, ct);
         if (!await StillCurrent(db, projectId, profile, ct)) return McpProfiles.Conflict();
         Remember(sessions, profile, probe, token);
-        return Results.Ok(new OperationResult(probe.Status, probe.SourceStatus));
+        var retry = profile.Provider == SourceSelection.Figma && probe.Status == "RateLimited"
+            ? sessions.PauseFigma(probe.RetryAfterSeconds) : (long?)null;
+        return Results.Ok(new OperationResult(probe.Status, probe.SourceStatus, RetryAfterSeconds: retry));
     }
 
     private static void Remember(McpSessionState sessions, McpProfile profile, McpRemote.ProbeResult probe, McpSessionState.AccessToken? token) =>
@@ -156,5 +160,5 @@ internal static class McpOperations
     internal static IResult Busy() => Results.Problem(statusCode: 409, title: "Another MCP operation is in progress");
 
     internal sealed record OperationRequest(Guid? EffectiveVersion, string? Scope);
-    internal sealed record OperationResult(string Status, string? SourceStatus = null, string? AuthorizationUrl = null);
+    internal sealed record OperationResult(string Status, string? SourceStatus = null, string? AuthorizationUrl = null, long? RetryAfterSeconds = null);
 }

@@ -7,6 +7,20 @@ using Microsoft.Extensions.Caching.Memory;
 internal sealed class McpSessionState(TimeProvider clock) : IDisposable
 {
     private readonly MemoryCache cache = new(new MemoryCacheOptions { SizeLimit = 128 });
+    private DateTimeOffset figmaRetryAt;
+
+    /// <summary>Returns the remaining Remote MCP cooldown while the operation lock is held.</summary>
+    internal long? FigmaCooldown() => figmaRetryAt > clock.GetUtcNow()
+        ? (long)Math.Ceiling((figmaRetryAt - clock.GetUtcNow()).TotalSeconds) : null;
+
+    /// <summary>Applies the provider deadline, or a short local pause when Figma does not report one.</summary>
+    internal long PauseFigma(long? retryAfterSeconds)
+    {
+        var now = clock.GetUtcNow();
+        var seconds = Math.Clamp(retryAfterSeconds ?? 60, 1, (long)(DateTimeOffset.MaxValue - now).TotalSeconds - 1);
+        figmaRetryAt = now.AddSeconds(seconds);
+        return seconds;
+    }
 
     // Serialize probe/auth/disconnect operations on the single-operator workstation.
     internal SemaphoreSlim Operation { get; } = new(1, 1);

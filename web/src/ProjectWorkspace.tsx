@@ -157,7 +157,7 @@ function ProjectView({ frame, wizard }: { frame: { health: WorkspaceHealth; proj
 
   const base = `/projects/${project.data.id}`
   if (wizard) return <Suspense fallback={<main className="workspace-main"><p role="status">Opening the feature wizard…</p></main>}>
-    <FeatureWizard key={project.data.id} projectId={project.data.id} projectName={project.data.name} />
+    <FeatureWizard key={`${project.data.id}:${new URLSearchParams(location.search).get('brief') ?? 'new'}`} projectId={project.data.id} projectName={project.data.name} />
   </Suspense>
   const current = featureId ? 'features' : section
   if (!current) return <Navigate to={`${base}/features`} replace />

@@ -8,19 +8,20 @@ import { FeatureBoardStatus, FeatureIssue, FeaturePull } from './FeatureSourceDe
 import { FeatureActivity } from './FeatureActivity'
 import { MergedFeaturePreview } from './AppPreview'
 import { appPreviewKey } from './appPreviewApi'
-import { deliveryPost, featureDeliveryRequest, implementationStages, publicationStages, useLivePull, type Delivery } from './featureDeliveryApi'
+import { deliveryCheckProfiles, deliveryPost, featureDeliveryRequest, implementationStages, publicationStages, useLivePull, type Delivery } from './featureDeliveryApi'
 
 const status: Record<string, string> = {
   Queued: 'Queued', Implementing: 'Preparing the workspace', PreparingTask: 'Preparing the GitHub task', StartingTask: 'Moving the task to In Progress',
   WritingCode: 'Implementing the change', FixingChecks: 'Fixing the failed checks', TestingApi: 'Building and testing the API', TestingWeb: 'Building and testing React', SavingCommit: 'Saving the verified commit',
   ReadyToPublish: 'Ready to publish', Publishing: 'Checking the approved changes', PushingBranch: 'Publishing the branch',
   ConfirmingIssue: 'Verifying the GitHub issue', OpeningPullRequest: 'Opening or verifying the PR', SyncingBoard: 'Updating the project board',
+  BoardUpdating: 'Updating the project board',
   Published: 'PR published', PublishPartial: 'Publication incomplete', PublishUnknown: 'Publication unconfirmed',
   Blocked: 'Implementation blocked', Interrupted: 'Run interrupted', NeedsNewPlan: 'Needs a fresh plan',
   Legacy: 'Earlier chat delivery',
 }
 const implementationSteps = ['Prepare', 'Implement', 'API checks', 'React checks', 'Save commit']
-const publicationSteps = ['Verify', 'Push branch', 'Confirm issue', 'Open PR', 'Sync board']
+const publicationSteps = ['Verify', 'Push branch', 'Confirm issue', 'Open PR']
 const implementationStep: Record<string, number> = { WritingCode: 1, FixingChecks: 1, TestingApi: 2, TestingWeb: 3, SavingCommit: 4 }
 
 /** Summarizes the first failing Node test, including for runs saved before stage tracking. */
@@ -67,7 +68,7 @@ export function FeatureBrief({ delivery }: { delivery: Delivery }) {
 
 /** Keeps the reviewed diff and exact publication target together on the feature. */
 export function FeatureDeliveryView({ projectId, featureId, delivery }: { projectId: string; featureId: string; delivery: Delivery }) {
-  const [confirmBoard, setConfirmBoard] = useState(false)
+  const [confirmBoard, setConfirmBoard] = useState<'In Review' | 'Done'>()
   const [codeReview, setCodeReview] = useState<TestedChange & { mode: 'publish' | 'inspect' }>()
   const [integration, setIntegration] = useState<ReturnType<typeof mergeTarget>>(null)
   const cache = useQueryClient()
@@ -88,12 +89,12 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
   })
   const publish = useMutation({
     mutationKey: ['publish-feature', projectId, featureId],
-    mutationFn: ({ mode, base, head }: { mode: 'publish' | 'board'; base: string; head?: string }) => featureDeliveryRequest<Delivery>(`/api/v1/projects/${projectId}/features/${featureId}/delivery/publish`,
-      deliveryPost({ approved: true, base, head, syncBoard: mode === 'board' })),
+    mutationFn: ({ mode, base, head, boardColumn }: { mode: 'publish' | 'board'; base: string; head?: string; boardColumn?: string }) => featureDeliveryRequest<Delivery>(`/api/v1/projects/${projectId}/features/${featureId}/delivery/publish`,
+      deliveryPost({ approved: true, base, head, syncBoard: mode === 'board', boardColumn })),
     onSuccess: async (result, { mode }) => {
       await cache.cancelQueries({ queryKey: key, exact: true })
       cache.setQueryData(key, result)
-      setConfirmBoard(false)
+      setConfirmBoard(undefined)
       setCodeReview(undefined)
       void refreshGitHub()
       if (mode === 'publish') offerReviewedIntegration(result)
@@ -146,21 +147,21 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
     : mainAdvanced ? 'Main advanced since this commit was tested. Prepare a fresh plan before merging.'
     : !remotePull.currentMain ? 'Prism could not verify main. Refresh the PR before merging.'
     : remotePull.mergeable === false ? 'GitHub reports that this PR cannot be merged. Check the current PR and resolve any conflicts.' : null
-  const ready = (['ReadyToPublish', 'PublishPartial', 'PublishUnknown'].includes(delivery.state)
-    || (delivery.state === 'Published' && delivery.boardStatus !== 'Done')) && evidence?.diff && evidence.run.commit
+  const ready = ['ReadyToPublish', 'PublishPartial', 'PublishUnknown'].includes(delivery.state) && evidence?.diff && evidence.run.commit
   const checksPassed = evidence?.run.status === 'Passed'
   const failedRun = delivery.state === 'Blocked' ? evidence?.run : undefined
   const failure = failedRun ? summarizeFailure(failedRun) : undefined
   const canFix = failedRun?.status === 'ChecksFailed'
-  const canRetry = delivery.state === 'Blocked' && ['RunnerUnavailable', 'BaseUnavailable', 'RunnerFailed', 'NoImplementation', 'ChecksFailed'].includes(evidence?.run.status ?? '')
-  const canSyncBoard = pull && ['Published', 'PublishPartial', 'PublishUnknown'].includes(delivery.state)
+  const canRetry = delivery.state === 'Blocked' && ['RunnerUnavailable', 'BaseUnavailable', 'RunnerFailed', 'NoImplementation', 'ChecksFailed', 'DiffUnavailable'].includes(evidence?.run.status ?? '')
+  const boardColumn = remotePull?.state === 'merged' ? 'Done' : remotePull?.state === 'open' ? 'In Review' : undefined
+  const canSyncBoard = boardColumn && pull && publication?.issueUrl && ['Published', 'PublishPartial', 'PublishUnknown'].includes(delivery.state)
   const implementing = implementationStages.includes(delivery.state)
   const publishing = publicationStages.includes(delivery.state)
   const active = implementing || publishing || publish.isPending
   const publishTitle = publishing ? status[delivery.state] : 'Waiting to publish'
-  const boardOnly = confirmBoard || (publish.isPending && publish.variables?.mode === 'board')
+  const boardOnly = delivery.state === 'BoardUpdating' || confirmBoard || (publish.isPending && publish.variables?.mode === 'board')
   const pendingSteps = boardOnly ? ['Verify linked PR', 'Sync board'] : publicationSteps
-  const pendingStep = boardOnly ? (delivery.state === 'SyncingBoard' ? 1 : 0) : Math.max(0, publicationStages.indexOf(delivery.state))
+  const pendingStep = boardOnly ? (delivery.state === 'BoardUpdating' ? 1 : 0) : Math.max(0, publicationStages.indexOf(delivery.state))
   const publishDetail = publishing ? 'Prism is verifying each GitHub step. You can return to this feature later.'
     : 'Prism is waiting for the runner or verifying the reviewed commit. Leave this dialog open to see the result.'
   const tested = evidence?.diff && evidence.run.commit ? { repository: delivery.repository, base: delivery.base, head: evidence.run.commit, diff: evidence.diff } : null
@@ -223,7 +224,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
     </div>
     {publication?.issueUrl ? <FeatureIssue projectId={projectId} featureId={featureId} /> : null}
     {pull ? <FeaturePull read={pullRead} testedHead={evidence?.run.commit} /> : null}
-    {checksPassed ? <p><Badge tone="good">Configured checks passed</Badge> <span className="secondary">Other criteria may need manual verification.</span></p> : null}
+    {checksPassed ? <p><Badge tone="good">Configured checks passed</Badge> <span className="secondary">{delivery.checkProfile ? `${deliveryCheckProfiles[delivery.checkProfile]}. ` : ''}Other criteria may need manual verification.</span></p> : null}
     {evidence?.run.output ? <details><summary>Build and test output</summary><pre className="delivery-diff" tabIndex={0}>{evidence.run.output}</pre></details> : null}
     {evidence?.diff && !tested ? <details><summary>Recorded diff</summary><pre className="delivery-diff" tabIndex={0}>{evidence.diff}</pre></details> : null}
     <div className="button-row form-divider">
@@ -233,7 +234,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
         onClick={() => resume.mutate()}>{resume.isPending ? 'Starting…' : canRetry ? 'Retry implementation' : 'Resume implementation'}</button> : null}
       {publication?.status === 'BoardPermissionRequired' ? <Link to={`/projects/${projectId}/connections?provider=github`}>Authorize board writing</Link> : null}
       {canSyncBoard ? <button type="button" className="button button-secondary" disabled={active || review.isPending || merge.isPending}
-        onClick={() => { publish.reset(); setConfirmBoard(true) }}>{delivery.boardStatus === 'Done' ? 'Sync issue on board' : 'Retry board synchronization'}</button> : null}
+        onClick={() => { publish.reset(); setConfirmBoard(boardColumn) }}>Update board to {boardColumn}</button> : null}
       {canSyncBoard && publication?.boardUrl && delivery.boardStatus !== 'Done'
         ? <a className="text-link" href={publication.boardUrl} target="_blank" rel="noreferrer">Open GitHub project</a> : null}
       {checksPassed && !active && delivery.state !== 'Legacy' && !merged ? <button type="button" className="button button-secondary" disabled={review.isPending || publish.isPending || merge.isPending} onClick={() => review.mutate()}>
@@ -244,11 +245,11 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
     {evidence?.review && evidence.review.head === evidence.run.commit ? <section className="form-divider" aria-label="Prism review">
       <h3>Prism review · <code>{evidence.review.head.slice(0, 12)}</code></h3><p className="record-text">{evidence.review.notes}</p>
     </section> : null}
-    {confirmBoard ? <CreateDialog title="Sync the linked issue to Done?"
+    {confirmBoard ? <CreateDialog title={`Move the linked issue to ${confirmBoard}?`}
       description="Prism verifies the existing pull request and updates the linked issue on the displayed board."
       submitLabel="Sync issue on board" pendingLabel="Syncing…"
-      pending={publish.isPending} error={publish.error} onDismiss={() => setConfirmBoard(false)}
-      onSubmit={event => { event.preventDefault(); publish.mutate({ mode: 'board', base: delivery.base, head: evidence?.run.commit }) }}>
+      pending={publish.isPending} error={publish.error} onDismiss={() => setConfirmBoard(undefined)}
+      onSubmit={event => { event.preventDefault(); publish.mutate({ mode: 'board', base: delivery.base, head: evidence?.run.commit, boardColumn: confirmBoard }) }}>
       {publish.isPending ? <FeatureActivity title={publishTitle} detail={publishDetail} steps={pendingSteps} current={pendingStep} /> : null}
       <p>{delivery.repository} · <code>{evidence?.run.branch}</code></p>
       <p>Base: <code>{delivery.base}</code><br />Head: <code>{evidence?.run.commit}</code></p><p>{delivery.board}</p>
@@ -259,7 +260,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
       onDismiss={() => setCodeReview(undefined)}
       action={codeReview.mode === 'publish' ? {
         label: 'Push changes and open PR', pendingLabel: 'Publishing…', pending: publish.isPending, disabled: codeChanged || !canPublish || active,
-        note: 'Publishes the tested commit and creates or reuses the issue. Merging is a separate approval.',
+        note: 'Pushes the tested branch, creates or reuses the issue, and opens the PR. Prism does not update the board or merge at this step.',
         onApprove: () => publish.mutate({ mode: 'publish', base: codeReview.base, head: codeReview.head }),
       } : undefined}
       context={<>
@@ -285,8 +286,8 @@ export function FeatureDeliveryView({ projectId, featureId, delivery }: { projec
       {!integrationChanged && mergeBlocked ? <p className="notice" role="status">{mergeBlocked}</p> : null}
       {merge.error ? <p className="notice error" role="alert">{merge.error.message}</p> : null}
     </FeatureCodeReview> : null}
-    {delivery.state === 'NeedsNewPlan' || mainAdvanced ? <p><Link className="text-link" to={`/projects/${projectId}/features/new`}
-      state={{ featureRequest: delivery.request }}>Open a fresh draft from the original request</Link></p> : null}
+    {(delivery.state === 'NeedsNewPlan' || failedRun?.status === 'ContextChanged') && !publication?.branchUrl && !pull ? <p><Link className="text-link" to={`/projects/${projectId}/features/new?brief=${featureId}`}>Review a fresh plan for this feature</Link></p> : null}
+    {mainAdvanced || (delivery.state === 'NeedsNewPlan' && (publication?.branchUrl || pull)) ? <p className="notice">Reconcile the existing branch and pull request before continuing. Prism will not create a replacement feature or PR from this delivery.</p> : null}
     <p className="secondary">{delivery.state === 'Legacy' ? 'Plan originally approved' : 'Last recorded'}: {new Date(delivery.updatedAt).toLocaleString()}</p>
   </section>
 }

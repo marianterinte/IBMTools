@@ -16,7 +16,7 @@ type Profile = {
   scope: 'default' | 'global' | 'project'; ownVersion: string | null; effectiveVersion: string | null
   authorizationConfigured: boolean; status: string; checkedAt: string | null
 }
-type Check = { status: string; sourceStatus: string | null; authorizationUrl: string | null }
+type Check = { status: string; sourceStatus: string | null; authorizationUrl: string | null; retryAfterSeconds?: number }
 type DesktopObservation = { status: 'Connected' | 'ToolNotFound' | 'Unavailable'; checkedAt: string }
 type FigmaCredentialStatus = { configured: boolean; canEdit: boolean; source: 'None' | 'Local' | 'External' | 'Unreadable' }
 type Action = 'connect' | 'refresh' | 'disconnect'
@@ -441,9 +441,10 @@ function McpReadCheck({ projectId, provider, profile, selectionId }: {
   const result = check.data
   const current = check.variables?.effectiveVersion === profile?.effectiveVersion && check.variables?.scope === profile?.scope
   return <>
-    <button type="button" className="button button-secondary" disabled={!profile || profile.status !== 'Connected' || check.isPending}
+    <button type="button" className="button button-secondary" disabled={!profile || !['Connected', 'RateLimited'].includes(profile.status) || check.isPending}
       onClick={() => profile && check.mutate(profile)}>{check.isPending ? 'Checking…' : 'Check source'}</button>
-    {current && result ? <p className="notice mcp-source-result" role="status">{result.sourceStatus ? sourceLabels[result.sourceStatus] : statusLabels[result.status]}</p> : null}
+    {current && result ? <p className="notice mcp-source-result" role="status">{result.sourceStatus ? sourceLabels[result.sourceStatus] : statusLabels[result.status]}
+      {result.retryAfterSeconds ? ` · Wait ${result.retryAfterSeconds} s before retrying.` : ''}</p> : null}
     {check.error ? <p className="notice error mcp-source-result" role="alert">{check.error.message}</p> : null}
   </>
 }

@@ -4,7 +4,6 @@ import { useQuery } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { DecisionHighlights, DecisionMemory } from './DecisionMemory'
-import { FeatureCreateDialog } from './FeatureCreateDialog'
 import { FeatureDeleteDialog } from './FeatureDeleteDialog'
 import { FeatureBoardLinks } from './FeatureBoardLinks'
 import { FeatureBrief, FeatureDeliveryView } from './FeatureDeliveryView'
@@ -75,7 +74,6 @@ function FeatureListView({ projectId, page, api, showBoard }: {
   const kind = selectedKind === 'feature' || selectedKind === 'user-story' ? selectedKind : null
   const after = params.get('after')
   const filter: RegistryFilter = { search, kind }
-  const [creating, setCreating] = useState(false)
   const [deleting, setDeleting] = useState<Feature>()
   const [deleted, setDeleted] = useState<string>()
   const key = ['project', projectId, 'features'] as const
@@ -107,11 +105,7 @@ function FeatureListView({ projectId, page, api, showBoard }: {
       <PageIntro eyebrow="Project / Features" title="Features" description="Manage Prism work items independently of your remote tracker." hero
         action={<div className="button-row"><DeliveryWizardLink page={page} />
         {showBoard ? <Link className="button button-secondary" to={page}>Back to tracker</Link> : null}
-        <Link className="button button-secondary" to={`${page}?view=tracker`}><Icon name="plug" /> Tracker settings</Link>
-        <button type="button" className="button button-secondary" aria-haspopup="dialog" onClick={(event) => {
-          event.currentTarget.focus()
-          setCreating(true)
-        }}>Create Prism record</button></div>} />
+        <Link className="button button-secondary" to={`${page}?view=tracker`}><Icon name="plug" /> Tracker settings</Link></div>} />
       <WorkspaceColumns context={<>
         <SourceContext connectionPath={`${base}/connections`} />
         <ContextCard title="Decision memory" icon="book"><p>Open a feature to draft an operator decision, review its exact wording, and approve it locally.</p></ContextCard>
@@ -131,7 +125,7 @@ function FeatureListView({ projectId, page, api, showBoard }: {
           {features.isPending ? <p role="status">Loading features…</p> : null}
           {features.isError ? <p className="notice error" role="alert">{features.error.message}</p> : null}
           {deleted ? <p className="notice" role="status">{deleted} was deleted from Prism.</p> : null}
-          {features.isSuccess && features.data.items.length === 0 ? <EmptyState title={search || kind || after ? 'No matching work items on this page' : 'No Prism work items yet'}>{after ? 'Return to the first page.' : search || kind ? 'Try a different filter.' : 'Open the delivery wizard or create a Prism record.'}</EmptyState> : null}
+          {features.isSuccess && features.data.items.length === 0 ? <EmptyState title={search || kind || after ? 'No matching work items on this page' : 'No Prism work items yet'}>{after ? 'Return to the first page.' : search || kind ? 'Try a different filter.' : 'Open New feature to save a record or plan implementation.'}</EmptyState> : null}
           {features.isSuccess && features.data.items.length > 0 ? <ul className="entity-list" aria-label="Prism features">
             {features.data.items.map((feature) => <li className="feature-registry-row" key={feature.id}>
               <Link className="entity-link" to={`${page}/${feature.id}`}><span className="icon-tile"><Icon name="layers" /></span><span className="entity-label"><strong>{feature.name}</strong><small>{kindLabel(feature.kind)} · {feature.key}</small></span><Icon name="chevron" /></Link>
@@ -146,7 +140,6 @@ function FeatureListView({ projectId, page, api, showBoard }: {
           </nav> : null}
         </section>
       </WorkspaceColumns>
-      {creating ? <FeatureCreateDialog projectId={projectId} onDismiss={() => setCreating(false)} /> : null}
       {deleting ? <FeatureDeleteDialog projectId={projectId} item={deleting} onDismiss={() => setDeleting(undefined)}
         onDeleted={() => { setDeleted(deleting.name); setDeleting(undefined) }} /> : null}
     </>
@@ -174,8 +167,8 @@ function FeatureDetail({ projectId, featureId, page, api, prismOnly }: {
     <>
       <PageIntro eyebrow="Project / Features / Detail" title={featureData?.name ?? 'Feature details'} description="Feature brief, linked sources and decisions."
         action={<div className="button-row">
-          {delivery.data?.state === 'BriefPublished' && delivery.data.publication?.issueUrl ? <a className="text-link" href={delivery.data.publication.issueUrl} target="_blank" rel="noreferrer">Open original issue</a> : null}
-          {delivery.data?.state === 'BriefPublished' ? <Link className="button button-primary" to={`${page}/new?brief=${featureId}`}>Implement feature <Icon name="arrow" /></Link> : null}
+          {delivery.data?.state.startsWith('Brief') && delivery.data.publication?.issueUrl ? <a className="text-link" href={delivery.data.publication.issueUrl} target="_blank" rel="noreferrer">Open original issue</a> : null}
+          {delivery.data?.state.startsWith('Brief') ? <Link className="button button-primary" to={`${page}/new?brief=${featureId}`}>Implement feature <Icon name="arrow" /></Link> : null}
           {delivery.data && !delivery.data.state.startsWith('Brief') && !deliveryTab ? <Link className={`button ${delivery.data.state === 'ReadyToPublish' ? 'button-primary' : 'button-secondary'}`} to={`${page}/${featureId}?tab=delivery`}>{delivery.data.state === 'ReadyToPublish' ? 'Review delivery' : 'View delivery'}</Link> : null}
           {deliveryTab ? <Link className="button button-secondary" to={`${page}/new`}><Icon name="plus" /> New feature</Link> : null}
           {featureData ? <button type="button" className="button button-secondary" aria-haspopup="dialog"
@@ -191,7 +184,7 @@ function FeatureDetail({ projectId, featureId, page, api, prismOnly }: {
       </>}>
         {feature.isPending ? <p className="panel" role="status">Loading feature…</p> : null}
         {feature.isError ? <p className="notice error" role="alert">{feature.error.message}</p> : null}
-        {delivery.error ? <p className="notice error" role="alert">{delivery.error.message}</p> : null}
+        {delivery.error ? <p className="notice error" role="alert">{delivery.error.message} <button type="button" className="button button-secondary" onClick={() => void delivery.refetch()}>Retry loading delivery</button></p> : null}
         {featureData ? <>
           {delivery.data && !delivery.data.state.startsWith('Brief') ? <nav className="explorer-views" aria-label="Feature views">
             <Link className={`button ${deliveryTab || designTab ? 'button-secondary' : 'button-primary'}`} aria-current={!deliveryTab && !designTab ? 'page' : undefined} to={`${page}/${featureId}?tab=overview`}>Overview</Link>
@@ -206,7 +199,7 @@ function FeatureDetail({ projectId, featureId, page, api, prismOnly }: {
                 {prismOnly && delivery.isSuccess ? <IssueDelivery key={featureId} item={featureData} projectId={projectId} /> : null}
               </>}
               {delivery.data?.state.startsWith('Brief') && delivery.data.publication?.issueUrl ? <FeatureIssue projectId={projectId} featureId={featureId} /> : null}
-              {delivery.data?.state === 'BriefPending' ? <p className="notice">{delivery.data.publication?.message ?? 'GitHub publication is pending.'} <Link to={`/projects/${projectId}/chat`}>Return to Ask Prism</Link></p> : null}
+                {delivery.data?.state === 'BriefPending' ? <p className="notice">{delivery.data.publication?.message ?? 'The earlier issue publication was not confirmed.'} Open the wizard to continue with this feature; publication will verify the existing issue separately.</p> : null}
             </section>
             <FeatureBoardLinks key={`board-links-${featureId}`} projectId={projectId} featureId={featureId} />
             <DecisionMemory key={featureId} projectId={projectId} featureId={featureId} />

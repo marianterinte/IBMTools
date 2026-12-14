@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { GitHubBoard } from './GitHubProjects'
-import { FeatureCreateDialog } from './FeatureCreateDialog'
 import { LinkExistingFeatureDialog } from './FeatureBoardLinks'
 import { Badge, EmptyState, Icon } from './WorkspaceUi'
 import { trackerKey, useTrackerSettings, type TrackerSettings } from './projectTrackerApi'
@@ -148,7 +147,7 @@ function ConnectedBoard({ projectId, version }: { projectId: string; version: st
   const connected = github.isSuccess && github.data.connected
   const api = `/api/v1/projects/${projectId}`
   const seen = useRef<string>(undefined)
-  const [review, setReview] = useState<{ action: 'create' | 'link'; id: string; title: string; proof: string }>()
+  const [review, setReview] = useState<{ title: string; proof: string }>()
   const board = useQuery({ queryKey: ['project', projectId, 'board', version], enabled: connected, gcTime: 0,
     queryFn: ({ signal }) => readBoard(`${api}/tracker/${version}/board/read`, signal),
     retry: (failures, error) => error instanceof BoardReadBusy && failures < 2,
@@ -181,12 +180,11 @@ function ConnectedBoard({ projectId, version }: { projectId: string; version: st
       <GitHubBoard board={board.data.board} featurePath={`/projects/${projectId}/features`} renderCardActions={(card) => card.linkedFeatureId
         ? <div className="button-row board-card-actions"><Link className="button button-secondary" to={`/projects/${projectId}/features/${card.linkedFeatureId}`}>Open in Prism <Icon name="arrow" /></Link></div>
         : card.linkProof && !board.isFetching ? <div className="button-row board-card-actions">
-          <button className="button button-secondary" type="button" aria-haspopup="dialog" onClick={() => setReview({ action: 'link', id: card.id, title: card.title, proof: card.linkProof! })}>Link existing feature</button>
-          <button className="button button-secondary" type="button" aria-haspopup="dialog" onClick={() => setReview({ action: 'create', id: card.id, title: card.title, proof: card.linkProof! })}>Add Prism details</button>
+          <button className="button button-secondary" type="button" aria-haspopup="dialog" onClick={() => setReview({ title: card.title, proof: card.linkProof! })}>Link existing feature</button>
+          <Link className="button button-secondary" to={`/projects/${projectId}/features/new`}
+            state={{ boardCard: { key: `github-card-${card.id}`, name: card.title.slice(0, 160), proof: card.linkProof } }}>Add Prism details</Link>
         </div> : null} />
     ) : null}
-    {review?.action === 'link' ? <LinkExistingFeatureDialog projectId={projectId} title={review.title} proof={review.proof} onDismiss={() => setReview(undefined)} /> : null}
-    {review?.action === 'create' ? <FeatureCreateDialog projectId={projectId} boardProof={review.proof}
-      draft={{ key: `github-card-${review.id}`, name: review.title.slice(0, 160), description: '' }} onDismiss={() => setReview(undefined)} /> : null}
+    {review ? <LinkExistingFeatureDialog projectId={projectId} title={review.title} proof={review.proof} onDismiss={() => setReview(undefined)} /> : null}
   </div>
 }

@@ -2,8 +2,6 @@
 namespace DevPrism.Api.Ai;
 
 using System.Text.Json;
-using DevPrism.Api.Mcp;
-using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -11,7 +9,7 @@ using static ProjectChatEndpoints;
 
 /// <summary>Runs one isolated job at a time, independently of the browser connection.</summary>
 internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfiguration config, TimeProvider clock,
-    DotNetReactBootstrap runner, RatingCodingPilot pilot, IbmProfiles profiles, OpenCodeModelProbe model, GitHubAuthorization github,
+    DotNetReactBootstrap runner, RatingCodingPilot pilot, IbmProfiles profiles, OpenCodeModelProbe model,
     ILogger<FeatureWizardWorker> logger) : BackgroundService
 {
     /// <summary>Recovers interrupted work before claiming new plans. Publishing is never resumed on startup.</summary>
@@ -52,7 +50,8 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
             var now = clock.GetUtcNow();
             await db.FeatureDeliveryPlans.Where(row => row.ProjectId == projectId && ((row.State == "Queued" && row.UpdatedAt < startedAt)
                 || WizardImplementationStates.Contains(row.State) || WizardPublicationStates.Contains(row.State)))
-                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, row => WizardPublicationStates.Contains(row.State) ? "PublishUnknown" : "Interrupted")
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.State, row => row.State == "BoardUpdating" ? "Published"
+                    : WizardPublicationStates.Contains(row.State) ? "PublishUnknown" : "Interrupted")
                     .SetProperty(row => row.UpdatedAt, now), ct);
             return true;
         }
@@ -88,7 +87,7 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
             try { evidence = await Implement(job, db, deadline.Token); }
             catch (Exception error) when (!ct.IsCancellationRequested && error is (OperationCanceledException or IOException or InvalidOperationException
                 or System.ComponentModel.Win32Exception or JsonException or HttpRequestException))
-            { evidence = new(new("RunnerFailed", "The runner could not complete. Confirmed GitHub task details are shown below.")); }
+            { evidence = new(new("RunnerFailed", "The local runner could not complete. No publication was attempted by this run.")); }
             if (evidence.Run.Status is not ("Passed" or "MainMoved"))
                 evidence = evidence with { Run = evidence.Run with { FailedStage = evidence.Run.FailedStage ?? job.State } };
             job.State = evidence.Run.Status == "Passed" ? "ReadyToPublish" : evidence.Run.Status == "MainMoved" ? "NeedsNewPlan" : "Blocked";
@@ -109,28 +108,10 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
         var proposal = JsonSerializer.Deserialize<OpenCodeModelProbe.PlanningProposal>(job.ApprovedPlan!)!;
         var priorRun = job.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(job.Evidence)?.Run;
         var failedCheck = priorRun is { Status: "ChecksFailed" } ? priorRun : null;
-        var tracker = await ProjectTrackerEndpoints.LoadActive(job.ProjectId, db, ct);
-        if (failedCheck is null && target.TrackDuringExecution && tracker?.Version == target.TrackerVersion && TryWizardBoard(tracker, out var board))
-        {
-            await SaveWizardStage(db, job, "PreparingTask", clock, ct);
-            var grant = target.CanWriteBoard ? github.Token : null;
-            var previous = job.Publication is null ? null : JsonSerializer.Deserialize<WizardPublication>(job.Publication);
-            var task = await runner.PrepareFeatureTask(job.ProjectId, target.Repo, job.FeatureId!.Value, proposal, board, grant, "Todo", ct,
-                expectedIssue: previous?.Result.IssueUrl);
-            task = task with { IssueUrl = task.IssueUrl ?? previous?.Result.IssueUrl, BoardUrl = task.BoardUrl ?? previous?.Result.BoardUrl };
-            job.Publication = JsonSerializer.Serialize(new WizardPublication(task, task.BoardColumn));
-            if (task.IssueUrl is { } issue && grant?.CanWriteProjects == true && await WizardTargetCurrent(job.ProjectId, target, db, ct))
-            {
-                await SaveWizardStage(db, job, "StartingTask", clock, ct);
-                var started = await runner.PrepareFeatureTask(job.ProjectId, target.Repo, job.FeatureId.Value, proposal, board, github.Token,
-                    "In Progress", ct, expectedIssue: issue);
-                var trackedTask = started with { IssueUrl = started.IssueUrl ?? task.IssueUrl, BoardUrl = started.BoardUrl ?? task.BoardUrl };
-                job.Publication = JsonSerializer.Serialize(new WizardPublication(trackedTask, started.BoardColumn ?? task.BoardColumn));
-            }
-            await SaveWizardStage(db, job, "Implementing", clock, ct);
-        }
+        // Implementation and recovery can read the pinned repo; only the separately approved publication can write to GitHub.
         var result = await runner.ImplementFeature(job.ProjectId, job.Id, new(target.Repo, target.Base), proposal, profile, target.Model, model, ct,
-            approvedBranch: WizardBranch(job.Id, target), progress: (stage, token) => SaveWizardStage(db, job, stage, clock, token), failedCheck: failedCheck);
+            approvedBranch: WizardBranch(job.Id, target), progress: (stage, token) => SaveWizardStage(db, job, stage, clock, token),
+            failedCheck: failedCheck, checkProfile: target.CheckProfile);
         if (result.Result is not { Status: "Passed", Commit: { } head }) return new(result.Result);
         var diff = await runner.ReadFeatureDiff(job.ProjectId, target.Repo, target.Base, head, ct);
         return diff is null ? new(result.Result with { Status = "DiffUnavailable", Message = "The verified diff could not be loaded for approval." })

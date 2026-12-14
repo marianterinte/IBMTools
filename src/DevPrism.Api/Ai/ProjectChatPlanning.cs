@@ -25,9 +25,9 @@ internal static partial class ProjectChatEndpoints
         "nou", "noua", "nouă", "facem", "este", "intr-un", "într-un", "din", "faci",
     };
 
-    /// <summary>Builds one limited snapshot from the current session and project, then calls IBM outside the database transaction.</summary>
-    private static async Task<IResult> SaveAiTurn(Guid projectId, Guid sessionId, PostTurn input, string expectedModel, string text,
-        DevPrismDbContext db, IbmProfiles profiles, OpenCodeModelProbe probe, ChatContextServices services, CancellationToken ct)
+    /// <summary>Answers from the local project registry and eligible conversational history, without connector reads or action tools.</summary>
+    private static async Task<IResult> SaveAskTurn(Guid projectId, Guid sessionId, PostTurn input, string expectedModel, string text,
+        DevPrismDbContext db, IbmProfiles profiles, OpenCodeModelProbe probe, TimeProvider clock, CancellationToken ct)
     {
         if (!DraftSlot.Wait(0, ct)) return DraftProblem(TestState.Busy);
         try
@@ -42,68 +42,24 @@ internal static partial class ProjectChatEndpoints
             if (credential is null) return DraftProblem(profileState);
             if (credential.ModelId != expectedModel) return PlanningProblem(TestState.ModelChanged);
             if (Sensitive(text, credential.ApiKey)) return DraftProblem(TestState.SensitiveInput);
-            var external = await ReadTurnContext(projectId, input.Sources, text, db, services, ct);
-            if (external.Clarification is { } clarification)
-                return await PersistTurn(projectId, sessionId, input, text, db, services.Clock,
-                    new("Clarify", [], false, null, Guidance: clarification, SourceRequest: input.Sources), ct, count);
-
-            // Use only exchanges already sent to IBM. Older local searches and source previews stay local.
-            var aiTurns = db.ChatTurns.AsNoTracking().Where(row => row.ProjectId == projectId && row.SessionId == sessionId
-                && row.Position <= count && (EF.Functions.JsonContains(row.ReplyJson, """{"Origin":"IbmPlanning"}""")
-                     || EF.Functions.JsonContains(row.ReplyJson, """{"Origin":"IbmConversation"}"""))
-                // Answers can quote provider content. Never implicitly replay it into a later request.
+            // Legacy plans and provider-backed replies remain visible in history but are not replayed to IBM.
+            var recent = await db.ChatTurns.AsNoTracking().Where(row => row.ProjectId == projectId && row.SessionId == sessionId
+                && row.Position <= count && row.Intent == ConversationIntent
+                && EF.Functions.JsonContains(row.ReplyJson, """{"Origin":"IbmConversation"}""")
                 && (EF.Functions.JsonContains(row.ReplyJson, """{"SourceRequest":null}""")
-                    || !EF.Functions.JsonExists(row.ReplyJson, "SourceRequest"))
-                // Answers grounded in local feature evidence are rebuilt from current records rather than replayed.
-                && (EF.Functions.JsonContains(row.ReplyJson, """{"Origin":"IbmPlanning"}""")
-                    || EF.Functions.JsonContains(row.ReplyJson, """{"Context":null}""")
-                    || !EF.Functions.JsonExists(row.ReplyJson, "Context")));
-            if (input.Intent == ConversationIntent)
-            {
-                var recent = await aiTurns.OrderByDescending(row => row.Position).Take(MaxConversationExchanges + 1).ToArrayAsync(ct);
-                var (conversationHistory, limited) = ConversationHistory(recent);
-                var local = await ReadPlanningContext(projectId, db, null, text, ct);
-                var delivery = await ReadAskDeliveryFacts(projectId, local.Sources, db, ct);
-                var conversation = await probe.Converse(profile, expectedModel, text, conversationHistory, ct, [.. external.Facts, .. local.Facts, .. delivery]);
-                if (conversation is not { State: TestState.Succeeded, Answer: { } response, ModelId: { } conversationModel })
-                    return PlanningProblem(conversation.State, conversation: true);
-                var answerReply = new Reply("IbmConversation", [], false, null,
-                    new(conversationModel, conversation.ElapsedMs, conversation.InputTokens, conversation.OutputTokens),
-                    Guidance: response.Message, Context: local.Sources.Length == 0 ? null : local.Sources, ContextLimited: limited || local.Limited,
-                    Sources: external.References, SourceRequest: input.Sources);
-                return await PersistTurn(projectId, sessionId, input, text, db, services.Clock, answerReply, ct, count);
-            }
-
-            var planningHistory = await aiTurns.OrderByDescending(row => row.Position).Take(4).ToArrayAsync(ct);
-            var exchanges = planningHistory.Reverse().Select(row => new PlanningExchange(row.Text, ToTurn(row).Reply.Guidance ?? "")).ToArray();
-            var earlierProposal = await aiTurns.Where(row => EF.Functions.JsonContains(row.ReplyJson, """{"PlanningKind":"proposal"}"""))
-                .OrderByDescending(row => row.Position).FirstOrDefaultAsync(ct);
-            var previousPlan = earlierProposal is null ? null : ToTurn(earlierProposal).Reply.Plan;
-            if (previousPlan is not null && (await db.ChatPlanReceipts.AsNoTracking().AnyAsync(
-                row => row.ProjectId == projectId && row.SessionId == sessionId && row.PlanId == previousPlan.Id, ct)
-                || await db.FeatureDeliveryPlans.AsNoTracking().AnyAsync(row => row.ProjectId == projectId
-                    && row.Id == previousPlan.Version && row.FeatureId != null, ct))) previousPlan = null;
-            var lastMessage = exchanges.LastOrDefault()?.User;
-            var context = await ReadPlanningContext(projectId, db, previousPlan?.Proposal.Title ?? lastMessage, text, ct);
-            if (previousPlan is not null && exchanges.Length > 0)
-            {
-                // Retain the last full proposal even if the latest reply was a question, so the next answer can revise it.
-                exchanges[^1] = exchanges[^1] with { Assistant = exchanges[^1].Assistant + "\nCurrent proposal: " + JsonSerializer.Serialize(previousPlan.Proposal) };
-            }
-            var stack = await db.Projects.AsNoTracking().Where(row => row.Id == projectId)
-                .Select(row => new { row.BackendStack, row.FrontendStack, row.Version }).SingleAsync(ct);
-            var stackFacts = stack.BackendStack is null && stack.FrontendStack is null ? Array.Empty<PlanningFact>()
-                : [new("project-stack", "Configured project stack", stack.Version,
-                    $"Backend: {stack.BackendStack ?? "not configured"}. Frontend: {stack.FrontendStack ?? "not configured"}.")];
-            var result = await probe.Plan(profile, expectedModel, text, exchanges, [.. context.Facts, .. stackFacts, .. external.Facts], ct);
-            if (result is not { State: TestState.Succeeded, Answer: { } answer, ModelId: { } model }) return PlanningProblem(result.State);
-            var design = input.Sources?.RepoCode is null ? await ResolveDesignTarget(projectId, db, ct) : null;
-            var plan = answer.Proposal is { } proposal ? new PlanRevision(previousPlan?.Id ?? input.RequestId, input.RequestId,
-                proposal, context.Sources, PlaybookVersion, stack.Version, external.CodingTarget, FeatureBase: external.FeatureBase, Design: design) : null;
-            var reply = new Reply("IbmPlanning", [], false, null, new(model, result.ElapsedMs, result.InputTokens, result.OutputTokens),
-                Guidance: answer.Message, Plan: plan, PlanningKind: answer.Kind, Context: context.Sources, ContextLimited: context.Limited,
-                Sources: external.References, SourceRequest: input.Sources);
-            return await PersistTurn(projectId, sessionId, input, text, db, services.Clock, reply, ct, count);
+                     || !EF.Functions.JsonExists(row.ReplyJson, "SourceRequest"))
+                && (EF.Functions.JsonContains(row.ReplyJson, """{"Context":null}""")
+                     || !EF.Functions.JsonExists(row.ReplyJson, "Context")))
+                .OrderByDescending(row => row.Position).Take(MaxConversationExchanges + 1).ToArrayAsync(ct);
+            var (history, limited) = ConversationHistory(recent);
+            var local = await ReadPlanningContext(projectId, db, null, text, ct);
+            var delivery = await ReadAskDeliveryFacts(projectId, local.Sources, db, ct);
+            var conversation = await probe.Converse(profile, expectedModel, text, history, ct, [.. local.Facts, .. delivery]);
+            if (conversation is not { State: TestState.Succeeded, Answer: { } response, ModelId: { } model })
+                return PlanningProblem(conversation.State, conversation: true);
+            var reply = new Reply("IbmConversation", [], false, null, new(model, conversation.ElapsedMs, conversation.InputTokens, conversation.OutputTokens),
+                Guidance: response.Message, Context: local.Sources.Length == 0 ? null : local.Sources, ContextLimited: limited || local.Limited);
+            return await PersistTurn(projectId, sessionId, input, text, db, clock, reply, ct, count);
         }
         catch (ContextLimitException)
         { return Results.Problem(statusCode: 422, title: "Too many approved decisions match this request. Narrow the request before sending it to IBM."); }

@@ -2,7 +2,6 @@
 namespace DevPrism.Api.Ai;
 
 using System.Text.Json;
-using DevPrism.Api.Mcp;
 using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -24,35 +23,8 @@ internal static partial class ProjectChatEndpoints
         sessions.MapPost("/{sessionId:guid}/messages", SaveTurn).Produces<Turn>().Produces(404)
             .ProducesValidationProblem().ProducesProblem(409).ProducesProblem(422).ProducesProblem(429)
             .ProducesProblem(502).ProducesProblem(503).ProducesProblem(504);
-        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/execute", ExecutePlan)
-            .Produces<PlanReceipt>(201).Produces<PlanReceipt>().Produces(404)
-            .ProducesValidationProblem().ProducesProblem(409).ProducesProblem(503);
-        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/publish-design", PublishFeatureDesign)
-            .Produces<WizardDelivery>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
         sessions.MapGet("/{sessionId:guid}/plans/{version:guid}/publish-design", ReadFeatureDesign)
             .Produces<WizardDelivery>().Produces(404).ProducesProblem(503);
-        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/coding-pilot", RunCodingPilot)
-            .Produces<RatingCodingPilot.Result>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
-        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/coding-pilot/branch", CreatePilotBranch)
-            .Produces<RatingCodingPilot.BranchResult>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
-        sessions.MapPost("/{sessionId:guid}/sources/{selectionId:guid}/read", ReadSource)
-            .Produces<McpReadObservation>().Produces(404).ProducesProblem(409).ProducesProblem(503);
-        chat.MapPost("/repository/check", CheckRepository).Produces<RepositoryStatus>().Produces(404).ProducesProblem(503);
-        chat.MapGet("/coding-pilot", CodingPilotStatus).Produces<CodingPilotAvailability>().Produces(404).ProducesProblem(503);
-        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/repository-run", RunRepositoryPlan)
-            .Produces<LocalRepoCoding.RepoResult>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
-        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/bootstrap", RunBootstrap)
-            .Produces<DotNetReactBootstrap.Result>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
-        sessions.MapGet("/{sessionId:guid}/plans/{version:guid}/bootstrap/delivery", BootstrapDeliveryStatus)
-            .Produces<DotNetReactBootstrap.Artifact>().Produces(404).ProducesProblem(409).ProducesProblem(503);
-        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/bootstrap/delivery", PublishBootstrap)
-            .Produces<DotNetReactBootstrap.DeliveryResult>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
-        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/feature-delivery", RunFeatureDelivery)
-            .Produces<FeatureExecution>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
-        sessions.MapGet("/{sessionId:guid}/plans/{version:guid}/feature-delivery", FeatureDeliveryStatus)
-            .Produces<FeatureExecution>().Produces(404).ProducesProblem(503);
-        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/feature-delivery/review", ReviewFeatureDelivery);
-        sessions.MapPost("/{sessionId:guid}/plans/{version:guid}/feature-delivery/merge", MergeFeatureDelivery);
     }
 
     /// <summary>Lists session metadata, newest activity first, without loading transcripts or contacting a provider.</summary>
@@ -102,32 +74,22 @@ internal static partial class ProjectChatEndpoints
 
     /// <summary>Records one exchange. AI sends require explicit approval for this message and support replay of completed results.</summary>
     private static Task<IResult> SaveTurn(Guid projectId, Guid sessionId, PostTurn input, DevPrismDbContext db, IConfiguration configuration,
-        IbmProfiles profiles, OpenCodeModelProbe probe, GitHubAuthorization github, McpSessionState mcp, FigmaPat pat, FigmaRest figma, GitHubRepoReader repos, LocalRepoCoding localRepo, GitHubRepositoryRun githubRun,
-        DotNetReactBootstrap bootstrap, ILoggerFactory logs, TimeProvider clock, CancellationToken ct) =>
+        IbmProfiles profiles, OpenCodeModelProbe probe, TimeProvider clock, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
             var text = input.Text?.Trim();
             if (input.RequestId == Guid.Empty) return Invalid("requestId", "Supply a message ID.");
             if (text is not { Length: > 0 and <= 2200 } || text.Contains('\0')) return Invalid("text", "Enter a message of at most 2200 characters.");
-            if (input.Intent is PlanIntent or ConversationIntent)
+            if (input.Intent is PlanIntent or IbmDraftIntent or "draft-feature") return UseFeatureWizard(projectId);
+            if (input.Sources is not null) return Invalid("sources", "Ask Prism only uses the local project workspace. Read external sources from Features or Connections.");
+            if (input.Intent == ConversationIntent)
             {
-                if (input.Intent == PlanIntent && input.Sources?.RepoCode is not null && IsBootstrapRequest(text))
-                    return await DraftBootstrap(projectId, sessionId, input with { Intent = PlanIntent }, text, db, bootstrap, clock, ct);
+                if (CreatesWork(NormalizeChat(text)))
+                    return await PersistTurn(projectId, sessionId, input, text, db, clock, WizardHandoff(projectId), ct);
                 if (input.AllowIbm != true) return Invalid("allowIbm", "Enable IBM AI for this conversation before sending context.");
                 if (input.ExpectedModel is not { Length: > 0 and <= 160 } model)
                     return Invalid("expectedModel", "Enable AI for the displayed OpenCode model before sending this message.");
-                if (input.Sources is { } sources && (sources.Figma is not (null or "rest" or "mcp")
-                    || sources.Figma is null && sources.FigmaSelectionId is not null
-                    || sources.RepoCode is { } repo && (!GitHubRepoReader.ValidCommit(repo.Commit)
-                        || GitHubRepoRef.DeliveryTarget(repo.Repository) is not { } target || target != repo.Repository)))
-                    return Invalid("sources", "Choose a supported chat source.");
-                return await SaveAiTurn(projectId, sessionId, input, model, text, db, profiles, probe, new(github, mcp, pat, figma, repos, localRepo, githubRun, bootstrap, logs, clock), ct);
-            }
-            if (input.Sources is not null) return Invalid("sources", "Sources are supported only by AI chat and planning.");
-            if (input.Intent == IbmDraftIntent)
-            {
-                if (input.AllowIbm != true) return Invalid("allowIbm", "Approve sending this message to IBM before drafting.");
-                return await SaveIbmDraft(projectId, sessionId, input, text, db, profiles, probe, clock, ct);
+                return await SaveAskTurn(projectId, sessionId, input, model, text, db, profiles, probe, clock, ct);
             }
             return await PersistTurn(projectId, sessionId, input, text, db, clock, null, ct);
         });

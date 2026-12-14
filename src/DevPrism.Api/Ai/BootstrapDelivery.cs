@@ -56,7 +56,8 @@ internal sealed partial class DotNetReactBootstrap
     internal async Task<DeliveryResult> Deliver(Guid projectId, Guid version, ProjectChatEndpoints.RepoCodeSelection approved,
         string branch, string reviewedCommit, GitHubProjectRef board, McpSessionState.AccessToken? boardToken, CancellationToken ct,
         OpenCodeModelProbe.PlanningProposal? feature = null, Guid? featureId = null, string? approvedBranch = null, bool setFeatureTodo = true,
-        Func<string, CancellationToken, Task>? progress = null, string? expectedIssue = null)
+        Func<string, CancellationToken, Task>? progress = null, string? expectedIssue = null, bool publishCodeOnly = false,
+        Func<DeliveryResult, CancellationToken, Task>? checkpoint = null)
     {
         if (Target(projectId, approved.Repository, feature is not null) is not { } target)
             return new("Unavailable", "The configured bootstrap repository is unavailable.");
@@ -120,6 +121,7 @@ internal sealed partial class DotNetReactBootstrap
                     return new("PushUnconfirmed", "GitHub did not confirm the push. Check repository permissions and try the same branch again.");
             }
             branchUrl = $"https://github.com/{target.Repository}/tree/{branch}";
+            if (checkpoint is not null) await checkpoint(new("BranchConfirmed", "GitHub confirmed the tested branch.", branchUrl), token);
 
             var credential = await Git(["credential", "fill"], $"protocol=https\nhost=github.com\npath={target.Repository}.git\n\n", 8192);
             var secret = credential.Exit == 0 ? credential.Output.Split('\n').Select(line => line.TrimEnd('\r'))
@@ -133,9 +135,17 @@ internal sealed partial class DotNetReactBootstrap
             var issue = await EnsureFeatureIssue(http, target.Repository, target.Directory, secret, feature, featureId, branchUrl, commit, token, expectedIssue);
             issueUrl = issue.Url;
             if (issueUrl is null || issue.Node is null) return new(issue.Status, issue.Message, branchUrl, issueUrl);
+            if (checkpoint is not null) await checkpoint(new("IssueConfirmed", "GitHub confirmed the linked issue.", branchUrl, issueUrl), token);
             if (progress is not null) await progress("OpeningPullRequest", token);
             pull = feature is null ? null : await EnsurePullRequest(http, target.Repository, secret, branch, commit, approved.Commit, feature.Title, issue.Number, token,
                 reportFailure: featureId is not null && !setFeatureTodo);
+            if (publishCodeOnly)
+            {
+                if (pull is null) return new("PullUnconfirmed", "The branch and issue are confirmed. GitHub did not confirm a pull request.", branchUrl, issueUrl);
+                var confirmed = new DeliveryResult("Delivered", "GitHub confirmed the branch, issue and pull request. The board is tracked separately.", branchUrl, issueUrl, PullRequest: pull);
+                if (checkpoint is not null) await checkpoint(confirmed, token);
+                return confirmed;
+            }
             if (progress is not null) await progress("SyncingBoard", token);
             var boardResult = boardToken?.CanWriteProjects == true ? await SetBoardStatus(http, board, issue.Node, boardToken.Value,
                 feature is null ? null : setFeatureTodo ? "Todo" : pull is null ? null : "Done", token) : null;
@@ -218,20 +228,30 @@ internal sealed partial class DotNetReactBootstrap
             var known = File.Exists(ledger) ? (await File.ReadAllTextAsync(ledger, token)).Trim() : "";
             if (!int.TryParse(known, out issueNumber) || issueNumber <= 0)
             {
-                using var list = await Send(http, HttpMethod.Get, endpoint + "?state=all&per_page=100", secret, null, token);
-                if (!list.IsSuccessStatusCode) return new("IssueUnavailable", $"GitHub rejected the issue lookup (HTTP {(int)list.StatusCode}).");
-                using var issues = await ReadJson(list, token);
-                var matches = issues.RootElement.EnumerateArray().Where(issue => !issue.TryGetProperty("pull_request", out _)
-                    && (McpJson.Text(issue, "body")?.Contains(marker, StringComparison.Ordinal) == true
-                         || !includeAssumptions && feature is not null && McpJson.Text(issue, "title") == feature.Title && MatchesManualIssue(issue, feature))).Take(2).ToArray();
-                if (matches.Length > 1) return new("IssueUnconfirmed", "More than one GitHub issue matches this work item. Prism did not create another issue.");
-                var previous = matches.FirstOrDefault();
-                if (previous.ValueKind == JsonValueKind.Object)
+                var more = false;
+                // A lost response may leave a real issue outside page one. Only follow bounded, local page numbers.
+                for (var page = 1; page <= 4; page++)
                 {
-                    issueNumber = previous.GetProperty("number").GetInt32();
-                    nodeId = McpJson.Text(previous, "node_id");
+                    using var list = await Send(http, HttpMethod.Get, $"{endpoint}?state=all&per_page=100&page={page}", secret, null, token);
+                    if (!list.IsSuccessStatusCode) return new("IssueUnavailable", $"GitHub rejected the issue lookup (HTTP {(int)list.StatusCode}).");
+                    using var issues = await ReadJson(list, token);
+                    foreach (var issue in issues.RootElement.EnumerateArray())
+                    {
+                        if (issue.TryGetProperty("pull_request", out _)) continue;
+                        var marked = McpJson.Text(issue, "body")?.Contains(marker, StringComparison.Ordinal) == true;
+                        var manualMatch = known != "attempted" && !includeAssumptions && feature is not null
+                            && McpJson.Text(issue, "title") == feature.Title && MatchesManualIssue(issue, feature);
+                        if (!marked && !manualMatch) continue;
+                        if (issueNumber > 0) return new("IssueUnconfirmed", "More than one GitHub issue matches this work item. Prism did not create another issue.");
+                        issueNumber = issue.GetProperty("number").GetInt32();
+                        nodeId = McpJson.Text(issue, "node_id");
+                    }
+                    more = list.Headers.TryGetValues("Link", out var links)
+                        && links.Any(link => link.Contains("rel=\"next\"", StringComparison.OrdinalIgnoreCase));
+                    if (!more) break;
                 }
-                else
+                if (more) return new("IssueUnconfirmed", "The bounded GitHub issue lookup was incomplete. Prism did not create another issue.");
+                if (issueNumber <= 0)
                 {
                     if (known == "attempted") return new("IssueUnconfirmed", "An earlier issue request was not confirmed; Prism did not create another issue.");
                     await File.WriteAllTextAsync(ledger, "attempted", token);

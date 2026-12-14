@@ -9,11 +9,13 @@ export type Delivery = {
   state: string; repository: string; base: string; board: string; request: string; proposal: FeatureProposal
   evidence?: { run: { status: string; message: string; branch?: string; commit?: string; output?: string; failedStage?: string }; diff?: string; review?: { head: string; notes: string } }
   publication?: { status: string; message: string; issueUrl?: string; boardUrl?: string; branchUrl?: string; pullRequest?: { url: string; number: number; head: string; merged: boolean } }
-  boardStatus?: string; updatedAt: string; hasDesign: boolean; featureId?: string
+  boardStatus?: string; updatedAt: string; hasDesign: boolean; featureId?: string; checkProfile?: string
 }
 
+export const deliveryCheckProfiles: Record<string, string> = { Standard: 'Standard API and React checks', CreateDish: 'Create dish checks', DeleteDish: 'Delete dish checks' }
+
 export const implementationStages = ['Queued', 'Implementing', 'PreparingTask', 'StartingTask', 'WritingCode', 'FixingChecks', 'TestingApi', 'TestingWeb', 'SavingCommit']
-export const publicationStages = ['Publishing', 'PushingBranch', 'ConfirmingIssue', 'OpeningPullRequest', 'SyncingBoard']
+export const publicationStages = ['Publishing', 'PushingBranch', 'ConfirmingIssue', 'OpeningPullRequest', 'SyncingBoard', 'BoardUpdating']
 
 type Pull = { status: string; pull?: { number: number; title: string; state: string; head: string; base: string; currentMain: string | null; observedAt: string; draft: boolean; mergeable: boolean | null } }
 const pauseRefresh = ['AccessDenied', 'AccessUnconfirmed', 'SignInRequired', 'RateLimited', 'ContentHidden', 'TargetUnconfirmed']
@@ -58,7 +60,7 @@ export function deliveryPost(body: object): RequestInit {
 /** Gives the wizard its current server-side setup state, without contacting providers. */
 export function useFeatureWizard(projectId: string) {
   return useQuery({ queryKey: ['project', projectId, 'feature-wizard'], retry: false,
-    queryFn: ({ signal }) => featureDeliveryRequest<{ enabled: boolean; reason?: string; blocker?: string }>(`/api/v1/projects/${projectId}/feature-plans/availability`, { signal }) })
+    queryFn: ({ signal }) => featureDeliveryRequest<{ enabled: boolean; reason?: string; blocker?: string; runner?: string }>(`/api/v1/projects/${projectId}/feature-plans/availability`, { signal }) })
 }
 
 /** Does not poll when the local work has reached a stable state. */

@@ -10,14 +10,13 @@ type Fields = { key: string; name: string; description: string; kind?: FeatureKi
 type SavedFeature = Fields & { id: string }
 
 /** Reviews editable fields before using the same project-scoped create endpoint as the Explorer. */
-export function FeatureCreateDialog({ projectId, draft, boardProof, onDismiss, onSaved }: {
-  projectId: string; draft?: Fields; boardProof?: string; onDismiss: () => void; onSaved?: (feature: SavedFeature) => void
+export function FeatureCreateDialog({ projectId, draft, boardProof, description, onDismiss, onCompleted }: {
+  projectId: string; draft?: Fields; boardProof?: string; description?: string; onDismiss: () => void; onCompleted?: () => void
 }) {
   const id = useId()
   const navigate = useNavigate()
   const cache = useQueryClient()
   const page = `/projects/${projectId}/features`
-  const fromChat = !!draft && !!onSaved
   const create = useMutation({
     mutationFn: async (data: Fields): Promise<SavedFeature> => {
       if (boardProof) return { ...data, id: (await saveBoardLink(projectId, boardProof, { newFeature: data })).featureId }
@@ -33,8 +32,8 @@ export function FeatureCreateDialog({ projectId, draft, boardProof, onDismiss, o
     onSuccess: async (feature) => {
       await cache.invalidateQueries({ queryKey: ['project', projectId, 'features'] })
       onDismiss()
-      if (onSaved) onSaved(feature)
-      else void navigate(`${page}/${feature.id}`)
+      onCompleted?.()
+      void navigate(`${page}/${feature.id}`)
     },
   })
 
@@ -46,10 +45,10 @@ export function FeatureCreateDialog({ projectId, draft, boardProof, onDismiss, o
       kind: data.get('kind') === 'user-story' ? 'user-story' : 'feature' })
   }
 
-  return <CreateDialog title={fromChat ? 'Work item execution plan' : boardProof ? 'Create feature from card' : 'Create a feature'}
-    description={fromChat ? 'Check the proposed work item. Execute runs only the steps marked Ready.' : boardProof
+  return <CreateDialog title={boardProof ? 'Create feature from card' : 'Save local feature'}
+    description={boardProof
       ? 'Review the local feature and link it to this card. Nothing is published to the tracker.' : 'Save a local record. This does not change the tracker or repository.'}
-    submitLabel={fromChat ? 'Execute' : 'Create feature'} pendingLabel={fromChat ? 'Writing to PostgreSQL…' : 'Saving feature…'} pending={create.isPending} error={create.error}
+    submitLabel="Save feature" pendingLabel="Saving feature…" pending={create.isPending} error={create.error}
     onSubmit={submit} onDismiss={onDismiss}>
     <div className="form-field"><label htmlFor={`${id}-kind`}>Type</label><select id={`${id}-kind`} name="kind" defaultValue={draft?.kind ?? 'feature'}>
       <option value="feature">Feature</option><option value="user-story">User Story</option>
@@ -58,11 +57,6 @@ export function FeatureCreateDialog({ projectId, draft, boardProof, onDismiss, o
       <div className="form-field"><label htmlFor={`${id}-name`}>Name</label><input id={`${id}-name`} name="name" required maxLength={160} defaultValue={draft?.name} /></div>
       <div className="form-field"><label htmlFor={`${id}-key`}>Key</label><input id={`${id}-key`} name="key" required maxLength={80} placeholder="e.g. dish-rating" defaultValue={draft?.key} /></div>
     </div>
-    <div className="form-field"><label htmlFor={`${id}-description`}>Description <span>(optional)</span></label><textarea id={`${id}-description`} name="description" maxLength={2000} rows={4} defaultValue={draft?.description} /></div>
-    {fromChat ? <ul className="compact-list" aria-label="Planned steps">
-      <li><strong>Database — {create.isPending ? 'Creating…' : 'Ready'}</strong> · Create this work item in the current project.</li>
-      <li><strong>GitHub — Blocked</strong> · Projects access is read-only. No issue will be created.</li>
-      <li><strong>Code — Blocked</strong> · No repository runner is configured. No .NET or React files will change.</li>
-    </ul> : null}
+    <div className="form-field"><label htmlFor={`${id}-description`}>Description <span>(optional)</span></label><textarea id={`${id}-description`} name="description" maxLength={2000} rows={4} defaultValue={draft?.description ?? description} /></div>
   </CreateDialog>
 }

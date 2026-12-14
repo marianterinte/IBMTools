@@ -1,0 +1,35 @@
+# 03 — Figma: referință de design, citire și proveniență
+
+**Decizie propusă pentru demo:** direcția este **Figma → Prism → DishRating**. Figma păstrează designul ales de echipă. Prism păstrează legătura cu frame-ul și poate citi un context limitat. Nu generează, nu sincronizează înapoi și nu încarcă ecrane, componente, imagini ori cod în Figma. Orice idee de write ar fi un proiect separat, explicit aprobat; planul gratuit sau un token nu sunt limite pe care să ne bazăm pentru aplicarea regulii.
+
+## Ce e demonstrabil din cod și ce nu
+
+- [McpRemote](../../src/DevPrism.Api/Mcp/McpRemote.cs#L16-L75) alege explicit `get_design_context`, `get_metadata` sau `get_screenshot` pentru frame-ul salvat. [FeatureDesign](../../web/src/FeatureSourceDetails.tsx#L12-L27) afișează în Prism PNG-ul citit, când e disponibil. `get_screenshot` **ia o imagine din Figma**; nu face o captură a browserului Prism și nu o pune pe canvas. [FigmaRest](../../src/DevPrism.Api/Mcp/FigmaRest.cs#L18-L43) face `GET` pentru nod. Numele `/design/read` și `POST` din API-ul local reprezintă declanșarea citirii, nu o scriere la provider.
+- Căutarea în codul versionat și istoricul Git disponibil (`src`, `web`, `Documentation`) nu a găsit apeluri/marcaje Code to Canvas (`generate_figma_design`, `captureForDesign`, `html_to_figma`). Fișierele din `Documentation/screens` sunt fișiere locale ale repo-ului, nu dovadă că au fost încărcate în Figma. Această verificare nu acoperă istoricul Figma, extensii/pluginuri, acțiuni manuale sau sesiuni de agent din afara repo-ului.
+- [Code to Canvas](https://developers.figma.com/docs/figma-mcp-server/code-to-canvas/) este un mecanism Figma documentat care poate introduce o pagină web ca straturi editabile într-un fișier, inclusiv pe Starter în clienții compatibili. Alte mecanisme: import HTML, extensie de browser, plugin sau paste manual. Sunt **ipoteze**, nu identificarea autorului. Faptul că o citire atinge limita nu dovedește că scrierile sunt imposibile: Figma [documentează](https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/) că unele tool-uri de write au alt regim.
+- `whoami` în clientul de audit a confirmat Starter și seat Full. Nu avem linkul fișierului/paginii/nodului afectat, nici editorul, versiunea sau sesiunea care a produs straturile. Niciun fișier nu a fost deschis/modificat în acest audit. Fără aceste date proveniența rămâne **neconfirmată**.
+
+## Cum lămurim capturile fără modificări
+
+1. Ia linkul exact către unul dintre frame-urile nedorite (`Copy link to selection`) și notează pagina aproximativă. Verifică dacă e un bitmap, un grup de straturi editabile, un component master sau o instanță dintr-o bibliotecă. Asta orientează investigația, nu atribuie singură originea.
+2. Consultă [Show Version History](https://help.figma.com/hc/en-us/articles/360038006754-View-a-file-s-version-history). Compară două versiuni în jurul primei apariții; notează timestampul și contributorul afișat. Starter oferă o fereastră limitată (documentația indică până la 30 de zile); contributorul principal poate să nu identifice acțiunea exactă.
+3. Cu fereastra temporală și fișierul corect, compară doar sesiunile de lucru sau istoricul pluginului/extensiei relevant, dacă sunt disponibile și autorizate. Dacă avem linkul și accesul, se poate citi doar nodul vizat din MCP. Păstrează la final `Confirmat`, `Probabil` ori `Necunoscut`, distincte.
+4. Inventariază exact elementele înainte de o eventuală curățare. Ștergerea lor sau restaurarea versiunii întregului fișier rămân operații separate, cu acord; nu folosi restore în timpul diagnosticului.
+
+## Quota și comportament propus
+
+| Rută | Situație în cod | Ce schimbăm doar după aprobare |
+|---|---|---|
+| **Remote MCP** — OAuth | `Read linked frame` încearcă metadata și, dacă are straturi, face încă un apel pentru screenshot; fiecare reinițializează clientul și listează tool-urile. HTTP 429 poate deveni `RateLimited`; `IsError` la nivel de tool devine generic `ReadRejected`. Nu există în acest traseu propagarea `Retry-After`/cooldown din handler. [Design read](../../src/DevPrism.Api/Ai/FeatureWizard.cs#L249-L276) · [handler](../../src/DevPrism.Api/Mcp/McpRemote.cs#L220-L242). | Primul click citește doar outline/context; `Load preview` este separat și opțional. Normalizează 429 la HTTP ori la nivel de tool când providerul permite clasificarea. Afișează `Try again after…` când e cunoscut; fără retry agresiv sau refresh pe navigare. |
+| **REST (PAT)** — auxiliar | Alt mecanism, altă cotă. Apelul este per nod, cu suport `Retry-After` și cooldown deja implementat. [REST Observe](../../src/DevPrism.Api/Mcp/FigmaRestEndpoints.cs#L77-L89). | Păstrează-l distinct în setări dacă rămâne dorit; fără fallback automat. Nu cere PAT în happy path. Afișează proveniența `Figma REST (PAT)`, nu „Remote MCP”. |
+| **Saved link / snapshot permis** | Wizardul salvează referința, nu consumă conținutul Figma. În Design, linkul original se afișează numai după un rezultat al mutației, deși referința poate fi utilă și fără API. [Wizard](../../web/src/FeatureWizard.tsx#L143-L161) · [Design](../../web/src/FeatureSourceDetails.tsx#L13-L27). | Arată referința disponibilă de la început. Cache limitat numai dacă politica permite: per proiect, identitate, file/node și versiune când este cunoscută; dată și proveniență vizibile. La `RateLimited` sau offline, folosește ultima observație încă permisă; la deny, deconectare sau identitate neverificată, nu expune conținutul cache ori derivat. |
+
+Figma documentează limite [MCP](https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/) și [REST](https://developers.figma.com/docs/rest-api/rate-limits/) separat. În REST contează și endpointul și planul care găzduiește resursa; documentația dă exemplul de până la șase citiri pe lună pentru conținut de fișier Starter prin PAT. Nu deducem din acel exemplu limita exactă a frame-ului sau a clientului utilizatorului.
+
+### Când designul devine o intrare AI utilă
+
+Pentru demo, Figma este referință de implementare. Un pas opțional, după validarea citirii, poate propune criterii dintr-un outline permis („apare confirmarea după Save”), cu link, versiune/timestamp și diferență între textul observat și inferența AI. Oamenii revizuiesc criteriul. Până atunci, arată eticheta **„Attached, not used in AI plan”**. Nu trimite implicit frame-ul, imaginea, răspunsul MCP brut sau date printr-un alt canal. Dacă preview-ul lipsește, fluxul merge cu linkul și cu criteriile aprobate.
+
+### Barieră pentru viitor
+
+Menține o listă pozitivă de operații read-only în adaptorul Prism și exclude tool-urile de Figma write/capture/export către canvas și din contextul de unelte al agentului care dezvoltă aplicația. Situațiile sunt diferite: în Prism contează ce poate invoca backendul, iar în mediul de dezvoltare contează ce unelte are agentul. Pentru verificare, captează numele operațiilor invocate în mediul de test, fără date sau chei; deschiderea unui feature, refresh, erori de quota și retry trebuie să producă **zero scrieri Figma**. „Nu face capture” ca text de prompt nu este un control suficient dacă write-ul rămâne disponibil.

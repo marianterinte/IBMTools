@@ -24,6 +24,12 @@ internal sealed partial class DotNetReactBootstrap
     }
     internal readonly record struct FeatureRun(Result Result, string? Diff = null);
     private static readonly string[] FeaturePaths = ["api/Program.cs", "web/src/main.jsx", "web/src/dishes.js"];
+    internal const string StandardChecks = "Standard";
+    internal const string CreateDishChecks = "CreateDish";
+    internal const string DeleteDishChecks = "DeleteDish";
+
+    /// <summary>Only the preconfigured offline verification profiles may be selected in the wizard.</summary>
+    internal static bool ValidCheckProfile(string? profile) => profile is StandardChecks or CreateDishChecks or DeleteDishChecks;
 
     /// <summary>Recovers the result of this exact approved plan without contacting GitHub or running code.</summary>
     internal async Task<ProjectChatEndpoints.FeatureExecution?> ReadFeatureResult(Guid projectId, Guid version, string repository, CancellationToken ct)
@@ -143,7 +149,7 @@ internal sealed partial class DotNetReactBootstrap
     /// <summary>Reads exact files from the reviewed main commit, checks the supported dependency set, and tests the model's bounded edit.</summary>
     internal async Task<FeatureRun> ImplementFeature(Guid projectId, Guid version, ProjectChatEndpoints.RepoCodeSelection approved,
         OpenCodeModelProbe.PlanningProposal proposal, IbmProfiles.Profile profile, string model, OpenCodeModelProbe probe, CancellationToken ct,
-        string? approvedBranch = null, Func<string, CancellationToken, Task>? progress = null, Result? failedCheck = null)
+        string? approvedBranch = null, Func<string, CancellationToken, Task>? progress = null, Result? failedCheck = null, string? checkProfile = null)
     {
         if (Target(projectId, approved.Repository, feature: true) is not { } target || !await CheckOrigin(target, ct))
             return new(new("Unavailable", "The configured DishRating clone is unavailable."));
@@ -205,9 +211,11 @@ internal sealed partial class DotNetReactBootstrap
             return failedCheck is null ? new(new("NoImplementation", "The model did not change any source files."))
                 : new(failedCheck with { Message = "IBM did not make a change. The failing check below is from the previous attempt." });
         foreach (var (path, text) in edit) files[path] = text;
-        var delete = proposal.Title.Contains("Delete Dish", StringComparison.OrdinalIgnoreCase)
-            || proposal.AcceptanceCriteria.Any(criterion => criterion.Contains("DELETE /api/dishes", StringComparison.OrdinalIgnoreCase));
-        var creates = proposal.Title.StartsWith("New Dish", StringComparison.OrdinalIgnoreCase);
+        // Older receipts predate the explicit selector. Preserve their approved behavior when no profile was recorded.
+        var delete = checkProfile is null ? proposal.Title.Contains("Delete Dish", StringComparison.OrdinalIgnoreCase)
+            || proposal.AcceptanceCriteria.Any(criterion => criterion.Contains("DELETE /api/dishes", StringComparison.OrdinalIgnoreCase))
+            : checkProfile == DeleteDishChecks;
+        var creates = checkProfile is null ? proposal.Title.StartsWith("New Dish", StringComparison.OrdinalIgnoreCase) : checkProfile == CreateDishChecks;
         if (progress is not null) await progress("TestingApi", ct);
         var api = await Verify(podman, DotNetImage, files.Where(file => file.Key.StartsWith("api/")),
             delete ? DeleteDishApiChecks : creates ? NewDishApiChecks : ApiChecks, ct);

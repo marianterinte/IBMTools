@@ -1,30 +1,64 @@
 // Spec: 03_UI_UX_SPEC and feature-delivery-poc/02. Read current provider state separately from saved delivery evidence.
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { Badge } from './WorkspaceUi'
 import { featureDeliveryRequest, useLiveGitHubArtifact, type useLivePull } from './featureDeliveryApi'
 import { useGitHubStatus } from './githubProjectsApi'
 
-type Design = { status: string; url: string; observedAt: string; layers?: string[]; png?: string; imageStatus?: string }
+type Design = { status: string; url: string; observedAt?: string; layers?: string[]; png?: string; retryAfterSeconds?: number }
 type Issue = { status: string; issue?: { number: number; title: string; state: string; description: string; truncated: boolean; observedAt: string } }
 type Board = { status: string; url: string; observedAt: string; column?: string }
 
 /** Reads frame metadata through the configured remote MCP connection when the operator requests it. */
 export function FeatureDesign({ projectId, featureId }: { projectId: string; featureId: string }) {
-  const read = useMutation({ gcTime: 0, mutationFn: () => featureDeliveryRequest<Design>(`/api/v1/projects/${projectId}/features/${featureId}/delivery/design/read`, { method: 'POST' }) })
-  const result = read.isSuccess ? read.data : undefined
+  const path = `/api/v1/projects/${projectId}/features/${featureId}/delivery/design`
+  const reference = useQuery({ queryKey: ['project', projectId, 'design-link', featureId], retry: false, gcTime: 0,
+    queryFn: ({ signal }) => featureDeliveryRequest<Design>(path, { signal }) })
+  const [outline, setOutline] = useState<Design>()
+  const [image, setImage] = useState<Design>()
+  const [retryAt, setRetryAt] = useState<number>()
+  useEffect(() => {
+    if (!retryAt) return
+    const timer = window.setTimeout(() => setRetryAt(undefined), Math.min(Math.max(0, retryAt - Date.now()), 2_147_000_000))
+    return () => window.clearTimeout(timer)
+  }, [retryAt])
+  const read = useMutation({ gcTime: 0,
+    mutationFn: (preview: boolean) => featureDeliveryRequest<Design>(`${path}/read${preview ? '?preview=true' : ''}`, { method: 'POST' }),
+    onSuccess: (result, preview) => {
+      if (['SignInRequired', 'AccessDenied', 'ReadRejected'].includes(result.status)) {
+        setOutline(undefined)
+        setImage(undefined)
+      } else if (result.status === 'ReadSucceeded') {
+        if (preview) setImage(result)
+        else setOutline(result)
+      }
+      if (result.retryAfterSeconds) setRetryAt(Date.now() + result.retryAfterSeconds * 1000)
+    },
+    onError: () => { setOutline(undefined); setImage(undefined) },
+  })
+  const result = read.data
   return <section className="panel" aria-label="Feature design">
     <div className="panel-heading"><div><h2>Design</h2><p>Read-only reference from Figma Remote MCP.</p></div><Badge tone="neutral">Figma frame</Badge></div>
-    <button type="button" className="button button-secondary" disabled={read.isPending} onClick={() => read.mutate()}>{read.isPending ? 'Reading frame…' : result ? 'Refresh frame' : 'Read linked frame'}</button>
+    <div className="button-row">
+      {reference.data ? <a href={reference.data.url} target="_blank" rel="noreferrer">Open in Figma</a> : null}
+      <button type="button" className="button button-secondary" disabled={!reference.data || read.isPending || !!retryAt} onClick={() => read.mutate(false)}>Read frame outline</button>
+      <button type="button" className="button button-secondary" disabled={!reference.data || read.isPending || !!retryAt} onClick={() => read.mutate(true)}>Load preview</button>
+    </div>
+    {reference.error ? <p className="notice" role="status">This design reference is unavailable.</p> : null}
     {read.error ? <p className="notice error" role="alert">{read.error.message}</p> : null}
-    {result ? <div className="form-divider">
-      {result.png ? <img className="delivery-design-image" src={`data:image/png;base64,${result.png}`} alt="Linked Figma frame" /> : null}
-      {result.layers?.length ? <><h3>Layer outline</h3><ul className="compact-list">{result.layers.map((layer, index) => <li key={index}>{layer}</li>)}</ul></>
-        : <p role="status">{result.status === 'SignInRequired' ? 'Connect Figma Remote MCP to read this frame.' : `Frame details unavailable (${result.status}).`}</p>}
-      <p className="secondary">Checked {new Date(result.observedAt).toLocaleString()}{!result.png ? ` · Image unavailable${result.imageStatus ? ` (${result.imageStatus})` : ''}` : ''}</p>
-      <div className="button-row"><a href={result.url} target="_blank" rel="noreferrer">Open in Figma</a>
-        {result.status === 'SignInRequired' ? <Link to={`/projects/${projectId}/connections?provider=figma`}>Connections</Link> : null}</div>
-    </div> : null}
+    {read.isPending ? <p role="status">Reading Figma…</p> : null}
+    {retryAt ? <p role="status">Figma is rate limiting reads. Try again after {new Date(retryAt).toLocaleString()}.</p> : null}
+    {result && !retryAt && result.status !== 'ReadSucceeded' ? <p role="status">{result.status === 'SignInRequired' ? 'Connect Figma Remote MCP to read this frame.' : `Figma read unavailable (${result.status}).`}</p> : null}
+    {result?.status === 'SignInRequired' ? <Link to={`/projects/${projectId}/connections?provider=figma`}>Connections</Link> : null}
+    {reference.isSuccess && image?.png && image.url === reference.data.url ? <>
+      <img className="delivery-design-image" src={`data:image/png;base64,${image.png}`} alt="Linked Figma frame" />
+      {image.observedAt ? <p className="secondary">Preview read {new Date(image.observedAt).toLocaleString()}</p> : null}
+    </> : null}
+    {reference.isSuccess && outline?.layers?.length && outline.url === reference.data.url ? <>
+      <h3>Layer outline</h3><ul className="compact-list">{outline.layers.map((layer, index) => <li key={index}>{layer}</li>)}</ul>
+      {outline.observedAt ? <p className="secondary">Outline read {new Date(outline.observedAt).toLocaleString()}</p> : null}
+    </> : null}
   </section>
 }
 

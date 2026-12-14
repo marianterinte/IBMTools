@@ -54,7 +54,12 @@ internal static class McpRemote
                     arguments["enableBase64Response"] = true;
             }
             var result = await client.CallToolAsync(expectedTool, arguments, cancellationToken: deadline.Token);
-            if (result.IsError == true) return new("Connected", "ReadRejected");
+            if (result.IsError == true)
+            {
+                var rateLimited = source.Provider == SourceSelection.Figma && result.Content.OfType<TextContentBlock>().Take(4).Any(block =>
+                    block.Text.Contains("rate limit", StringComparison.OrdinalIgnoreCase) || block.Text.Contains("quota", StringComparison.OrdinalIgnoreCase));
+                return rateLimited ? new("RateLimited", null, RetryAfterSeconds: handler.RetryAfterSeconds) : new("Connected", "ReadRejected");
+            }
             if (source.Provider == SourceSelection.Figma)
             {
                 if (figmaScreenshot)
@@ -79,8 +84,9 @@ internal static class McpRemote
             return handler.Failure switch
             {
                 HttpStatusCode.Unauthorized => new("SignInRequired", null),
-                HttpStatusCode.Forbidden => connected ? new("Connected", "ReadRejected") : new("AccessDenied", null),
-                HttpStatusCode.TooManyRequests => new("RateLimited", null),
+                HttpStatusCode.Forbidden => connected && source?.Provider != SourceSelection.Figma
+                    ? new("Connected", "ReadRejected") : new("AccessDenied", null),
+                HttpStatusCode.TooManyRequests => new("RateLimited", null, RetryAfterSeconds: handler.RetryAfterSeconds),
                 _ when deadline.IsCancellationRequested => new("ReadTimedOut", null),
                 _ => connected ? new("Connected", "ReadUnavailable") : new("Unavailable", null),
             };
@@ -213,7 +219,8 @@ internal static class McpRemote
     }
 
     internal sealed record WorkItem(int Id, string Title, string? State, int? Revision);
-    internal sealed record ProbeResult(string Status, string? SourceStatus, WorkItem? WorkItem = null, string[]? Layers = null, byte[]? Png = null);
+    internal sealed record ProbeResult(string Status, string? SourceStatus, WorkItem? WorkItem = null, string[]? Layers = null, byte[]? Png = null,
+        long? RetryAfterSeconds = null);
 }
 
 /// <summary>Restricts MCP requests to the endpoint selected by the caller's allowlist and bounds responses.</summary>
@@ -223,6 +230,7 @@ internal sealed class McpEndpointHandler(Uri endpoint) : DelegatingHandler(new H
 })
 {
     internal HttpStatusCode? Failure { get; private set; }
+    internal long? RetryAfterSeconds { get; private set; }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
@@ -231,6 +239,11 @@ internal sealed class McpEndpointHandler(Uri endpoint) : DelegatingHandler(new H
         try
         {
             if (!response.IsSuccessStatusCode && request.Method != HttpMethod.Delete) Failure = response.StatusCode;
+            if (response.StatusCode == HttpStatusCode.TooManyRequests && response.Headers.RetryAfter is { } retry)
+            {
+                var delay = retry.Delta ?? (retry.Date - DateTimeOffset.UtcNow);
+                if (delay is { } value) RetryAfterSeconds = (long)Math.Max(0, Math.Ceiling(value.TotalSeconds));
+            }
             if (response.Content.Headers.ContentLength is > 1_048_576) throw new IOException("MCP response exceeds size limit");
             var original = response.Content;
             var content = new StreamContent(new McpBoundedStream(await original.ReadAsStreamAsync(ct), 1_048_576));

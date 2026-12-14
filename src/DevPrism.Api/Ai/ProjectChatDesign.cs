@@ -34,30 +34,48 @@ internal static partial class ProjectChatEndpoints
         return brief is null ? Results.NotFound() : Results.Ok(WizardView(brief));
     });
 
-    /// <summary>Prepares the approved brief for explicit implementation review without copying its feature or issue.</summary>
+    /// <summary>Allows replanning only when no published or unconfirmed branch would be superseded.</summary>
+    private static bool CanRefreshExistingPlan(FeatureDeliveryPlanRecord row)
+    {
+        if (row.State is "BriefSaved" or "BriefPublished" or "BriefPending") return true;
+        if (row.State is not ("NeedsNewPlan" or "Blocked" or "Interrupted")) return false;
+        var publication = WizardView(row).Publication;
+        return publication?.PullRequest is null && publication?.BranchUrl is null
+            && publication?.Status is not ("PushUnconfirmed" or "DeliveryUnconfirmed" or "PullUnconfirmed" or "IssueUnconfirmed");
+    }
+
+    /// <summary>Refreshes the base of an existing brief or interrupted feature without copying its issue.</summary>
     private static Task<IResult> DraftFromBrief(Guid projectId, Guid featureId, DevPrismDbContext db, IConfiguration configuration,
-        GitHubRepoReader reader, DotNetReactBootstrap runner, IbmProfiles profiles, GitHubAuthorization github, TimeProvider clock, CancellationToken ct) =>
+        GitHubRepoReader reader, IbmProfiles profiles, GitHubAuthorization github, TimeProvider clock, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
             var row = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
             if (row is null) return Results.NotFound();
             var view = WizardView(row);
-            if (row.State != "BriefPublished" || view.Publication?.IssueUrl is null) return Conflict("Publish the brief before preparing implementation.");
+            if (!CanRefreshExistingPlan(row)) return Conflict("This feature may already have a published branch or pull request. Reconcile the existing delivery first.");
             var target = ReadWizardSnapshot(row);
-            if (!runner.IsFeatureConfigured(projectId, target.Repo) || !await WizardTargetCurrent(projectId, target, db, ct))
-                return Conflict("The brief's repository, tracker or source context changed.");
+            var project = await db.Projects.AsNoTracking().SingleAsync(item => item.Id == projectId, ct);
+            var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
+            if (project is not { BackendStack: ".NET", FrontendStack: "React" } || GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo
+                || tracker is null || !TryWizardBoard(tracker, out var board)) return Conflict("Configure the delivery repository and GitHub Projects tracker.");
+            if ((target.Repo.Length > 0 && !string.Equals(target.Repo, repo, StringComparison.OrdinalIgnoreCase))
+                || (target.Board.Length > 0 && !string.Equals(target.Board, board.Url, StringComparison.OrdinalIgnoreCase)))
+                return Conflict("The saved feature points to a different repository or board.");
+            if (!await PlanningSourcesCurrent(projectId, target.Sources, db, ct))
+                return Conflict("An approved source changed. Review the updated decisions before continuing this feature.");
             if (profiles.Find(IbmProfiles.CodingAgents) is not { } profile || profile.PrepareTest(out var credential) != OpenCodeModelProbe.TestState.Ready
                 || credential is null) return Conflict("Configure the IBM OpenCode model before preparing implementation.");
-            var main = await reader.CheckMain(target.Repo, ct);
+            var main = await reader.CheckMain(repo, ct);
             if (main is not { Status: "Ready", Commit: { } basis }) return Conflict($"GitHub main could not be verified ({main.Status}). Try again.");
             var id = Guid.NewGuid();
-            var branch = DotNetReactBootstrap.WizardFeatureBranch(row.Id, view.Proposal.Title);
-            var next = target with { Base = basis, Model = credential.ModelId, Proposal = view.Proposal,
-                CanWriteBoard = github.Token?.CanWriteProjects == true, TrackDuringExecution = true, BriefFeatureId = featureId, Branch = branch };
-            db.FeatureDeliveryPlans.Add(new() { ProjectId = projectId, Id = id, Snapshot = JsonSerializer.Serialize(next), State = "Draft", UpdatedAt = clock.GetUtcNow() });
+            var next = target with { Repo = repo, Board = board.Url, TrackerVersion = tracker.Version, ProjectVersion = project.Version,
+                Base = basis, Model = credential.ModelId, Proposal = view.Proposal, CanWriteBoard = github.Token?.CanWriteProjects == true,
+                TrackDuringExecution = false, BriefFeatureId = featureId, Branch = DotNetReactBootstrap.WizardFeatureBranch(id, view.Proposal.Title),
+                PreviousRevision = row.UpdatedAt, Files = null };
+            var draft = new FeatureDeliveryPlanRecord { ProjectId = projectId, Id = id, Snapshot = JsonSerializer.Serialize(next), State = "Draft", UpdatedAt = clock.GetUtcNow() };
+            db.FeatureDeliveryPlans.Add(draft);
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new WizardDraft("proposal", "Implement this brief on the existing feature and issue.", id, target.Repo, basis,
-                target.Board, branch, next.CanWriteBoard, view.Proposal));
+            return Results.Ok(SavedWizardDraft(draft, next));
         });
 
     /// <summary>Persists a reviewed brief and reconciles one issue; it cannot queue a coding job.</summary>
