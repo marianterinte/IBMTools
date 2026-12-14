@@ -2,7 +2,7 @@
 
 ## Ce există în repo
 
-ASP.NET Core .NET 10, SPA React/TypeScript/Vite în același proces HTTPS local, PostgreSQL/EF Core și worker de livrare. `IBMTools` este produsul; DishRating este aplicația țintă a POC-ului. Nu generalizăm rezultatele din DishRating la repo-uri sau stack-uri arbitrare. [Program](../../src/DevPrism.Api/Program.cs#L12-L72) · [setup](../../README.md).
+ASP.NET Core .NET 10, SPA React/TypeScript/Vite în același proces HTTPS local, PostgreSQL/EF Core și worker de livrare. `IBMTools` este produsul; DishRating este aplicația țintă a POC-ului. Nu generalizăm rezultatele din DishRating la repo-uri sau stack-uri arbitrare. [Program](../../src/DevPrism.Api/Program.cs#L12-L72) · [setup](../README.md).
 
 | Suprafață | Comportament prezent în cod |
 |---|---|
@@ -33,7 +33,7 @@ ASP.NET Core .NET 10, SPA React/TypeScript/Vite în același proces HTTPS local,
 | Frontend cu Node `24.22.3`: `npm run lint`, `npm run build` | **Verified locally:** lint și TypeScript/Vite au trecut cu dependențele instalate. Vite a avertizat pentru chunk-ul inițial JS de ~507 kB minificat / ~147 kB gzip; wizardul are chunk separat de ~13 kB. Semnal pentru măsurare, nu dovadă de latență în UI. Node implicit din PATH era `23.11.1`; s-a folosit versiunea repo-local. |
 | Rulare completă în browser | **Blocked în această sesiune:** localhost `5081` nu răspundea; nu era o instanță Prism disponibilă și nu s-a pornit fluxul real cu DB/conturi configurate. Nicio concluzie nouă end-to-end, de performanță sau despre starea boardului real. |
 | Figma `whoami` în MCP-ul conectat sesiunii de audit | **Verified live — numai identitate/plan în clientul de audit:** Starter, seat raportat Full. Apelul este exceptat de quota de citire; nu este probă pentru accesul la fișier, pentru clientul Prism sau pentru cauza exactă a unui 429. Nu a fost citit sau editat vreun fișier. |
-| Dovezi existente din POC | **Istoric, nerulat acum:** plan editabil din română, același feature la replay, editare și checks, citiri issue/PR/board, PR și board sincronizat într-un caz, recuperare după Podman indisponibil reutilizând issue-ul. Există și un caz cu PR deschis și board rămas la `Todo` fiindcă lipsea opțiunea `Done`. [Evidența POC](../feature-delivery-poc/04-roadmap-si-acceptanta.md#stadiu-si-dovezi). |
+| Dovezi existente din POC | **Istoric, nerulat acum:** plan editabil din română, același feature la replay, editare și checks, citiri issue/PR/board, PR și board sincronizat într-un caz, recuperare după Podman indisponibil reutilizând issue-ul. Există și un caz cu PR deschis și board rămas la `Todo` fiindcă lipsea opțiunea `Done`. [Evidența POC](../feature-delivery-poc/04-roadmap-si-acceptanta.md#stadiu-și-dovezi). |
 | G0 Azure/Figma Remote MCP în Prism | **Neînchis:** [dovezi G0](../local-mvp-g0-evidence.md), [runbook](../local-mvp-remote-read-runbook.md), [acceptanță](../dev-prism-ai-specs/14_IMPLEMENTATION_ROADMAP.md#g0--prove-remote-read-capabilities-local-mvp). POC a consemnat `SignInRequired` pentru citirea Figma din Prism și `RateLimited` pentru REST. Nicio probă nouă de provider read/write în Prism, de migrare, reset sau merge. |
 
 ### Diferențe care cer decizie

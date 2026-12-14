@@ -1,6 +1,6 @@
 # Prism — planul POC pentru implementarea unui feature
 
-**Stare:** documentația a precedat implementarea; analiza inițială pornește de la `ac4843f` în IBMTools. Consultă [stadiul și dovezile POC](04-roadmap-si-acceptanta.md#stadiu-si-dovezi) pentru ce este deja utilizabil și ce rămâne de verificat.
+**Stare:** documentația a precedat implementarea; analiza inițială pornește de la `ac4843f` în IBMTools. Consultă [stadiul și dovezile POC](04-roadmap-si-acceptanta.md#stadiu-și-dovezi) pentru ce este deja utilizabil și ce rămâne de verificat.
 
 ## Rezultatul urmărit
 
@@ -18,4 +18,4 @@
 | [03 — Arhitectură și decizii](03-arhitectura-si-decizii.md) | Model de date, contracte API, aprobări, Git, surse și preview. |
 | [04 — Roadmap și acceptanță](04-roadmap-si-acceptanta.md) | Ordinea de lucru, criterii de acceptanță, scenariu live și cazuri de recuperare. |
 
-Documentul anterior [direcție de produs și idei de UX](../product-direction-and-ux.md) rămâne context istoric pentru abordarea centrată pe chat. Acest pachet propune separarea **Ask Prism** / **New feature** pentru POC. Specificațiile canonice ([aprobări](../dev-prism-ai-specs/09_CHAT_AND_ACTIONS.md#approval-model), [Git și preview](../dev-prism-ai-specs/10_AGENT_ORCHESTRATION.md), [invariante](../dev-prism-ai-specs/00_START_HERE.md#mandatory-invariants)) rămân punctul de referință. În particular, vezi [decizia de publicare](03-arhitectura-si-decizii.md#decizii-de-produs-si-implementare): `Execute` și aprobarea unui diff care nu există încă sunt două lucruri distincte în contractul actual.
+Documentul anterior [direcție de produs și idei de UX](../product-direction-and-ux.md) rămâne context istoric pentru abordarea centrată pe chat. Acest pachet propune separarea **Ask Prism** / **New feature** pentru POC. Specificațiile canonice ([aprobări](../dev-prism-ai-specs/09_CHAT_AND_ACTIONS.md#approval-model), [Git și preview](../dev-prism-ai-specs/10_AGENT_ORCHESTRATION.md), [invariante](../dev-prism-ai-specs/00_START_HERE.md#mandatory-invariants)) rămân punctul de referință. În particular, vezi [decizia de publicare](03-arhitectura-si-decizii.md#decizii-de-produs-și-implementare): `Execute` și aprobarea unui diff care nu există încă sunt două lucruri distincte în contractul actual.

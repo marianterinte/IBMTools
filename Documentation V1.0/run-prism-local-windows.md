@@ -13,7 +13,7 @@ Remove-Item Env:NODE_TLS_REJECT_UNAUTHORIZED -ErrorAction SilentlyContinue
 & .\.local\Start-NeonPreview-AutoUpgrade.ps1 -RestartPreview
 ```
 
-Lansatorul folosește credențialul Neon deja salvat și protejat pe acest cont Windows. Pornește pachetul din `.local\publish-startup-migrations`, iar dacă portul 5081 este ocupat, repornește doar instanța Prism pe care o recunoaște. Nu copia parola Neon în comenzi și nu publica fișierele din `.local`. Dacă lansatorul sau credențialul lipsesc pe alt PC, configurează întâi accesul privat la baza dedicată, conform [instrucțiunilor proiectului](../README.md#build-and-run-on-windows).
+Lansatorul folosește credențialul Neon deja salvat și protejat pe acest cont Windows. Pornește pachetul din `.local\publish-startup-migrations`, iar dacă portul 5081 este ocupat, repornește doar instanța Prism pe care o recunoaște. Nu copia parola Neon în comenzi și nu publica fișierele din `.local`. Dacă lansatorul sau credențialul lipsesc pe alt PC, configurează întâi accesul privat la baza dedicată, conform [instrucțiunilor proiectului](README.md#build-and-run-on-windows).
 
 După câteva secunde, verifică API-ul și deschide aplicația:
 

@@ -1,0 +1,54 @@
+# Arhitectură, date și API
+
+## Cum este construit
+
+```text
+Browser: React + TypeScript / React Router / TanStack Query
+                   │ HTTPS, aceeași origine
+                   ▼
+ASP.NET Core Minimal API (.NET 10) + fișiere statice SPA
+      ├─ EF Core / Npgsql → PostgreSQL
+      ├─ adaptoare → GitHub, Azure DevOps, Figma, Penpot, IBM
+      └─ worker Delivery și preview → Git + Podman rootless (profil dedicat)
+```
+
+[`web/src`](../web/src) conține rutele, componentele, starea server prin TanStack Query și cereri HTTP directe sau în modulele `*Api.ts`. Preferințele de navigare și draftul wizardului pot sta în browser; datele durabile și credențialele furnizorilor nu sunt păstrate acolo ca sursă de adevăr. [`DevPrism.Api`](../src/DevPrism.Api) compune endpointurile, validarea, integrările și operațiile de livrare; [`DevPrism.Infrastructure/Persistence`](../src/DevPrism.Infrastructure/Persistence) deține modelul EF și migrările. Nu există servicii separate Domain/Application, coadă externă, SignalR sau motor de graf.
+
+`FeatureWizardWorker` deservește un singur profil configurat și procesează câte un job aprobat; stările și dovezile sunt durabile. `SyncRunRecovery` marchează încercările de sync rămase `Queued`/`Running` ca `Interrupted` la pornire. Nu există worker de import generic; pagina Sync citește jurnalul. Interfața recitește starea prin HTTP, iar citirile GitHub periodice sunt legate de ecranele active.
+
+## Persistența în PostgreSQL
+
+| Tabele | Rol |
+|---|---|
+| `projects`, `connections`, `mcp_profiles`, `project_trackers` | Proiecte și setări de livrare, selecții de surse, profiluri globale/override Figma și Azure, cel mult un tracker activ per proiect. `connections` păstrează selecții și metadate, nu secrete brute. |
+| `features`, `feature_board_links` | Registru Feature/User Story cu cheie unică în proiect; identitatea unui card este unică în sursa salvată. Asocierea e o observație, nu o copie a boardului. |
+| `decision_versions` | Conținut versionat, cu cel mult un draft și cel mult o versiune aprobată pentru aceeași cheie pe proiect. Aprobarea actualizează starea versiunii anterioare, nu textul ei. |
+| `project_chat_sessions`, `project_chat_turns`, `chat_plan_receipts` | Transcriptul salvat și compatibilitate cu aprobările istorice. Prezența unui receipt vechi nu reactivează rutele de execuție din chat. |
+| `feature_delivery_plans` | Drafturi și cel mult o livrare asociată per feature; snapshot, plan aprobat, dovezi și confirmări ale publicării (`jsonb`). Briefurile manuale folosesc același tabel; la replanificare rezultatul precedent poate fi păstrat ca `Superseded`. |
+| `sync_runs` | Jurnal local și recuperarea încercărilor întrerupte. |
+
+Referințele compuse din schema EF păstrează legăturile în același proiect. Reviziile sunt reverificate înainte de operațiile care depind de o setare, sursă sau aprobare. Vezi [DevPrismDbContext.cs](../src/DevPrism.Infrastructure/Persistence/DevPrismDbContext.cs) și [migrările EF](../src/DevPrism.Infrastructure/Persistence/Migrations).
+
+## Limita de acces
+
+Kestrel ascultă pe loopback HTTPS la `localhost:5081`. Serverul verifică peer-ul local, Host, Origin și Fetch Metadata; pentru API/media, metodele altele decât GET/HEAD cer originea exactă `https://localhost:5081`. Există o excepție îngustă pentru readiness prin Vite. Un client local nativ poate face GET/HEAD fără `Origin`. Aceasta este o limită pentru un PC de încredere, nu o izolare între utilizatori sau procese ale sistemului. Nu folosi aplicația drept serviciu expus în rețea. Endpointurile de proiect verifică identitatea operatorului local și apartenența resursei; autorizarea de furnizor se verifică separat. Rutele API nemapate nu primesc fallback-ul SPA.
+
+## Rute HTTP principale
+
+Runtime: [OpenAPI v1](https://localhost:5081/api/openapi/v1.json). În tabel, `P` = `/api/v1/projects/{projectId}`, `F` = `P/features/{featureId}`. Identificatorii proiectului și ai feature-ului sunt UUID-uri.
+
+| Zonă | Rute |
+|---|---|
+| Sistem și proiecte | `GET /api/v1/health`; `GET, POST /api/v1/projects`; `GET P`; `PUT P/delivery-settings` |
+| Registru și decizii | `GET, POST P/features`; `GET, DELETE F`; `GET, POST F/decisions`; `POST F/decisions/{versionId}/approve` |
+| Surse, tracker, asocieri | `GET, POST P/source-selections`; `DELETE P/source-selections/{selectionId}`; `GET, PUT P/tracker`; `POST P/tracker/{version}/board/read`; `GET P/tracker/{version}/board/revision`; `POST P/board-links`; `GET F/board-links`; `DELETE F/board-links/{linkId}` |
+| Istoric Sync | `GET P/sync-runs`; `GET P/sync-runs/{runId}` |
+| Integrări | Grupurile `/api/v1/mcp`, `P/mcp`, `/api/v1/figma/rest/token`, `P/figma/rest/sources/{selectionId}/read`, `P/penpot-local`; callback-urile OAuth Figma și GitHub sunt la `/oauth/mcp/{provider}`, în afara OpenAPI. |
+| Chat și AI | `/api/v1/ai/profiles`; `POST P/chat/messages`; `GET, POST P/chat/sessions`; `GET, DELETE P/chat/sessions/{sessionId}`; `POST P/chat/sessions/{sessionId}/messages`; `POST P/chat/evidence/check`. Vechiul `GET …/plans/{version}/publish-design` citește un brief acceptat anterior; POST-ul vechi nu este mapat. |
+| Brief și plan | `POST P/feature-briefs`; `GET, POST F/brief-publication`; `GET P/feature-plans/availability`; `POST P/feature-plans/check`; `POST P/feature-plans`; `POST F/implementation-plan`; `POST P/feature-plans/{planId}/execute` |
+| Delivery | `GET F/delivery`; `POST F/delivery/{resume,review,publish,merge}`; `GET F/delivery/design`; `POST F/delivery/design/read` (`preview=true` pentru imagine); `POST F/delivery/{issue,pull,board}/read`; `POST P/features/open-pulls/read` |
+| Operații locale | `GET P/app-preview`; `POST P/app-preview/{podman/start,start,stop,restart}`; `GET, POST P/demo-reset` |
+
+`201` marchează crearea, `202` o operație acceptată (nu finalizată), `204` ștergerea/resetul confirmat. `400` indică input sau confirmare invalidă, `403` respingerea limitei locale, `404` o resursă absentă ori din alt proiect, `409` un conflict de stare/revizie sau o condiție neîndeplinită, `503` indisponibilitate. Multe erori individuale de furnizor sunt coduri de stare din payload, nu echivalentul unui `404` la nivel de rută. Pentru contractul exact urmărește handlerul și OpenAPI.
+
+**Puncte de intrare:** [ProjectWorkspace.tsx](../web/src/ProjectWorkspace.tsx), [Program.cs](../src/DevPrism.Api/Program.cs), [LocalWorkspace.cs](../src/DevPrism.Api/Local/LocalWorkspace.cs), [SyncRunRecovery.cs](../src/DevPrism.Api/Sync/SyncRunRecovery.cs), [FeatureWizardWorker.cs](../src/DevPrism.Api/Ai/FeatureWizardWorker.cs).
