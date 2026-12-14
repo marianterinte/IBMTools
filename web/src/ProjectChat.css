@@ -1,6 +1,4 @@
 /* Spec: 03_UI_UX_SPEC. Distinct turns, a compact composer and an accessible waiting state. */
-.chat-page-intro .hero { min-height: 116px; padding-block: 16px; }
-.chat-page-intro .intro-description { padding-top: 5px; }
 
 .chat-thread {
   --chat-user-surface: #392759;
@@ -145,7 +143,6 @@
 .chat-delivery-next { justify-self: start; }
 
 @media (max-width: 640px) {
-  .chat-page-intro .hero { min-height: 100px; }
   .chat-messages { gap: 20px; }
   .chat-user-message { max-width: 94%; }
   .chat-assistant:not(.chat-assistant-waiting) { width: 97%; }

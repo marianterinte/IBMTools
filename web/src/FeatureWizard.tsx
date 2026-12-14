@@ -131,6 +131,10 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
         <div className="wizard-identity"><span className="icon-tile"><Icon name="prism" /></span>
           <div><strong>{projectName}</strong><small>Feature delivery wizard</small></div>
         </div>
+        <div className="topbar-heading">
+          <h1>{briefId ? 'Implement feature' : 'New feature'}</h1>
+          <p className="eyebrow">Features / Delivery</p>
+        </div>
         <div className="wizard-bar-actions"><ThemeToggle />
           {pending ? <button className="button button-secondary" type="button" disabled><Icon name="close" /> Exit wizard</button>
             : <Link className="button button-secondary" to={backLink}><Icon name="close" /> Exit wizard</Link>}
@@ -138,9 +142,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
       </div>
     </header>
     <main className="wizard-main">
-      <div className="wizard-width wizard-hero">
-        <p className="eyebrow">Features / Delivery</p>
-        <h1>{briefId ? 'Implement feature' : 'New feature'}</h1>
+      <div className="wizard-width wizard-intro">
         <p>{boardCard ? 'Review the local feature and link it to this card.' : 'Save a local record, or plan and test an implementation before publishing.'}</p>
         {enabled ? <ol className="wizard-path" aria-label="Delivery steps">
           {[[briefId ? 'Use brief' : 'Describe', 'Define the outcome'], ['Review plan', 'Confirm scope and target'], ['Delivery', 'Review code and publish']].map(([title, detail], index) =>
@@ -158,7 +160,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
           <div className="button-row">
             {provision === 'DeliverySettings' ? <Link className="button button-primary" to={`/projects/${projectId}/delivery`}>Delivery settings</Link> : null}
             {provision === 'TrackerSettings' ? <Link className="button button-primary" to={`${home}?view=tracker`}>Tracker settings</Link> : null}
-            {provision === 'AiSettings' ? <Link className="button button-primary" to="/settings/ai">AI settings</Link> : null}
+            {provision === 'AiSettings' ? <Link className="button button-primary" to={`/projects/${projectId}/connections?settings=1&tab=ai`}>AI settings</Link> : null}
             <button type="button" className="button button-secondary" disabled={available.isFetching} onClick={() => void available.refetch()}>Check again</button>
           </div>
         </section>

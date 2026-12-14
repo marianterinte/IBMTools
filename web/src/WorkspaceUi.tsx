@@ -1,5 +1,11 @@
-import { useId, useLayoutEffect, useRef, type FormEvent, type ReactNode } from 'react'
-import { Link, NavLink, useNavigate } from 'react-router'
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { Link, NavLink, useMatch, useNavigate } from 'react-router'
+import { useFigmaRestToken } from './figmaRestApi'
+import { githubCardStatus, useGitHubStatus } from './githubProjectsApi'
+import { isMcpConnected, useFigmaDesktopCheckState, useFigmaFrameEvidence, useMcpProfiles } from './mcpConnectionStatus'
+import { McpProviderIcon, type McpCardId } from './McpProviderIcon'
+import { penpotCardStatus, usePenpotStatus } from './penpotLocalApi'
 import { ThemeToggle } from './ThemeToggle'
 
 const icons = {
@@ -37,12 +43,13 @@ export function Icon({ name }: { name: IconName }) {
 export type ProjectOption = { id: string; slug: string; name: string }
 export type WorkspaceHealth = { label: string; tone: 'good' | 'warning' | 'neutral'; checking: boolean; refresh: () => void }
 
+const WorkspaceHeading = createContext<HTMLDivElement | null>(null)
+
 const sections = [
   ['features', 'Features', 'layers'],
   ['preview', 'App preview', 'play'],
   ['chat', 'Ask Prism', 'chat'],
   ['delivery', 'Delivery settings', 'boards'],
-  ['connections', 'Connections', 'plug'],
   ['sync', 'Sync history', 'history'],
 ] as const
 
@@ -51,6 +58,10 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
   health: WorkspaceHealth; projects?: ProjectOption[]; project?: ProjectOption; projectsLoading?: boolean; children: ReactNode
 }) {
   const navigate = useNavigate()
+  const [heading, setHeading] = useState<HTMLDivElement | null>(null)
+  const globalConnectivity = useMatch('/settings/mcp')
+  // Keep Connectivity active in both scopes; enter the current project's view when coming from elsewhere.
+  const connectivity = project && !globalConnectivity ? `/projects/${project.id}/connections?settings=1` : '/settings/mcp'
   const options = project && !projects.some((option) => option.id === project.id) ? [project, ...projects] : projects
   return (
     <div className="workspace-shell">
@@ -78,8 +89,10 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
           {project ? sections.map(([section, label, icon]) => (
             <NavLink key={section} to={`/projects/${project.id}/${section}`}><Icon name={icon} />{label}</NavLink>
           )) : null}
-          <NavLink to="/settings/mcp"><Icon name="plug" /> MCP settings</NavLink>
-          <NavLink to="/settings/ai"><Icon name="prism" /> AI settings</NavLink>
+          <NavLink to={connectivity} end><Icon name="plug" /> Connectivity</NavLink>
+          {health.tone === 'good' && window.location.origin === 'https://localhost:5081'
+            ? <ConnectedProviders to={connectivity} projectId={globalConnectivity ? undefined : project?.id}
+              figmaProjectId={project?.id ?? (globalConnectivity ? projects[0]?.id : undefined)} /> : null}
         </nav>
         <div className="sidebar-footer"><span className="marker" aria-hidden="true" /> <span>Local workspace<small>Single operator</small></span></div>
       </aside>
@@ -89,43 +102,72 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
             <span className="icon-tile"><Icon name={project ? 'layers' : 'grid'} /></span>
             <div><strong>{project?.name ?? 'Local workspace'}</strong><small>{project?.slug ?? 'DEV PRISM AI'}</small></div>
           </div>
+          <div className="topbar-heading" ref={setHeading} />
           <div className="topbar-status">
-            {project ? <Link className="source-short" to={`/projects/${project.id}/connections`} aria-label="View Azure DevOps and Figma availability"><Icon name="plug" /><span>Sources</span></Link> : null}
             <ThemeToggle />
             <span role="status"><Badge tone={health.tone}>{health.label}</Badge></span>
             <button className="icon-button" type="button" aria-label="Check database status" title="Check database status" disabled={health.checking} onClick={health.refresh}><Icon name="refresh" /></button>
           </div>
         </header>
-        <main id="workspace-main" tabIndex={-1} className="workspace-main">{children}</main>
+        <main id="workspace-main" tabIndex={-1} className="workspace-main">
+          <WorkspaceHeading.Provider value={heading}>{children}</WorkspaceHeading.Provider>
+        </main>
       </div>
     </div>
   )
+}
+
+/** Links to the verified method, using the same scoped status as the provider cards. */
+function ConnectedProviders({ to, projectId, figmaProjectId }: { to: string; projectId?: string; figmaProjectId?: string }) {
+  const profiles = useMcpProfiles(projectId)
+  const github = useGitHubStatus()
+  const penpot = usePenpotStatus()
+  const figmaToken = useFigmaRestToken()
+  const desktop = useFigmaDesktopCheckState()
+  const figmaVersion = figmaToken.isSuccess && figmaToken.data.configured && !figmaToken.data.unreadable ? figmaToken.data.version : undefined
+  const frames = useFigmaFrameEvidence(figmaProjectId, figmaVersion)
+  const scoped = profiles.isSuccess ? profiles.data : []
+  const figma = figmaVersion && frames.data?.length ? 'figma-rest'
+    : isMcpConnected(scoped.find(profile => profile.provider === 'Figma')) ? 'figma-mcp'
+      : desktop?.status === 'success' && desktop.data?.status === 'Connected' ? 'figma-desktop' : undefined
+  const tools: { id: McpCardId; name: string; provider: string; connected: boolean }[] = [
+    { id: 'GitHubProjects', name: 'GitHub', provider: 'github', connected: githubCardStatus(github).tone === 'good' },
+    { id: 'PenpotLocal', name: 'Penpot', provider: 'penpot', connected: penpotCardStatus(penpot).tone === 'good' },
+    { id: 'Figma', name: 'Figma', provider: figma ?? 'figma', connected: Boolean(figma) },
+    { id: 'AzureDevOpsBoards', name: 'Azure DevOps', provider: 'azure', connected: isMcpConnected(scoped.find(profile => profile.provider === 'AzureDevOpsBoards')) },
+  ]
+  const connected = tools.filter(tool => tool.connected)
+  if (!connected.length) return null
+  return <ul className="connected-providers" aria-label="Connected providers">
+    {connected.map(tool => <li key={tool.id}>
+      <Link to={`${to}${to.includes('?') ? '&' : '?'}provider=${tool.provider}`}>
+        <McpProviderIcon provider={tool.id} />
+        <span>{tool.name}</span><span className="connection-led" aria-hidden="true" />
+        <span className="visually-hidden"> (connected)</span>
+      </Link>
+    </li>)}
+  </ul>
 }
 
 export function WorkspaceColumns({ children, context }: { children: ReactNode; context: ReactNode }) {
   return <div className="workspace-columns"><div className="workspace-content">{children}</div><aside className="context-rail" aria-label="Workspace context">{context}</aside></div>
 }
 
-export function PageIntro({ eyebrow, title, accent, description, action, hero }: {
-  eyebrow: string; title: string; accent?: string; description: string; action?: ReactNode; hero?: boolean
+/** Places the route heading in the top bar and keeps contextual actions in the page. */
+export function PageIntro({ eyebrow, title, accent, description, action }: {
+  eyebrow: string; title: string; accent?: string; description?: string; action?: ReactNode
 }) {
-  return (
-    <header className={hero ? 'page-intro hero' : 'page-intro'}>
-      <div className="intro-copy">
-        <p className="eyebrow">{eyebrow}</p>
-        <h1>{title}{accent ? <> <span>{accent}</span></> : null}</h1>
-        <p className="intro-description">{description}</p>
-      </div>
-      {action ? <div className="intro-action">{action}</div> : null}
-      {hero ? <svg className="hero-art" viewBox="0 0 320 230" aria-hidden="true" fill="none">
-        <defs><linearGradient id="prism-line" x1="25" y1="215" x2="245" y2="20" gradientUnits="userSpaceOnUse"><stop stopColor="#574781" stopOpacity=".12"/><stop offset="1" stopColor="#aa82ff" stopOpacity=".75"/></linearGradient></defs>
-        <path stroke="url(#prism-line)" d="M4 182 166 89l151 87M4 204l162-93 151 87M53 218l113-65 113 65m-177 0 64-37 64 37M53 158l102 59m-55-86 148 86m-49-109L60 189m188-54-143 83m192-54-94 54M102 68l64-37 64 37v74l-64 37-64-37V68ZM102 68l64 37 64-37m-64 37v74m-32-130 64 37v75m-32-56 64 37m-128 0 64-37"/>
-        <path fill="#8860ef" fillOpacity=".12" d="m102 68 64 37v74l-64-37Z"/>
-        <path fill="#bb9cff" fillOpacity=".13" d="m166 31 64 37-64 37-64-37Z"/>
-        <circle cx="230" cy="68" r="3" fill="#be9dff"/><circle cx="102" cy="142" r="2.5" fill="#9677ff"/><circle cx="166" cy="105" r="3" fill="#be9dff"/>
-      </svg> : null}
-    </header>
-  )
+  const heading = useContext(WorkspaceHeading)
+  return <>
+    {heading ? createPortal(<>
+      <h1>{title}{accent ? <> <span>{accent}</span></> : null}</h1>
+      <p className="eyebrow">{eyebrow}</p>
+    </>, heading) : null}
+    {description || action ? <div className="page-tools">
+      {description ? <p>{description}</p> : null}
+      {action}
+    </div> : null}
+  </>
 }
 
 /** A mounted form opens modally and uses the browser's focus and background isolation. */
@@ -199,7 +241,7 @@ export function SourceContext({ connectionPath }: { connectionPath?: string }) {
         </div>)}
       </div>
       <p>Check the connection and individual source links manually. Saving a link does not import content.</p>
-      <Link className="text-link" to={connectionPath ?? '/settings/mcp'}>{connectionPath ? 'View connections' : 'MCP settings'} <Icon name="arrow" /></Link>
+      <Link className="text-link" to={connectionPath ?? '/settings/mcp'}>Open Connectivity <Icon name="arrow" /></Link>
     </ContextCard>
   )
 }

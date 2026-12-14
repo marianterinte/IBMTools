@@ -102,7 +102,7 @@ function FeatureListView({ projectId, page, api, showBoard }: {
   const countLabel = count === 1 ? 'item on this page' : 'items on this page'
   return (
     <>
-      <PageIntro eyebrow="Project / Features" title="Features" description="Manage Prism work items independently of your remote tracker." hero
+      <PageIntro eyebrow="Project / Features" title="Features" description="Manage Prism work items independently of your remote tracker."
         action={<div className="button-row"><DeliveryWizardLink page={page} />
         {showBoard ? <Link className="button button-secondary" to={page}>Back to tracker</Link> : null}
         <Link className="button button-secondary" to={`${page}?view=tracker`}><Icon name="plug" /> Tracker settings</Link></div>} />

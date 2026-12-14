@@ -53,16 +53,9 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
         <ProjectPicker projects={projects} activeId={active?.id} />
       </WorkspaceFrame>} />
       <Route path="/settings/mcp" element={<WorkspaceFrame {...frame} project={active}>
-        <PageIntro eyebrow="Settings / Integrations" title="MCP" accent="connections" description="Manage global defaults and sign-ins. Opening settings does not change your active project." hero />
-        <SettingsScope project={active} />
-        <WorkspaceColumns context={<ContextCard title="Global sau pe proiect?" icon="info">
-          <p><strong>GitHub Projects și Penpot:</strong> fiecare folosește un singur cont conectat pe acest PC. Un proiect nu înlocuiește contul; își salvează separat linkurile către boarduri sau fișiere.</p>
-          <p><strong>Figma Remote MCP și Azure DevOps:</strong> setările globale sunt implicite. Un profil salvat în This project are prioritate doar acolo. Revenirea la setările moștenite nu modifică profilul global.</p>
-        </ContextCard>}>
-          <McpProfilesPanel projects={active ? [active] : frame.projects} projectsLoading={frame.projectsLoading} />
-        </WorkspaceColumns>
+        <ConnectivityPage project={active} projects={frame.projects} projectsLoading={frame.projectsLoading} />
       </WorkspaceFrame>} />
-      <Route path="/settings/ai" element={<WorkspaceFrame {...frame} project={active}><SettingsScope project={active} ai /><AiSettings /></WorkspaceFrame>} />
+      <Route path="/settings/ai" element={<Navigate to="/settings/mcp?tab=ai" replace />} />
       <Route path="/projects/:projectId/features/new" element={<ProjectView frame={frame} wizard />} />
       <Route path="/projects/:projectId/features/:featureId" element={<ProjectView frame={frame} />} />
       <Route path="/projects/:projectId/:section?" element={<ProjectView frame={frame} />} />
@@ -74,14 +67,54 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
   </>
 }
 
-/** Keeps global settings separate from project overrides without dropping the working project. */
-function SettingsScope({ project, scoped = false, ai = false }: { project?: ProjectOption; scoped?: boolean; ai?: boolean }) {
-  return <nav className="explorer-views" aria-label="Settings scope">
-    {ai ? <span><strong>This PC</strong> · AI settings apply across projects</span> : <>
-      <Link className={`button ${scoped ? 'button-secondary' : 'button-primary'}`} to="/settings/mcp" aria-current={scoped ? undefined : 'page'}>Global</Link>
-      {project ? <Link className={`button ${scoped ? 'button-primary' : 'button-secondary'}`} to={`/projects/${project.id}/connections?settings=1`} aria-current={scoped ? 'page' : undefined}>This project</Link> : null}
+/** Keeps the settings tabs linkable while leaving the MCP scope and PC-wide AI profiles independent. */
+function ConnectivityPage({ project, projects, projectsLoading, scoped = false }: {
+  project?: ProjectOption; projects?: ProjectOption[]; projectsLoading?: boolean; scoped?: boolean
+}) {
+  const location = useLocation()
+  const params = new URLSearchParams(location.search)
+  const ai = params.get('tab') === 'ai'
+  const settingsPath = scoped && project ? `/projects/${project.id}/connections` : '/settings/mcp'
+  const mcpQuery = scoped ? '?settings=1' : ''
+  const aiQuery = scoped ? '?settings=1&tab=ai' : '?tab=ai'
+  const back = project ? projectReturn(project.id) : undefined
+  return <>
+    <PageIntro eyebrow={ai ? 'Connectivity / Providers' : 'Workspace / Integrations'} title={ai ? 'AI settings' : 'Connectivity'} />
+    <div className="connectivity-toolbar">
+      <nav className="connectivity-tabs" aria-label="Connectivity tabs">
+        <Link to={settingsPath + mcpQuery} aria-current={ai ? undefined : 'page'}>MCP</Link>
+        <Link to={settingsPath + aiQuery} aria-current={ai ? 'page' : undefined}>AI settings</Link>
+      </nav>
+      {back && back.split('?')[0] !== settingsPath ? <Link className="button button-secondary" to={back}><Icon name="back" /> Back to project</Link> : null}
+    </div>
+    {ai ? <>
+      <p className="connectivity-scope-note"><strong>This PC</strong> · AI settings apply across projects</p>
+      <AiSettings />
+    </> : <>
+      <SettingsScope project={project} scoped={scoped} provider={params.get('provider')} />
+    <WorkspaceColumns context={scoped && project ? <ContextCard title="Ce se aplică acestui proiect?" icon="info">
+      <p>Linkurile sunt ale acestui proiect. Conturile GitHub Projects și Penpot sunt comune pe acest PC; deconectarea lor afectează toate proiectele, dar nu șterge linkurile.</p>
+      <p>Un profil Figma Remote MCP sau Azure DevOps salvat aici are prioritate doar pentru acest proiect, fără să suprascrie setările globale.</p>
+      <p>Conectarea contului nu confirmă accesul la fiecare fișier sau board. Pentru a folosi un board drept tracker, salvează linkul aici și activează-l în Features.</p>
+      <div className="button-row"><Link className="text-link" to={`/projects/${project.id}/features?view=tracker`}>Set active tracker <Icon name="arrow" /></Link></div>
+    </ContextCard> : <ContextCard title="Global sau pe proiect?" icon="info">
+      <p><strong>GitHub Projects și Penpot:</strong> fiecare folosește un singur cont conectat pe acest PC. Un proiect nu înlocuiește contul; își salvează separat linkurile către boarduri sau fișiere.</p>
+      <p><strong>Figma Remote MCP și Azure DevOps:</strong> setările globale sunt implicite. Un profil salvat în This project are prioritate doar acolo. Revenirea la setările moștenite nu modifică profilul global.</p>
+    </ContextCard>}>
+        <McpProfilesPanel key={`${scoped ? project?.id : 'global'}:${location.key}`} projectId={scoped ? project?.id : undefined}
+          projects={scoped ? undefined : project ? [project] : projects} projectsLoading={projectsLoading} />
+      </WorkspaceColumns>
     </>}
-    {project && (!scoped || projectReturn(project.id).split('?')[0] !== `/projects/${project.id}/connections`) ? <Link className="button button-secondary" to={projectReturn(project.id)}><Icon name="back" /> Back to project</Link> : null}
+  </>
+}
+
+/** Switches the MCP scope without carrying callback or authorization results to another scope. */
+function SettingsScope({ project, scoped, provider }: { project?: ProjectOption; scoped: boolean; provider: string | null }) {
+  const suffix = provider && ['azure', 'figma', 'figma-rest', 'figma-desktop', 'figma-mcp', 'github', 'penpot'].includes(provider)
+    ? `provider=${encodeURIComponent(provider)}` : ''
+  return <nav className="explorer-views" aria-label="MCP scope">
+    <Link className={`button ${scoped ? 'button-secondary' : 'button-primary'}`} to={`/settings/mcp${suffix ? `?${suffix}` : ''}`} aria-current={scoped ? undefined : 'page'}>Global</Link>
+    {project ? <Link className={`button ${scoped ? 'button-primary' : 'button-secondary'}`} to={`/projects/${project.id}/connections?settings=1${suffix ? `&${suffix}` : ''}`} aria-current={scoped ? 'page' : undefined}>This project</Link> : null}
   </nav>
 }
 
@@ -108,7 +141,7 @@ function ProjectPicker({ projects, activeId }: { projects: { data?: ProjectList;
 
   return (
     <>
-      <PageIntro eyebrow="Workspace / Projects" title="Project" accent="workspace" description="Organize work by feature, record decisions, and see which sources are available." hero
+      <PageIntro eyebrow="Workspace / Projects" title="Project" accent="workspace"
         action={projects.isSuccess ? <button type="button" className="button button-primary" aria-haspopup="dialog" onClick={(event) => {
           event.currentTarget.focus()
           create.reset()
@@ -171,23 +204,12 @@ function ProjectView({ frame, wizard }: { frame: { health: WorkspaceHealth; proj
       {current === 'preview' ? <AppPreview key={project.data.id} projectId={project.data.id} /> : null}
       {current === 'delivery' ? <ProjectDelivery key={project.data.id} project={project.data} /> : null}
       {current === 'sync' ? <>
-        <PageIntro eyebrow="Project / Activity" title="Sync" accent="history" description="Review synchronization attempts recorded for this project." />
+        <PageIntro eyebrow="Project / Activity" title="Sync" accent="history" />
         <WorkspaceColumns context={<><SourceContext connectionPath={`${base}/connections`} /><ContextCard title="About this history" icon="history"><p>This view reads the local attempt journal. Opening it does not start a provider operation.</p></ContextCard></>}>
           <section className="panel" aria-labelledby="sync-attempts-title"><div className="panel-heading"><span className="icon-tile"><Icon name="history" /></span><div><h2 id="sync-attempts-title">Synchronization attempts</h2><p>Run status and timestamps, from the local database.</p></div></div><SyncHistory projectId={project.data.id} /></section>
         </WorkspaceColumns>
       </> : null}
-      {current === 'connections' ? <>
-        <PageIntro eyebrow="Project / Sources" title="MCP" accent="connections" description="Select a provider to manage its connection or see this project’s saved source links." />
-        <SettingsScope project={project.data} scoped />
-        <WorkspaceColumns context={<ContextCard title="Ce se aplică acestui proiect?" icon="info">
-          <p>Linkurile sunt ale acestui proiect. Conturile GitHub Projects și Penpot sunt comune pe acest PC; deconectarea lor afectează toate proiectele, dar nu șterge linkurile.</p>
-          <p>Un profil Figma Remote MCP sau Azure DevOps salvat aici are prioritate doar pentru acest proiect, fără să suprascrie setările globale.</p>
-          <p>Conectarea contului nu confirmă accesul la fiecare fișier sau board. Pentru a folosi un board drept tracker, salvează linkul aici și activează-l în Features.</p>
-          <div className="button-row"><Link className="text-link" to={`${base}/features?view=tracker`}>Set active tracker <Icon name="arrow" /></Link></div>
-        </ContextCard>}>
-          <McpProfilesPanel key={project.data.id} projectId={project.data.id} />
-        </WorkspaceColumns>
-      </> : null}
+      {current === 'connections' ? <ConnectivityPage project={project.data} scoped /> : null}
       {!['features', 'preview', 'chat', 'delivery', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}
     </WorkspaceFrame>
   )

@@ -1,5 +1,7 @@
 # Local AI profiles and Project chat
 
+Open [**Connectivity → AI settings**](https://localhost:5081/settings/mcp?tab=ai). The AI profiles apply to this PC across all projects, even when the tab is opened from inside a project. The old `/settings/ai` link still opens this tab.
+
 **AI settings** accepts the general IBM Consulting Advantage (ICA) key and one Coding Agents registration, independently. Set the Coding Agents client to the exact portal registration (for example Cline or OpenCode). Enter secrets in the local HTTPS app only. Saving a key does not authenticate it with IBM. Neither profile uses IBM Cloud IAM. Windows current-user DPAPI protects separate atomic files under `%LOCALAPPDATA%/DevPrismAi` with profile-specific entropy. The API returns key presence and non-secret metadata, never the key. To replace a saved key, click **Edit key**, enter the new value in the empty password field and select **Save profile**. **Cancel key edit** discards the replacement; you can edit model settings without opening the key field. Switching clients requires a key issued for the new client. Removal is local only; revoke at IBM separately.
 
 **Model ID:** ICA and every Coding Agents client use the same built-in dropdown. Each profile stores its exact selection independently. An ID outside the built-in list stays available as **previously saved** for its original profile and client. The Model ID is optional except for OpenCode. Click **Save profile** to keep the selection; changing only the model for the saved client does not require re-entering its key.

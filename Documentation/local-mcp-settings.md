@@ -1,6 +1,8 @@
-# MCP settings in DEV PRISM AI
+# Connectivity in DEV PRISM AI
 
-The app is a Streamable HTTP MCP client for Azure DevOps Boards, Figma Remote, and a separate read-only GitHub Projects preview. Open [MCP settings](https://localhost:5081/settings/mcp) for global setup, or **Connections** inside a project to manage source links and any supported profile override. Select a card to open its details below the grid. The **Figma** card has **Figma Remote** and **Figma Desktop** tabs, and reflects the active tab's status. No provider writes or imports are enabled.
+Use **Connectivity** in the workspace sidebar for all providers. In the **MCP** tab, choose [**Global**](https://localhost:5081/settings/mcp) for shared sign-ins and default profiles, or **This project** to manage the active project's source links and any supported profile override. Select a provider card to open its details. The **Figma** card has **Figma Remote** and **Figma Desktop** tabs and reflects the method selected there. The former global and project connection URLs still open the corresponding scope. The second tab, [**AI settings**](https://localhost:5081/settings/mcp?tab=ai), manages PC-wide AI profiles.
+
+The sidebar adds a shortcut with a green dot when a provider reports a verified connection. The shortcut opens the provider's details (and the verified Figma method). A saved credential alone is not a connection; the dot does not guarantee access to any particular board or file.
 
 | Provider | MCP server URL | Resource link saved in the project |
 |---|---|---|
@@ -21,7 +23,7 @@ A project can select another approved Azure DevOps organization or disable its p
 ## Check Figma Desktop on this PC
 
 1. On the same PC running DEV PRISM AI, open a design in Figma Desktop and enable the MCP server in Dev Mode. See the [Figma Desktop setup guide](https://developers.figma.com/docs/figma-mcp-server/local-server-installation/).
-2. In **MCP settings → Figma → Figma Desktop**, select **Check Desktop connection**. The backend initializes MCP at the fixed address `http://127.0.0.1:3845/mcp` and looks for the Figma design tool in the tool list. It sends no OAuth credentials and does not invoke any tools. No callback or OAuth client registration is needed for this check.
+2. In **Connectivity → Figma → Figma Desktop**, select **Check Desktop connection**. The backend initializes MCP at the fixed address `http://127.0.0.1:3845/mcp` and looks for the Figma design tool in the tool list. It sends no OAuth credentials and does not invoke any tools. No callback or OAuth client registration is needed for this check.
 3. **Connected to Figma Desktop** is the result of the last manual check, not a persistent session or confirmation of access to any frame. The check does not store a profile, change global or project overrides, read any design, or satisfy the remote Figma release gate. Project **Check source** still uses the remote profile.
 
 ## Figma Remote → Personal access token (REST)

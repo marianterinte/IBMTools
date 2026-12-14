@@ -70,12 +70,12 @@ async function chatRequest<T>(path: string, options?: RequestInit): Promise<T> {
 /** The full-page chat uses the same sessions and permissions as the corner launcher. */
 export function ProjectChat({ projectId }: { projectId: string }) {
   return <>
-    <div className="chat-page-intro"><PageIntro eyebrow="Project / Chat" title="Ask" accent="Prism" description="Ask about your project and explore the sources behind an answer." hero /></div>
+    <PageIntro eyebrow="Project / Chat" title="Ask" accent="Prism" />
     <Conversation key={projectId} projectId={projectId} fullPage scope={<><AskPrismSearch projectId={projectId} /><ContextCard title="Project scope" icon="info">
       <p>Ask Prism răspunde din registrul proiectului. Cu verificarea activată, poate consulta și codul, istoricul Git și boardul GitHub Projects. Crearea de lucrări rămâne în New feature.</p>
       <p>Conversations are stored in the workspace database. Do not enter secrets.</p>
       <p><Link to={`/projects/${projectId}/features`} className="text-link">Browse features <Icon name="arrow" /></Link></p>
-      <Link to="/settings/ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab) <Icon name="arrow" /></Link>
+      <Link to="/settings/mcp?tab=ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab) <Icon name="arrow" /></Link>
     </ContextCard></>} />
   </>
 }
@@ -172,7 +172,7 @@ function Conversation({ projectId, fullPage = false, scope }: { projectId: strin
         <Badge tone={checkingAi ? 'neutral' : !ibmModel ? 'warning' : enabled ? 'good' : 'neutral'}>{aiLabel}</Badge>
         <p className="secondary">{checkingAi ? 'Reading the saved profile locally.' : !ibmModel ? <>
           {settings.isError ? 'Could not read the saved IBM profile. Refresh to retry.' : ibmSetupHint(codingProfile)}{' '}
-          <Link to="/settings/ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab)</Link>
+          <Link to="/settings/mcp?tab=ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab)</Link>
         </> : <>OpenCode · {ibmModel}. {enabled ? 'Messages are sent to IBM when you submit them.' : active
           ? 'Enable IBM AI near the message box to start chatting.' : 'Open a session to enable AI.'}</>}</p>
       </div>
@@ -374,7 +374,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
       {!enabled ? <p id={`${id}-send-note`} className="secondary">
         {checkingAi ? 'Checking AI status. You can write your message while you wait.' : !ibmModel ? <>
           You can write a message now. To send it, check the OpenCode profile in{' '}
-          <Link to="/settings/ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab)</Link>,
+          <Link to="/settings/mcp?tab=ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab)</Link>,
           then return here and select Refresh AI status.
         </> : 'To send your message, select Use IBM AI in this conversation above.'}
       </p> : null}

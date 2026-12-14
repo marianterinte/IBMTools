@@ -44,7 +44,7 @@ export default function App() {
 
   return (
     <WorkspaceFrame health={health}>
-      <PageIntro eyebrow="Local workspace" title="Workspace" accent="setup" description="DEV PRISM AI keeps its workspace and decision history on this workstation." hero />
+      <PageIntro eyebrow="Local workspace" title="Workspace" accent="setup" description="DEV PRISM AI keeps its workspace and decision history on this workstation." />
       <WorkspaceColumns context={
         <ContextCard title="Local access" icon="info"><p>Project management is available only on the packaged HTTPS app.</p></ContextCard>
       }>

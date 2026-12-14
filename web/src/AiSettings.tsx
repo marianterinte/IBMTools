@@ -1,7 +1,7 @@
 // Spec: 03_UI_UX_SPEC and 12_SECURITY_AND_OPERATIONS. Write-only IBM key settings.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useId, useRef, useState } from 'react'
-import { Badge, ContextCard, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
+import { Badge, ContextCard, Icon, WorkspaceColumns } from './WorkspaceUi'
 import { credentialInputType, validIbmKey } from './credentialInput'
 
 type Profile = {
@@ -53,17 +53,14 @@ async function requestProfiles(signal: AbortSignal): Promise<Profile[]> {
 /** Shows independent portal profiles without implying that a saved key is a working connection. */
 export function AiSettings() {
   const profiles = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => requestProfiles(signal), refetchOnWindowFocus: false })
-  return <>
-    <PageIntro eyebrow="Settings / Providers" title="AI" accent="settings" description="Manage the keys for IBM Consulting Advantage and IBM Coding Agents separately." hero />
-    <WorkspaceColumns context={<ContextCard title="Local key storage" icon="info">
+  return <WorkspaceColumns context={<ContextCard title="Local key storage" icon="info">
       <p>Keys are protected by your Windows user account. Prism never displays a saved key. Removing it from Prism does not revoke it in the IBM portal.</p>
       <p>Neither profile uses IBM Cloud IAM. Use OpenCode for synthetic testing and opt-in software planning in Project chat. A successful text test does not verify structured planning or coding-agent capabilities.</p>
     </ContextCard>}>
       {profiles.isPending ? <p className="panel" role="status">Loading AI profiles…</p> : null}
       {profiles.isError ? <p className="notice error" role="alert">IBM profile settings are unavailable.</p> : null}
       {profiles.data?.map((profile) => <ProfilePanel key={profile.id} profile={profile} />)}
-    </WorkspaceColumns>
-  </>
+  </WorkspaceColumns>
 }
 
 /** Keeps the unsaved key in the field, not React state. */

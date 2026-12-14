@@ -12,14 +12,11 @@ import { penpotCardStatus, usePenpotStatus } from './penpotLocalApi'
 import { Badge, Icon, type ProjectOption } from './WorkspaceUi'
 import { credentialInputType } from './credentialInput'
 
-export type McpProvider = 'AzureDevOpsBoards' | 'Figma'
-type Profile = {
-  provider: McpProvider; endpoint: string | null; transport: string; enabled: boolean
-  scope: 'default' | 'global' | 'project'; ownVersion: string | null; effectiveVersion: string | null
-  authorizationConfigured: boolean; status: string; checkedAt: string | null
-}
+import { desktopCheckKey, figmaFrameEvidenceKey, isMcpConnected, mcpRequest as read, profilesPath as base, useFigmaDesktopCheckState,
+  useFigmaFrameEvidence, useMcpProfiles, type DesktopObservation, type McpProfile as Profile, type McpProvider } from './mcpConnectionStatus'
+
+export type { McpProvider } from './mcpConnectionStatus'
 type Check = { status: string; sourceStatus: string | null; authorizationUrl: string | null; retryAfterSeconds?: number }
-type DesktopObservation = { status: 'Connected' | 'ToolNotFound' | 'Unavailable'; checkedAt: string }
 type FigmaCredentialStatus = { configured: boolean; canEdit: boolean; source: 'None' | 'Local' | 'External' | 'Unreadable' }
 type Action = 'connect' | 'refresh' | 'disconnect'
 
@@ -51,19 +48,6 @@ const callbackLabels: Record<string, string> = {
   busy: 'Another MCP operation is running. Try again.',
 }
 
-function base(projectId?: string) {
-  return projectId ? `/api/v1/projects/${encodeURIComponent(projectId)}/mcp/profiles` : '/api/v1/mcp/profiles'
-}
-
-async function read<T>(path: string, options?: RequestInit): Promise<T> {
-  const result = await fetch(path, { cache: 'no-store', ...options })
-  if (result.status === 400) throw new Error('Use the official MCP endpoint for this provider.')
-  if (result.status === 409) throw new Error('Settings changed or another MCP operation is running. Refresh and try again.')
-  if (result.status === 404) throw new Error('This MCP profile or source could not be found.')
-  if (!result.ok) throw new Error('MCP settings are temporarily unavailable.')
-  return result.json()
-}
-
 function send<T>(path: string, method: 'POST' | 'PUT', payload: object): Promise<T> {
   return read(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
 }
@@ -74,11 +58,6 @@ async function figmaCredentialRequest(options?: RequestInit): Promise<FigmaCrede
   if (result.status === 409) throw new Error('Credentials cannot be changed right now. Refresh and try again.')
   if (!result.ok) throw new Error('Protected Figma credential storage is temporarily unavailable.')
   return result.json()
-}
-
-function useProfiles(projectId?: string) {
-  return useQuery({ queryKey: ['mcp-profiles', projectId ?? null],
-    queryFn: ({ signal }) => read<Profile[]>(base(projectId), { signal }) })
 }
 
 const providerCards = [
@@ -95,17 +74,21 @@ type FigmaTab = (typeof figmaTabs)[number]
 function remoteCardStatus(profile: Profile | undefined, loading: boolean): CardStatus {
   if (!profile) return loading ? { label: 'Loading…', tone: 'neutral' } : { label: 'Status unavailable', tone: 'warning' }
   if (!profile.enabled) return { label: 'Disabled', tone: 'neutral' }
-  if (profile.status === 'Connected') return { label: 'Connected', tone: 'good' }
+  if (isMcpConnected(profile)) return { label: 'Connected', tone: 'good' }
   if ((profile.provider === 'Figma' || profile.status === 'NotChecked') && !profile.authorizationConfigured
     || profile.status === 'ClientSetupRequired') return { label: 'Setup required', tone: 'warning' }
   if (profile.status === 'NotChecked') return { label: 'Not connected', tone: 'neutral' }
   return { label: statusLabels[profile.status] ?? 'Unknown status', tone: 'warning' }
 }
 
+/** Records only explicit desktop checks; the sidebar and card show the same latest result. */
 function useDesktopCheck() {
-  return useMutation({
+  const check = useMutation({ mutationKey: desktopCheckKey,
     mutationFn: () => read<DesktopObservation>('/api/v1/mcp/figma-desktop/check', { method: 'POST' }),
   })
+  const observed = useFigmaDesktopCheckState()
+  return { mutate: check.mutate, data: observed?.status === 'success' ? observed.data : undefined,
+    isPending: check.isPending || observed?.status === 'pending', isError: observed?.status === 'error', error: observed?.error }
 }
 
 function desktopCardStatus(check: ReturnType<typeof useDesktopCheck>): CardStatus {
@@ -119,7 +102,8 @@ function desktopCardStatus(check: ReturnType<typeof useDesktopCheck>): CardStatu
 export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
   projectId?: string; projects?: ProjectOption[]; projectsLoading?: boolean
 }) {
-  const profiles = useProfiles(projectId)
+  const profiles = useMcpProfiles(projectId)
+  const cache = useQueryClient()
   const desktop = useDesktopCheck()
   const figmaRest = useFigmaRestToken()
   const github = useGitHubStatus()
@@ -132,26 +116,21 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
   const githubCallback = Object.hasOwn(githubAuthMessages, githubCallbackKey) ? githubAuthMessages[githubCallbackKey] : undefined
   const provider = params.get('provider')
   const [expanded, setExpanded] = useState<McpCardId | null>(() => githubCallback || provider === 'github'
-    ? 'GitHubProjects' : callback || provider === 'figma' || provider === 'figma-rest' ? 'Figma'
+    ? 'GitHubProjects' : callback || provider === 'figma' || provider === 'figma-rest' || provider === 'figma-mcp' || provider === 'figma-desktop' ? 'Figma'
       : provider === 'azure' ? 'AzureDevOpsBoards' : provider === 'penpot' ? 'PenpotLocal' : null)
-  const [figmaTab, setFigmaTab] = useState<FigmaTab>('remote')
+  const [figmaTab, setFigmaTab] = useState<FigmaTab>(provider === 'figma-desktop' ? 'desktop' : 'remote')
   const figmaTabButtons = useRef<Partial<Record<FigmaTab, HTMLButtonElement>>>({})
-  const [figmaMethod, setFigmaMethod] = useState<'pat' | 'mcp'>(() => callback ? 'mcp' : 'pat')
+  const [figmaMethod, setFigmaMethod] = useState<'pat' | 'mcp'>(() => callback || provider === 'figma-mcp' ? 'mcp' : 'pat')
   const [figmaTestProject, setFigmaTestProject] = useState('')
   const figmaTarget = projectId ?? (projects?.find(project => project.id === figmaTestProject) ?? projects?.[0])?.id
-  const [figmaChecks, setFigmaChecks] = useState<{ version: string; projectId: string; verified: ReadonlySet<string> }>()
-  const figmaVersion = figmaRest.data?.version
-  const figmaVerified = figmaChecks?.version === figmaVersion && figmaChecks?.projectId === figmaTarget && Boolean(figmaChecks?.verified.size)
+  const figmaVersion = figmaRest.isSuccess ? figmaRest.data.version : undefined
+  const figmaVerified = Boolean(useFigmaFrameEvidence(figmaTarget, figmaVersion).data?.length)
 
   /** Tracks verified source IDs for the current token revision and exact project. */
   function recordFigmaCheck(checkedProjectId: string, selectionId: string, verified: boolean) {
     if (!figmaVersion || checkedProjectId !== figmaTarget) return
-    setFigmaChecks((current) => {
-      const sources = new Set(current?.version === figmaVersion && current.projectId === checkedProjectId ? current.verified : [])
-      if (verified) sources.add(selectionId)
-      else sources.delete(selectionId)
-      return { version: figmaVersion, projectId: checkedProjectId, verified: sources }
-    })
+    cache.setQueryData<readonly string[]>(figmaFrameEvidenceKey(checkedProjectId, figmaVersion), (current = []) =>
+      verified ? [...new Set([...current, selectionId])] : current.filter(id => id !== selectionId))
   }
 
   /** Keeps the two tabs navigable with one tab stop and the standard arrow, Home and End keys. */
@@ -219,21 +198,20 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
           <div id={`${id}-figma-remote-panel`} role="tabpanel" aria-labelledby={`${id}-figma-remote-tab`} hidden={figmaTab !== 'remote'}>
             <div className="form-field">
               <label htmlFor={`${id}-figma-method`}>Connection method</label>
-              <select id={`${id}-figma-method`} value={figmaMethod} onChange={(event) => {
-                setFigmaChecks(undefined)
-                setFigmaMethod(event.target.value === 'mcp' ? 'mcp' : 'pat')
-              }}>
+              <select id={`${id}-figma-method`} value={figmaMethod}
+                onChange={(event) => setFigmaMethod(event.target.value === 'mcp' ? 'mcp' : 'pat')}>
                 <option value="pat">Personal access token (REST)</option>
                 <option value="mcp">OAuth (Remote MCP)</option>
               </select>
             </div>
             {figmaMethod === 'pat' ? <FigmaRestPanel projectId={projectId} projects={projects ?? []} targetId={figmaTarget}
-              onTestProjectChange={target => { setFigmaTestProject(target); setFigmaChecks(undefined) }}
+              onTestProjectChange={setFigmaTestProject}
               token={figmaRest} active={expanded === card.id && figmaTab === 'remote'} onVerified={recordFigmaCheck} /> : <>
               {card.profile ? <McpProfileForm key={`${projectId ?? 'global'}:${card.profile.ownVersion}:${card.profile.effectiveVersion}`}
                 profile={card.profile} projectId={projectId} expanded={expanded === card.id && figmaTab === 'remote'} />
                 : <p role="status">{profiles.isPending ? 'Loading MCP profile…' : 'This profile is currently unavailable.'}</p>}
               {projectId ? <ProviderSourceLinks projectId={projectId} provider="Figma" active={expanded === card.id && figmaTab === 'remote'}
+                onRemoved={selectionId => recordFigmaCheck(projectId, selectionId, false)}
                 renderReadCheck={(selectionId) => <McpReadCheck projectId={projectId} provider="Figma" profile={card.profile} selectionId={selectionId} />} /> : null}
             </>}
           </div>
@@ -415,7 +393,7 @@ function McpProfileForm({ profile, projectId, expanded }: { profile: Profile; pr
         onClick={() => { setMessage(''); action.mutate('connect') }}>{action.isPending && action.variables === 'connect' ? 'Waiting for sign-in…' : 'Connect'}</button> : null}
       {figma && !projectId ? <button type="button" className="button button-secondary" disabled={busy} aria-expanded={showFigmaSetup} aria-controls={`${id}-oauth-setup`}
         onClick={() => setShowFigmaSetup(!showFigmaSetup)}>{needsFigmaSetup ? 'Set up Figma sign-in' : 'Manage Figma credentials'}</button> : null}
-      {needsFigmaSetup && projectId ? <Link className="button button-secondary" to="/settings/mcp">Set up Figma sign-in in MCP settings</Link> : null}
+      {needsFigmaSetup && projectId ? <Link className="button button-secondary" to="/settings/mcp">Set up Figma sign-in in Connectivity</Link> : null}
       <button type="button" className="button button-secondary" disabled={busy || unsaved || !profile.enabled || !profile.endpoint}
         onClick={() => { setMessage(''); action.mutate('refresh') }}><Icon name="refresh" /> Refresh status</button>
       {!needsFigmaSetup ? <button type="button" className="button button-secondary" disabled={busy || unsaved || !profile.endpoint}

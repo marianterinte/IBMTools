@@ -7,15 +7,17 @@
 .wizard-main { min-height: calc(100dvh - 68px); display: flex; flex-direction: column; }
 .wizard-width { width: min(100% - var(--delivery-gap) * 2, 1120px); margin-inline: auto; }
 .wizard-topbar { background: var(--surface-low); border-bottom: 1px solid var(--line); }
+.wizard-topbar .wizard-bar-content { display: grid; grid-template-columns: minmax(0, 200px) minmax(0, 1fr) auto; grid-template-areas: 'project heading status'; }
+.wizard-topbar .wizard-identity { grid-area: project; }
+.wizard-topbar .wizard-bar-actions { grid-area: status; }
 .wizard-bar-content, .wizard-identity, .wizard-bar-actions { display: flex; align-items: center; gap: 12px; }
 .wizard-bar-content { justify-content: space-between; min-height: 67px; padding-block: 10px; }
 .wizard-identity, .wizard-bar-actions { min-width: 0; }
 .wizard-identity div { min-width: 0; overflow-wrap: anywhere; }
 .wizard-identity small, .delivery-action-note small { display: block; color: var(--muted); }
-.wizard-hero { padding-block: clamp(24px, 4vw, 54px) var(--delivery-gap); }
-.wizard-hero h1 { margin: 4px 0; font-size: clamp(2rem, 5vw, 3.2rem); font-weight: 720; line-height: 1.1; letter-spacing: -.04em; }
-.wizard-hero > p:not(.eyebrow) { margin-block: 10px 0; color: var(--muted); }
-.wizard-path { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 24px 0 0; padding: 0; list-style: none; }
+.wizard-intro { padding-block: 14px var(--delivery-gap); }
+.wizard-intro > p { margin: 0; color: var(--muted); font-size: .86rem; }
+.wizard-path { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
 .wizard-path li { display: flex; gap: 10px; align-items: center; padding: clamp(7px, 1.2vw, 14px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface-low); min-width: 0; }
 .wizard-path strong, .wizard-path small { display: block; }
 .wizard-path small { color: var(--muted); font-size: .8rem; }
@@ -100,6 +102,7 @@
 .delivery-diff .meta, .feature-review-footer > p { color: var(--muted); }
 .feature-review-footer .wizard-bar-actions { flex-shrink: 0; }
 @media (max-width: 760px) {
+  .wizard-topbar .wizard-bar-content { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'project status' 'heading heading'; }
   .wizard-layout { grid-template-columns: minmax(0, 1fr); }
   .feature-review-layout { grid-template: 'files' 'patch' 'target' / minmax(0, 1fr); }
   .wizard-path small { display: none; }
