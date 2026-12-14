@@ -49,10 +49,20 @@ internal static partial class ProjectChatEndpoints
     }
 
     /// <summary>Refreshes the base of an existing brief or interrupted feature without copying its issue.</summary>
-    private static Task<IResult> DraftFromBrief(Guid projectId, Guid featureId, DevPrismDbContext db, IConfiguration configuration,
+    private static Task<IResult> DraftFromBrief(Guid projectId, Guid featureId, HttpContext context,
+        DevPrismDbContext db, IConfiguration configuration,
         GitHubRepoReader reader, IbmProfiles profiles, GitHubAuthorization github, TimeProvider clock, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
+            BriefImplementationInput? input = null;
+            // The original endpoint accepts a bodyless POST. Minimal API content-type routing would hide it if a JSON body were inferred.
+            if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true)
+            {
+                if (!context.Request.HasJsonContentType()) return Invalid("design", "Send the implementation options as JSON.");
+                try { input = await context.Request.ReadFromJsonAsync<BriefImplementationInput>(ct); }
+                catch (JsonException) { return Invalid("design", "The implementation options are invalid."); }
+            }
+            if (input?.UsePenpot == true && !context.User.IsInRole(WorkspaceAccess.Manager)) return Results.StatusCode(403);
             var row = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
             if (row is null) return Results.NotFound();
             var view = WizardView(row);
@@ -71,16 +81,31 @@ internal static partial class ProjectChatEndpoints
                 || credential is null) return Conflict("Configure the IBM OpenCode model before preparing implementation.");
             var main = await reader.CheckMain(repo, ct);
             if (main is not { Status: "Ready", Commit: { } basis }) return Conflict($"GitHub main could not be verified ({main.Status}). Try again.");
+            ReviewedPenpotContext? designContext = null;
+            if (input?.UsePenpot == true)
+            {
+                if (!PenpotCanvas.ValidSession(input.SessionId)) return Invalid("sessionId", "Enter the connected Penpot plugin session ID.");
+                if (target.BriefDesign is not { Provider: SourceSelection.Penpot, FrameId: { } frame, OperationId: { } operation } link
+                    || !TryBriefDesign(link.Provider, link.ScopeKey, out var source)
+                    || !PenpotCanvas.TryTarget(source.SourceUrl, out var destination) || destination is null)
+                    return Conflict("This feature has no Penpot frame created and confirmed by Prism. Use the specification alone.");
+                var observation = await PenpotCanvas.Observe(destination, input.SessionId!, operation, frame, null, ct);
+                if (observation is not { Status: "Confirmed", Layout: { } layout }) return PenpotDesignProblem(observation.Status);
+                if (!OpenCodeModelProbe.ValidCanvas(layout, credential.ApiKey)) return Invalid("design", "The frame contains unsupported or sensitive content.");
+                designContext = new(destination.FrameUrl(frame), layout, clock.GetUtcNow(), observation.Revision);
+            }
             var id = Guid.NewGuid();
             var next = target with { Repo = repo, Board = board.Url, TrackerVersion = tracker.Version, ProjectVersion = project.Version,
                 Base = basis, Model = credential.ModelId, Proposal = view.Proposal, CanWriteBoard = github.Token?.CanWriteProjects == true,
                 TrackDuringExecution = false, BriefFeatureId = featureId, Branch = DotNetReactBootstrap.WizardFeatureBranch(id, view.Proposal.Title),
-                PreviousRevision = row.UpdatedAt, Files = null };
+                PreviousRevision = row.UpdatedAt, Files = null, PenpotContext = designContext };
             var draft = new FeatureDeliveryPlanRecord { ProjectId = projectId, Id = id, Snapshot = JsonSerializer.Serialize(next), State = "Draft", UpdatedAt = clock.GetUtcNow() };
             db.FeatureDeliveryPlans.Add(draft);
             await db.SaveChangesAsync(ct);
             return Results.Ok(SavedWizardDraft(draft, next));
         });
+
+    internal sealed record BriefImplementationInput(bool UsePenpot, string? SessionId = null);
 
     /// <summary>Persists a reviewed brief and reconciles one issue; it cannot queue a coding job.</summary>
     private static Task<IResult> PublishFeatureDesign(Guid projectId, Guid sessionId, Guid version, ExecutePlanInput input,

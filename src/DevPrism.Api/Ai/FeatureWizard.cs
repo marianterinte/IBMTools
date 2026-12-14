@@ -33,7 +33,7 @@ internal static partial class ProjectChatEndpoints
         project.MapPost("/feature-plans", DraftWizardPlan).Produces<WizardDraft>().ProducesValidationProblem().Produces(404)
             .ProducesProblem(409).ProducesProblem(422).ProducesProblem(429).ProducesProblem(502).ProducesProblem(503).ProducesProblem(504);
         project.MapPost("/features/{featureId:guid}/implementation-plan", DraftFromBrief).Produces<WizardDraft>()
-            .Produces(404).ProducesProblem(409).ProducesProblem(503);
+            .ProducesValidationProblem().Produces(403).Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapPost("/feature-plans/{planId:guid}/execute", QueueWizardPlan).Produces<WizardAccepted>(202)
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapGet("/features/{featureId:guid}/delivery", ReadWizardDelivery).Produces<WizardDelivery>().Produces(404).ProducesProblem(503);
@@ -95,7 +95,8 @@ internal static partial class ProjectChatEndpoints
     /// <summary>Projects the exact inputs consulted and the pinned target; a design link is not AI evidence.</summary>
     private static WizardDraft SavedWizardDraft(FeatureDeliveryPlanRecord row, WizardSnapshot snapshot) => new("proposal", "Review the saved plan.",
         row.Id, snapshot.Repo, snapshot.Base, snapshot.Board, WizardBranch(row.Id, snapshot), snapshot.CanWriteBoard, snapshot.Proposal,
-        snapshot.DesignId, row.UpdatedAt.AddMinutes(30), snapshot.Sources, snapshot.Files, snapshot.CheckProfile);
+        snapshot.DesignId, row.UpdatedAt.AddMinutes(30), snapshot.Sources, snapshot.Files, snapshot.CheckProfile,
+        snapshot.PenpotContext is { } design ? new(design.Url, design.ObservedAt, design.Layout, design.Revision) : null);
 
     /// <summary>Produces a one-shot draft from project context without creating a feature, session or remote artifact.</summary>
     private static Task<IResult> DraftWizardPlan(Guid projectId, WizardInput input, DevPrismDbContext db, IConfiguration configuration,
@@ -162,7 +163,7 @@ internal static partial class ProjectChatEndpoints
     });
 
     /// <summary>Saves one exact edited plan and durably schedules isolated implementation.</summary>
-    private static Task<IResult> QueueWizardPlan(Guid projectId, Guid planId, WizardExecute input, DevPrismDbContext db,
+    private static Task<IResult> QueueWizardPlan(Guid projectId, Guid planId, WizardExecute input, HttpContext context, DevPrismDbContext db,
         IConfiguration configuration, GitHubRepoReader reader, DotNetReactBootstrap runner, IbmProfiles profiles, TimeProvider clock, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
@@ -172,6 +173,7 @@ internal static partial class ProjectChatEndpoints
             var approved = JsonSerializer.Serialize(input.Proposal);
             if (row.FeatureId is { } existing) return SameApproval(row.ApprovedPlan, approved) ? AcceptedWizard(projectId, existing) : Conflict("A different version of this plan already ran.");
             var target = ReadWizardSnapshot(row);
+            if (target.PenpotContext is not null && !context.User.IsInRole(WorkspaceAccess.Manager)) return Results.StatusCode(403);
             if (row.State == "Adopted" && target.BriefFeatureId is { } adopted)
                 return SameApproval(row.ApprovedPlan, approved) ? AcceptedWizard(projectId, adopted) : Conflict("A different version of this plan already ran.");
             if (row.State != "Draft") return Conflict("This proposal cannot be executed here.");
@@ -252,13 +254,14 @@ internal static partial class ProjectChatEndpoints
     });
 
     /// <summary>Requeues an interrupted local attempt without creating a second feature or publishing anything.</summary>
-    private static Task<IResult> ResumeWizardDelivery(Guid projectId, Guid featureId, WizardResume input, DevPrismDbContext db,
+    private static Task<IResult> ResumeWizardDelivery(Guid projectId, Guid featureId, WizardResume input, HttpContext context, DevPrismDbContext db,
         IConfiguration configuration, DotNetReactBootstrap runner, GitHubRepoReader reader, IbmProfiles profiles, TimeProvider clock, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
     {
         if (!input.Approved || !GitHubRepoReader.ValidCommit(input.Base)) return Invalid("approved", "Confirm the approved base before resuming.");
         var row = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
         if (row is null) return Results.NotFound();
         var target = ReadWizardSnapshot(row);
+        if (target.PenpotContext is not null && !context.User.IsInRole(WorkspaceAccess.Manager)) return Results.StatusCode(403);
         if (target.Base != input.Base || !await WizardTargetCurrent(projectId, target, db, ct))
             return Conflict("The approved context changed. Review a fresh plan.");
         if (row.State == "Queued" || WizardImplementationStates.Contains(row.State)) return AcceptedWizard(projectId, featureId);
@@ -307,7 +310,8 @@ internal static partial class ProjectChatEndpoints
         if (row is null) return Results.NotFound();
         var target = ReadWizardSnapshot(row);
         if (target.BriefDesign is { } link && TryBriefDesign(link.Provider, link.ScopeKey, out var design))
-            return Results.Ok(new WizardDesign("LinkOnly", design.SourceUrl, null, Provider: design.Provider));
+            return Results.Ok(new WizardDesign(link.FrameId is null ? "LinkOnly" : "FrameLinked",
+                link.FrameId is Guid frame ? design.SourceUrl + $"&board-id={frame:D}" : design.SourceUrl, null, Provider: design.Provider));
         return target.DesignId is { } id && await LoadWizardFrame(projectId, id, db, ct) is { } source
             ? Results.Ok(new WizardDesign("NotChecked", source.SourceUrl, null)) : Results.NotFound();
     });
@@ -625,7 +629,8 @@ internal static partial class ProjectChatEndpoints
         var publication = row.Publication is null ? null : JsonSerializer.Deserialize<WizardPublication>(row.Publication);
         return new(row.State, target.Repo, target.Base, target.Board, target.Request, JsonSerializer.Deserialize<PlanningProposal>(row.ApprovedPlan!)!,
             row.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(row.Evidence), publication?.Result, publication?.BoardStatus,
-            row.UpdatedAt, target.DesignId is not null || target.BriefDesign is not null, row.FeatureId, target.CheckProfile, target.ManualBrief);
+            row.UpdatedAt, target.DesignId is not null || target.BriefDesign is not null, row.FeatureId, target.CheckProfile, target.ManualBrief,
+            target.BriefDesign is { Provider: SourceSelection.Penpot, FrameId: not null, OperationId: not null });
     }
 
     internal sealed record WizardCapability(bool Enabled, string? Blocker = null, string? Reason = null, string? Runner = null);
@@ -639,18 +644,20 @@ internal static partial class ProjectChatEndpoints
     internal sealed record WizardMerge(bool Approved, int Number, string? Base, string? Head);
     internal sealed record WizardDraft(string Kind, string Message, Guid? PlanId = null, string? Repository = null, string? Base = null,
         string? Board = null, string? Branch = null, bool CanWriteBoard = false, PlanningProposal? Proposal = null,
-        Guid? DesignId = null, DateTimeOffset? ExpiresAt = null, PlanningSource[]? Sources = null, string[]? Files = null, string? CheckProfile = null);
+        Guid? DesignId = null, DateTimeOffset? ExpiresAt = null, PlanningSource[]? Sources = null, string[]? Files = null, string? CheckProfile = null,
+        WizardDesignInput? DesignContext = null);
+    internal sealed record WizardDesignInput(string Url, DateTimeOffset ObservedAt, CanvasLayout Layout, long? Revision = null);
     internal sealed record WizardAccepted(Guid FeatureId);
     internal sealed record WizardSnapshot(string Request, string Repo, string Base, Guid TrackerVersion, string Board, long ProjectVersion,
         string Model, PlanningSource[] Sources, bool CanWriteBoard, PlanningProposal Proposal, Guid? DesignId = null, bool TrackDuringExecution = false,
         Guid? BriefFeatureId = null, string? Branch = null, DateTimeOffset? PreviousRevision = null,
         string[]? Files = null, string? Clarification = null, string? CheckProfile = null, bool ManualBrief = false,
-        BriefDesignReference? BriefDesign = null);
+        BriefDesignReference? BriefDesign = null, PenpotAttempt? PenpotAttempt = null, ReviewedPenpotContext? PenpotContext = null);
     internal sealed record WizardEvidence(DotNetReactBootstrap.Result Run, string? Diff = null, FeatureReview? Review = null);
     internal sealed record WizardPublication(DotNetReactBootstrap.DeliveryResult Result, string? BoardStatus, BriefApproval? BriefApproval = null);
     internal sealed record WizardDelivery(string State, string Repository, string Base, string Board, string Request, PlanningProposal Proposal,
         WizardEvidence? Evidence, DotNetReactBootstrap.DeliveryResult? Publication, string? BoardStatus, DateTimeOffset UpdatedAt, bool HasDesign,
-        Guid? FeatureId = null, string? CheckProfile = null, bool ManualBrief = false);
+        Guid? FeatureId = null, string? CheckProfile = null, bool ManualBrief = false, bool HasPenpotFrame = false);
     internal sealed record WizardDesign(string Status, string Url, DateTimeOffset? ObservedAt, string[]? Layers = null, byte[]? Png = null,
         long? RetryAfterSeconds = null, string Provider = SourceSelection.Figma);
     internal sealed record WizardBoardObservation(string Status, string Url, DateTimeOffset ObservedAt, string? Column = null);

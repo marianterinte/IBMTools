@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useMatch, useNavigate, useParams } from 'react-router'
 import { AiSettings } from './AiSettings'
+import { AdminDashboard } from './AdminDashboard'
 import { AppPreview } from './AppPreview'
 import { ProjectChat, ProjectChatLauncher } from './ProjectChat'
 import { SyncHistory } from './SyncHistory'
@@ -41,8 +42,10 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
   const onFeatureDesigner = !!useMatch('/projects/:projectId/features/design')
   const onProjectDirectory = !!useMatch('/projects')
   const location = useLocation()
-  const keepProject = onProjectDirectory || location.pathname.startsWith('/settings/') || location.pathname === '/'
-  const projectId = routeProjectId ?? (keepProject ? rememberedProject() : undefined)
+  const onAdmin = location.pathname === '/admin'
+  const keepProject = onProjectDirectory || location.pathname.startsWith('/settings/') || location.pathname === '/' || onAdmin
+  const adminProjectId = onAdmin ? new URLSearchParams(location.search).get('project') : null
+  const projectId = routeProjectId ?? adminProjectId ?? (keepProject ? rememberedProject() : undefined)
   const project = useQuery({ queryKey: ['project', projectId], enabled: !!projectId,
     queryFn: ({ signal }) => readJson<Project>(`${api}/${encodeURIComponent(projectId ?? '')}`, { signal }) })
   const active = project.data
@@ -60,6 +63,9 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
         {session?.account.canManageWorkstation ? <ConnectivityPage project={active} projects={frame.projects} projectsLoading={frame.projectsLoading} /> : <p role="status">Ask a manager to configure connections.</p>}
       </WorkspaceFrame>} />
       <Route path="/settings/ai" element={<Navigate to="/settings/mcp?tab=ai" replace />} />
+      <Route path="/admin" element={session?.account.canManageWorkstation ? <WorkspaceFrame {...frame} project={active}>
+        <AdminDashboard project={active} loading={!!projectId && project.isPending} />
+      </WorkspaceFrame> : <Navigate to="/projects" replace />} />
       <Route path="/projects/:projectId/features/new" element={<ProjectView frame={frame} wizard />} />
       <Route path="/projects/:projectId/features/design" element={<ProjectView frame={frame} designer />} />
       <Route path="/projects/:projectId/features/:featureId" element={<ProjectView frame={frame} />} />

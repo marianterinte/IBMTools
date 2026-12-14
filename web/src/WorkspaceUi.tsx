@@ -1,6 +1,6 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, NavLink, useMatch, useNavigate } from 'react-router'
+import { Link, NavLink, useMatch, useNavigate, useSearchParams } from 'react-router'
 import { githubCardStatus, useGitHubStatus } from './githubProjectsApi'
 import { isMcpConnected, useDesignProviders, useMcpProfiles } from './mcpConnectionStatus'
 import { McpProviderIcon, type McpCardId } from './McpProviderIcon'
@@ -58,6 +58,8 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
 }) {
   const navigate = useNavigate()
   const session = useWorkspaceSession()
+  const onAdmin = useMatch('/admin')
+  const [, setSearchParams] = useSearchParams()
   const [heading, setHeading] = useState<HTMLDivElement | null>(null)
   const globalConnectivity = useMatch('/settings/mcp')
   // Keep Connectivity active in both scopes; enter the current project's view when coming from elsewhere.
@@ -76,7 +78,8 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
           <div className="select-wrap"><Icon name="grid" />
             <select id="project-switch" value={project?.id ?? ''} onChange={(event) => {
               const id = event.target.value
-              if (id) void navigate(`/projects/${encodeURIComponent(id)}/features`)
+              if (id && onAdmin) setSearchParams({ project: id })
+              else if (id) void navigate(`/projects/${encodeURIComponent(id)}/features`)
             }}>
               <option value="" disabled>{projectsLoading ? 'Loading projects…' : 'No project selected'}</option>
               {options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
@@ -90,6 +93,7 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
             <NavLink key={section} to={`/projects/${project.id}/${section}`}><Icon name={icon} />{label}</NavLink>
           )) : null}
           {session?.account.canManageWorkstation ? <NavLink to={connectivity} end><Icon name="plug" /> Connectivity</NavLink> : null}
+          {session?.account.canManageWorkstation ? <NavLink to={project ? `/admin?project=${encodeURIComponent(project.id)}` : '/admin'} end><Icon name="grid" /> Admin dashboard</NavLink> : null}
           {session?.account.canManageWorkstation && health.tone === 'good' && window.location.origin === 'https://localhost:5081'
             ? <ConnectedProviders to={connectivity} projectId={globalConnectivity ? undefined : project?.id}
               figmaProjectId={project?.id ?? (globalConnectivity ? projects[0]?.id : undefined)} /> : null}

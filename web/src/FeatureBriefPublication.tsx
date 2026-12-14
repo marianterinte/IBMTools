@@ -12,8 +12,8 @@ type Approval = {
 type Review = { reason?: string; approval?: Approval }
 
 /** Shows local and remote outcomes independently and makes every publication attempt explicit. */
-export function FeatureBriefPublication({ projectId, featureId, delivery }: { projectId: string; featureId: string; delivery: Delivery }) {
-  const [open, setOpen] = useState(false)
+export function FeatureBriefPublication({ projectId, featureId, delivery, openReview = false }: { projectId: string; featureId: string; delivery: Delivery; openReview?: boolean }) {
+  const [open, setOpen] = useState(openReview && delivery.state !== 'BriefPublished')
   const [onlyClose, setOnlyClose] = useState(false)
   const path = `/api/v1/projects/${projectId}/features/${featureId}/brief-publication`
   const cache = useQueryClient()

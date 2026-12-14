@@ -220,7 +220,8 @@ function FeatureDetail({ projectId, featureId, page, api, prismOnly, canManage }
                 <p className="record-text">{featureData.description || 'No description has been recorded.'}</p>
                 {canManage && prismOnly && delivery.isSuccess ? <IssueDelivery key={featureId} item={featureData} projectId={projectId} /> : null}
               </>}
-              {canManage && isBrief && delivery.data?.manualBrief ? <FeatureBriefPublication projectId={projectId} featureId={featureId} delivery={delivery.data} /> : null}
+               {canManage && isBrief && delivery.data?.manualBrief ? <FeatureBriefPublication projectId={projectId} featureId={featureId} delivery={delivery.data}
+                 openReview={state?.reviewBriefPublication === true} /> : null}
               {awaitingReconciliation ? <p className="notice">Reconcile the earlier GitHub attempt before preparing implementation.</p> : null}
               {isBrief && delivery.data?.publication?.issueUrl ? <FeatureIssue projectId={projectId} featureId={featureId} /> : null}
               {delivery.data?.state === 'BriefPending' && !delivery.data.manualBrief ? <p className="notice">{delivery.data.publication?.message ?? 'The earlier issue publication was not confirmed.'} Open the wizard to continue with this feature; publication will verify the existing issue separately.</p> : null}

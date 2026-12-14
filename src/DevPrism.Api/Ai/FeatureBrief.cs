@@ -17,6 +17,10 @@ internal static partial class ProjectChatEndpoints
     {
         project.MapPost("/feature-briefs", SaveFeatureBrief).Produces<WizardAccepted>(201).Produces<WizardAccepted>()
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        project.MapPost("/feature-briefs/generate", GenerateDesignDraft).Produces<DesignDraftResult>()
+            .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(429).ProducesProblem(502).ProducesProblem(503).ProducesProblem(504);
+        project.MapPost("/feature-briefs/penpot", CreatePenpotDesign).WorkstationOnly().Produces<PenpotCreated>()
+            .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
         var brief = project.MapGroup("/features/{featureId:guid}/brief-publication");
         brief.MapGet("", ReviewBriefPublication).Produces<BriefPublicationReview>().Produces(404).ProducesProblem(503);
         brief.MapPost("", PublishReviewedBrief).Produces<WizardDelivery>().ProducesValidationProblem().Produces(404)
@@ -34,8 +38,9 @@ internal static partial class ProjectChatEndpoints
         var proposal = new PlanningProposal(FeatureRecord.Feature, title, description,
             input.Criteria?.Select(line => line?.Trim() ?? "").ToArray() ?? [], [], []);
         if (!ValidManualBrief(proposal)) return Invalid("brief", "Enter a title (up to 120 characters), a description (up to 2,000), and up to four single-line criteria (140 characters each). Do not include credentials or HTML comments.");
-        if (input.DesignSelectionId is not null && (input.DesignUrl is not null || input.DesignProvider is not null))
-            return Invalid("design", "Choose a saved design or paste a link, not both.");
+        if ((input.DesignSelectionId is not null ? 1 : 0) + (input.DesignOperationId is not null ? 1 : 0)
+            + (input.DesignUrl is not null || input.DesignProvider is not null ? 1 : 0) > 1)
+            return Invalid("design", "Choose only one design source.");
         SourceSelection? design = null;
         if (input.DesignSelectionId is { } id)
         {
@@ -48,15 +53,30 @@ internal static partial class ProjectChatEndpoints
                 || !SourceSelection.TryParse(input.DesignProvider, input.DesignUrl, out design))
                 return Invalid("designUrl", "Paste a Figma Design file or frame link, or a file link from local Penpot on port 9001.");
         }
-        var link = design is null ? null : new BriefDesignReference(design.Provider, design.ScopeKey);
         var approved = JsonSerializer.Serialize(proposal);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         if (!await LockBriefProject(projectId, db, ct)) return Results.NotFound();
+        var link = design is null ? null : new BriefDesignReference(design.Provider, design.ScopeKey);
+        FeatureDeliveryPlanRecord? designReceipt = null;
+        WizardSnapshot? designSnapshot = null;
+        if (input.DesignOperationId is { } operation)
+        {
+            designReceipt = await db.FeatureDeliveryPlans.SingleOrDefaultAsync(row => row.ProjectId == projectId && row.Id == operation && row.State == "DesignConfirmed", ct);
+            designSnapshot = designReceipt is null ? null : ReadWizardSnapshot(designReceipt);
+            if (designReceipt is null || designSnapshot?.PenpotAttempt is not { FrameId: { } frame } confirmed
+                || confirmed.Actor != db.WorkspaceUserId) return Results.NotFound();
+            if (!SameApproval(designReceipt.ApprovedPlan, approved)) return Conflict("The specification changed after creating the frame. Restore the reviewed specification or create a new design.");
+            if (!SourceSelection.TryParse(SourceSelection.Penpot, confirmed.TargetUrl, out var penpot)) return Results.NotFound();
+            link = new(SourceSelection.Penpot, penpot.ScopeKey, frame, operation);
+        }
         var prior = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId && row.Id == input.RequestId, ct);
         if (prior is not null)
             return prior.FeatureId is { } existing && ReadWizardSnapshot(prior) is { ManualBrief: true } savedBrief
                 && savedBrief.BriefDesign == link && SameApproval(prior.ApprovedPlan, approved)
                 ? Results.Ok(new WizardAccepted(existing)) : Conflict("This save request already belongs to a different brief.");
+        // A browser can lose its save request ID on reload. The confirmed canvas operation still points to exactly one feature.
+        if (designSnapshot?.PenpotAttempt?.SavedFeatureId is Guid savedFeature)
+            return Results.Ok(new WizardAccepted(savedFeature));
         var slug = FeatureKey(title);
         slug = (slug.Length == 0 ? "feature" : slug[..Math.Min(slug.Length, 40)].TrimEnd('-')) + "-" + input.RequestId.ToString("N");
         if (FeatureEndpoints.Validate(projectId, new(slug, title, description), clock, out var feature) is { } error) return error;
@@ -67,6 +87,8 @@ internal static partial class ProjectChatEndpoints
         db.Features.Add(feature!);
         db.FeatureDeliveryPlans.Add(new() { Id = input.RequestId, ProjectId = projectId, FeatureId = feature!.Id,
             Snapshot = JsonSerializer.Serialize(snapshot), ApprovedPlan = approved, State = "BriefSaved", UpdatedAt = DatabaseTime(clock) });
+        if (designReceipt is not null && designSnapshot?.PenpotAttempt is { } attempt)
+            designReceipt.Snapshot = JsonSerializer.Serialize(designSnapshot with { PenpotAttempt = attempt with { SavedFeatureId = feature.Id } });
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return Results.Created($"/api/v1/projects/{projectId:D}/features/{feature.Id:D}", new WizardAccepted(feature.Id));
@@ -185,8 +207,8 @@ internal static partial class ProjectChatEndpoints
         await db.Database.SqlQuery<Guid>($"SELECT id FROM projects WHERE id = {projectId} FOR UPDATE").ToArrayAsync(ct) is [_];
 
     internal sealed record FeatureBriefInput(Guid RequestId, string? Title, string? Description, string?[]? Criteria,
-        Guid? DesignSelectionId = null, string? DesignProvider = null, string? DesignUrl = null);
-    internal sealed record BriefDesignReference(string Provider, string ScopeKey);
+        Guid? DesignSelectionId = null, string? DesignProvider = null, string? DesignUrl = null, Guid? DesignOperationId = null);
+    internal sealed record BriefDesignReference(string Provider, string ScopeKey, Guid? FrameId = null, Guid? OperationId = null);
     internal sealed record BriefPublicationReview(string? Reason, BriefApproval? Approval = null);
     internal sealed record BriefApproval(string Repository, string Board, Guid TrackerVersion, long ProjectVersion,
         DateTimeOffset BriefVersion, DateTimeOffset ExpiresAt, string Title, string Body, string Column, string Operation, string? IssueUrl = null);

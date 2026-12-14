@@ -214,6 +214,8 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
     }
 
     internal sealed record Candidate(ProjectChatEndpoints.RepoCodeSelection? Target, string? Error);
+    /// <summary>Safe implementation diagnostics. Never contains prompts or raw provider replies.</summary>
+    internal sealed record ModelDiagnostic(string Code, string Detail, string NextStep, long? ElapsedMs = null);
     internal sealed record Result(string Status, string Message, string? Branch = null, string? Commit = null, string? Output = null,
-        string? FailedStage = null);
+        string? FailedStage = null, ModelDiagnostic? Diagnostic = null);
 }

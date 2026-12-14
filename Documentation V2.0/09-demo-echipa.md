@@ -16,7 +16,15 @@ Pentru o bază demonstrativă nouă, aplică întâi migrările, apoi folosește
 | `manager@prism.demo` | Setările stației și ale proiectului atribuit: integrări, tracker, decizii, operații de livrare și preview. Acțiunile către furnizori păstrează aprobările proprii. |
 | `developer@prism.demo` | Citește proiectul atribuit, boardul și livrarea; folosește comentariile, verificarea de rating și Ask Prism. Nu poate modifica setările proiectului sau executa publicări. |
 
-Pornește pachetul și autentifică-te la `https://localhost:5081`. Folosește două profiluri de browser sau **Sign out** între roluri. Cookie-ul local este `Secure` și `HttpOnly`; sesiunea durează cel mult 8 ore. Nu există înregistrare publică, SSO sau administrare de membri din UI. Providerii folosesc în continuare credențiale comune pe această stație, nu identitățile Prism. Demo-ul rămâne pe loopback și presupune conturi și surse dedicate.
+Pornește pachetul și autentifică-te la `https://localhost:5081`. Folosește două profiluri de browser sau **Sign out** (bara de sus) între roluri. Cookie-ul local este `Secure` și `HttpOnly`; sesiunea durează cel mult 8 ore. Nu există înregistrare publică sau SSO. Providerii folosesc în continuare credențiale comune pe această stație, nu identitățile Prism. Demo-ul rămâne pe loopback și presupune conturi și surse dedicate.
+
+**Pe stația demo:** ambele conturi sunt deja create în PostgreSQL și asociate proiectului **DishRating**. Parolele pentru autentificarea la [Prism](https://localhost:5081/) sunt în fișierul Markdown local `IBMTools/.local/conturi-demo-prism.md`, exclus din Git. Copia protejată prin Windows DPAPI este în `.local/team-demo-credentials.dpapi`.
+
+### Adaugă un Developer din Admin dashboard
+
+Contul **Manager** este adminul demo. Deschide **Admin dashboard** în meniul lateral, selectează proiectul și completează **Display name** și **Email**. Prism creează contul cu rolul Developer pe proiectul selectat și afișează o parolă inițială generată, o singură dată. Transmite parola în privat înainte să închizi confirmarea. Nu se trimite email automat. Conturile existente nu sunt modificate, iar schimbarea parolei nu face parte din demo. Nu este necesară o migrare nouă pentru această funcție.
+
+**Verificat local:** în Chrome, pe o bază de test izolată, managerul a creat un Developer, iar noul cont s-a putut autentifica cu parola afișată și vedea proiectul. Reîncărcarea paginii nu a afișat parola din nou, iar o încercare cu același email nu a înlocuit parola inițială. Developerul nu a avut acces la dashboard; API-ul a răspuns `403` atât la listare, cât și la creare.
 
 ## 2. Scenariu de demo
 
@@ -49,3 +57,14 @@ Pentru repetiție după instalarea buildului nou: conectează-te ca manager, ver
 - `/api/v1/projects/{projectId}/features/{featureId}/comments` (`GET`, `POST`) și `/rating-conflict/{check,review}` sub același feature (`POST`). Autorul/reviewerul e stabilit de backend. Comentariile și verdictul nu se trimit la furnizori. Ștergerea feature-ului sau resetul proiectului demo șterg și aceste înregistrări.
 - **Verified locally, DB sintetică:** upgrade aditiv de la `FeatureDeliveryWizard` la `TeamDemoWorkspace`, startup repetat fără DDL, seed repetat fără parole, login/logout, acces interzis pe proiect străin și setări doar pentru manager, izolare transcript, comentarii cu ambii autori și repo neconfigurat raportat separat. Verdictul a rămas salvat după restart; un verdict opus și o confirmare pe o decizie înlocuită au primit `409`. API-ul a fost rulat pe 5082 într-o copie izolată; aplicația demo existentă a rămas pe 5081.
 - **Verified locally, Chromium:** login ca developer, comentarii vizibile în Overview, verdict salvat afișat după reverificare, controlul de aprobare ascuns și logout. Buildul .NET Release, `npm run lint` și `npm run build` au trecut. Detectorul din repo nu a produs un candidat verificat live în acest increment; proba pozitivă este cea pe cerința locală.
+
+### Test E2E de autentificare
+
+[Scenariul automat](../tools/e2e/team-auth.test.mjs) folosește Chrome instalat, Node.js și instanța Prism de la `https://localhost:5081`, cu certificatul HTTPS de încredere și conturile deja provisionate. Setează în terminal `PRISM_E2E_PROJECT_ID` cu UUID-ul proiectului demo și `PRISM_E2E_MANAGER_PASSWORD` / `PRISM_E2E_DEVELOPER_PASSWORD` din store-ul local. Din rădăcina `IBMTools`:
+
+```powershell
+npm.cmd --prefix tools/e2e ci
+npm.cmd --prefix tools/e2e test
+```
+
+Pe 15 decembrie 2026, testul a trecut pe instanța demo de la 5081 (`1/1`): accesul anonim a primit `401`, managerul a putut deschide formularul de setări, developerul a putut vedea proiectul dar nu și setările, API-ul a refuzat salvarea pentru developer (`403`), iar după fiecare logout accesul la proiect a cerut din nou autentificare. Scenariul nu creează date demo și nu testează integrările externe.

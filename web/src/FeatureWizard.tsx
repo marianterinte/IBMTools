@@ -8,10 +8,12 @@ import { deliveryCheckProfiles, deliveryPost, featureDeliveryRequest, useFeature
 import { FeatureActivity } from './FeatureActivity'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
 import { useWorkspaceSession } from './workspaceSessionContext'
+import { PenpotLayoutPreview, type PenpotLayout } from './PenpotLayoutPreview'
 import './FeatureDelivery.css'
 
 type Draft = { kind: string; message: string; planId?: string; repository?: string; base?: string; board?: string; branch?: string; proposal?: FeatureProposal;
-  expiresAt?: string; files?: string[]; sources?: { id: string; featureId: string; label: string; revision: number }[]; designId?: string; checkProfile?: string }
+  expiresAt?: string; files?: string[]; sources?: { id: string; featureId: string; label: string; revision: number }[]; designId?: string; checkProfile?: string;
+  designContext?: { url: string; observedAt: string; layout: PenpotLayout; revision?: number | null } }
 type Setup = { repositoryStatus: string; commit?: string; boardStatus: string; hasBoardWriteGrant: boolean; columns: string[]; observedAt: string }
 type WizardFields = { request: string; answer: string; designId: string; checkProfile?: string; draft?: Draft; proposal?: FeatureProposal; attempt?: string }
 
@@ -45,6 +47,8 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
   const { request, answer, designId, draft: savedDraft, proposal, checkProfile = 'Standard' } = fields
   const [local, setLocal] = useState(Boolean(boardCard))
   const [now, setNow] = useState(Date.now)
+  const [usePenpot, setUsePenpot] = useState(false)
+  const [penpotSession, setPenpotSession] = useState('')
   const api = `/api/v1/projects/${projectId}/feature-plans`
   const home = `/projects/${projectId}/features`
   const listSearch = typeof location.state?.featureListSearch === 'string' ? location.state.featureListSearch : ''
@@ -54,9 +58,12 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
     queryFn: ({ signal }) => featureDeliveryRequest<{ items: { id: string; provider: string; sourceUrl: string }[]; truncated: boolean }>(`/api/v1/projects/${projectId}/source-selections`, { signal }) })
   const frames = sources.data?.items.filter(item => item.provider === 'Figma' && new URL(item.sourceUrl).searchParams.has('node-id')) ?? []
   const setup = useMutation({ mutationFn: () => featureDeliveryRequest<Setup>(`${api}/check`, { method: 'POST' }) })
+  const savedBrief = useQuery({ queryKey: ['project', projectId, 'brief-implementation-options', briefId], enabled: Boolean(briefId), retry: false,
+    queryFn: ({ signal }) => featureDeliveryRequest<{ hasPenpotFrame?: boolean }>(`/api/v1${home}/${encodeURIComponent(briefId!)}/delivery`, { signal }) })
   const draft = useMutation({
     mutationFn: ({ answer, requestId }: { answer?: string; requestId: string }) => briefId
-      ? featureDeliveryRequest<Draft>(`/api/v1${home}/${encodeURIComponent(briefId)}/implementation-plan`, { method: 'POST' })
+      ? featureDeliveryRequest<Draft>(`/api/v1${home}/${encodeURIComponent(briefId)}/implementation-plan`,
+          deliveryPost({ usePenpot, ...(usePenpot ? { sessionId: penpotSession.trim() } : {}) }))
       : featureDeliveryRequest<Draft>(api, deliveryPost({ request, answer, requestId, allowIbm: true, designId: designId || undefined, checkProfile })),
     onSuccess: response => setFields(current => ({ ...current, draft: response, proposal: response.proposal, attempt: undefined })),
   })
@@ -78,7 +85,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
   const expired = Boolean(savedDraft?.expiresAt && Date.parse(savedDraft.expiresAt) <= now)
   const runnerReady = available.data?.runner === 'Ready'
   const canSubmit = enabled && !pending && !boardCard && (reviewing ? runnerReady && !expired
-    : Boolean(briefId || (request.trim() && (!question || answer.trim()))))
+    : Boolean(briefId ? !usePenpot || penpotSession.trim() : request.trim() && (!question || answer.trim())))
 
   useEffect(() => {
     if (boardCard) return
@@ -199,7 +206,15 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
                </fieldset>
                {expired ? <p className="notice" role="status">This plan expired. Go back and review a fresh plan; your request is still here.</p> : null}
                {!runnerReady ? <p className="notice" role="status">{available.data?.runner === 'NotConfigured' ? 'The DishRating runner is not configured for this repository.' : 'Start the local Podman runner before implementation.'} <button className="button button-secondary" type="button" disabled={available.isFetching} onClick={() => void available.refetch()}>Check runner again</button></p> : null}
-             </> : briefId ? <p>Prism verifies a fresh GitHub main commit and keeps the existing feature and any confirmed issue.</p> : <>
+              </> : briefId ? <>
+                <p>Prism verifies a fresh GitHub main commit and keeps the existing feature and any confirmed issue.</p>
+                {savedBrief.data?.hasPenpotFrame && account?.account.canManageWorkstation ? <div className="wizard-field">
+                  <label className="check-row"><input type="checkbox" checked={usePenpot} disabled={pending} onChange={event => setUsePenpot(event.target.checked)} /> Use the reviewed Penpot design in code</label>
+                  {usePenpot ? <><label htmlFor={`${id}-penpot-session`}>Connected Penpot plugin session ID</label>
+                    <input id={`${id}-penpot-session`} value={penpotSession} maxLength={128} required autoComplete="off" disabled={pending} onChange={event => setPenpotSession(event.target.value)} />
+                    <small>Open the attached frame's page and connect the plugin. Prism reads supported layers for your review; starting implementation sends that snapshot to IBM.</small></> : null}
+                </div> : null}
+              </> : <>
               <div className="wizard-field"><label htmlFor={`${id}-request`}>Describe the feature</label>
                 <textarea id={`${id}-request`} required maxLength={2200} rows={6} placeholder="Example: Let me rename a dish directly from the list, with a confirmation after saving…" value={request} disabled={pending}
                    onChange={event => { setFields({ request: event.target.value, answer: '', designId, checkProfile }); draft.reset() }} />
@@ -237,6 +252,10 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
                  <div><dt>Project board</dt><dd>{reviewing.target.board}</dd></div>
                  {reviewing.target.checkProfile ? <div><dt>Verification</dt><dd>{deliveryCheckProfiles[reviewing.target.checkProfile]}</dd></div> : null}
                  {reviewing.target.designId ? <div><dt>Design</dt><dd>Attached · not used in the AI plan</dd></div> : null}
+                 {reviewing.target.designContext ? <div><dt>Design input</dt><dd><a href={reviewing.target.designContext.url} target="_blank" rel="noreferrer">Open Penpot frame</a>
+                   {' · '}{reviewing.target.designContext.layout.layers.length} supported layers{reviewing.target.designContext.revision != null ? ` · revision ${reviewing.target.designContext.revision}` : ''} read {new Date(reviewing.target.designContext.observedAt).toLocaleString()}. This snapshot will be sent to IBM.
+                   <PenpotLayoutPreview layout={reviewing.target.designContext.layout} label="Penpot snapshot used for implementation" />
+                 </dd></div> : briefId ? <div><dt>Design input</dt><dd>Specification only</dd></div> : null}
               </dl>
                <p className="secondary">Implementation runs locally. Issue, branch, PR and board updates require later approval.</p>
                {(reviewing.target.files?.length || reviewing.target.sources?.length) ? <details className="form-divider"><summary>Context used for this plan</summary>

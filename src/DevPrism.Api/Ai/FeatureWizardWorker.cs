@@ -111,7 +111,7 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
         // Implementation and recovery can read the pinned repo; only the separately approved publication can write to GitHub.
         var result = await runner.ImplementFeature(job.ProjectId, job.Id, new(target.Repo, target.Base), proposal, profile, target.Model, model, ct,
             approvedBranch: WizardBranch(job.Id, target), progress: (stage, token) => SaveWizardStage(db, job, stage, clock, token),
-            failedCheck: failedCheck, checkProfile: target.CheckProfile);
+            failedCheck: failedCheck, checkProfile: target.CheckProfile, designContext: target.PenpotContext?.Layout);
         if (result.Result is not { Status: "Passed", Commit: { } head }) return new(result.Result);
         var diff = await runner.ReadFeatureDiff(job.ProjectId, target.Repo, target.Base, head, ct);
         return diff is null ? new(result.Result with { Status = "DiffUnavailable", Message = "The verified diff could not be loaded for approval." })

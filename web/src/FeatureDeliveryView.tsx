@@ -151,6 +151,8 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
   const checksPassed = evidence?.run.status === 'Passed'
   const failedRun = delivery.state === 'Blocked' ? evidence?.run : undefined
   const failure = failedRun ? summarizeFailure(failedRun) : undefined
+  const diagnostic = failedRun?.diagnostic
+  const legacyInvalidEdit = failedRun?.message.includes('(InvalidDraft)')
   const canFix = failedRun?.status === 'ChecksFailed'
   const canRetry = delivery.state === 'Blocked' && ['RunnerUnavailable', 'BaseUnavailable', 'RunnerFailed', 'NoImplementation', 'ChecksFailed', 'DiffUnavailable'].includes(evidence?.run.status ?? '')
   const boardColumn = remotePull?.state === 'merged' ? 'Done' : remotePull?.state === 'open' ? 'In Review' : undefined
@@ -187,6 +189,14 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
       {failure?.test ? <p><strong>Failed test:</strong> {failure.test}</p> : null}
       {failure?.location ? <p><code>{failure.location}</code></p> : null}
       {failure?.excerpt ? <pre className="delivery-diff" tabIndex={0}>{failure.excerpt}</pre> : null}
+      {diagnostic || legacyInvalidEdit ? <details className="form-divider">
+        <summary>View failure details</summary>
+        {diagnostic ? <>
+          <p><code>{diagnostic.code}</code>{diagnostic.elapsedMs != null ? ` · ${(diagnostic.elapsedMs / 1000).toFixed(1)} s` : ''}</p>
+          <p>{diagnostic.detail}</p>
+          <p>{diagnostic.nextStep}</p>
+        </> : <p>This earlier run recorded only that IBM returned an edit Prism could not validate. It did not record which validation rule failed. A new attempt can report that detail.</p>}
+      </details> : null}
       {!pull ? <p>Prism did not open a pull request for this run.</p> : null}
       {canManage && canFix ? <div className="button-row">
         <button type="button" className="button button-primary" disabled={resume.isPending}

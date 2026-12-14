@@ -7,9 +7,10 @@ export type FeatureProposal = {
 }
 export type Delivery = {
   state: string; repository: string; base: string; board: string; request: string; proposal: FeatureProposal
-  evidence?: { run: { status: string; message: string; branch?: string; commit?: string; output?: string; failedStage?: string }; diff?: string; review?: { head: string; notes: string } }
+  evidence?: { run: { status: string; message: string; branch?: string; commit?: string; output?: string; failedStage?: string;
+    diagnostic?: { code: string; detail: string; nextStep: string; elapsedMs?: number | null } }; diff?: string; review?: { head: string; notes: string } }
   publication?: { status: string; message: string; issueUrl?: string; boardUrl?: string; branchUrl?: string; pullRequest?: { url: string; number: number; head: string; merged: boolean } }
-  boardStatus?: string; updatedAt: string; hasDesign: boolean; featureId?: string; checkProfile?: string; manualBrief?: boolean
+  boardStatus?: string; updatedAt: string; hasDesign: boolean; featureId?: string; checkProfile?: string; manualBrief?: boolean; hasPenpotFrame?: boolean
 }
 
 export const deliveryCheckProfiles: Record<string, string> = { Standard: 'Standard API and React checks', CreateDish: 'Create dish checks', DeleteDish: 'Delete dish checks' }

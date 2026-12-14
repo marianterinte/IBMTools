@@ -1,10 +1,10 @@
 # Design feature, Delivery și App preview
 
-## Design feature: salvezi brief-ul, fără AI
+## Design feature: specificație și design opțional
 
-Din **Features → Design feature**, scrie titlul, comportamentul dorit și până la patru criterii de acceptare. Opțional, alege un design salvat în proiect sau lipește un link canonic Figma Design (fișier/frame) ori Penpot local. Prism păstrează linkul normalizat, fără tokenuri de partajare. Accesul la fișier nu se verifică prin simpla salvare. **Create or edit in provider (manual)** deschide editorul furnizorului; modificările de design se fac acolo.
+Din **Features → Design feature**, redactează specificația manual sau folosește **Generate specification with AI** pe baza ideii. Poți păstra doar brief-ul, atașa un design existent sau genera și aproba un frame editabil prin [Penpot MCP](10-design-feature-mcp-propunere.md). Figma rămâne referință. Un link lipit nu reprezintă o verificare a accesului.
 
-**Save brief in Prism** creează atomic feature-ul și brief-ul. Nu pornește modelul, runnerul sau o operație GitHub. Un brief introdus manual păstrează designul ca link (`LinkOnly`); pentru citiri separate folosește **Connections**. Atașamentul nu este inclus în issue-ul publicat.
+**Save designed feature** creează atomic feature-ul și brief-ul. Bifa **Publish to GitHub board** deschide după salvare review-ul de publicare, cu confirmare separată. Atașamentul nu este inclus în issue. La **Implement feature** poți porni din specificație sau include explicit snapshotul citit de la frame-ul Penpot confirmat de Prism. Review-ul arată layout-ul care va ajunge la IBM odată cu implementarea.
 
 ### Publicare opțională a brief-ului
 
@@ -24,6 +24,8 @@ Pentru un simplu record folosește **Save local record**. Pentru fluxul automati
 6. **Merge into main** cere confirmare distinctă. Serverul reverifică PR-ul asociat, diff-ul, head-ul testat, baza și eligibilitatea în GitHub. Când `main` a avansat, nu folosi planul vechi ca dovadă de integrare. Un merge confirmat din Prism încearcă să programeze rebuild-ul preview-ului pentru proiectul configurat.
 
 **Recuperare:** după restart, joburile vechi nefinalizate pot deveni `Interrupted`, iar o publicare întreruptă `PublishUnknown`. Reluarea implementării este explicită, pe aceeași înregistrare, și cere ca baza și contextul aprobate să fie încă valabile. La `NeedsNewPlan`, refă planul doar dacă nu există branch/PR publicat sau incert care trebuie reconciliat. Confirmările de branch/issue/PR se salvează pe măsură ce sunt obținute; `PublishPartial` sau `PublishUnknown` nu înseamnă că operația poate fi repetată de la zero. Recitește artefactele confirmate înainte de retry.
+
+**View failure details** afișează, când sunt disponibile, codul diagnosticului, durata apelului IBM și o acțiune recomandată. Separă erorile de autentificare, acces și cotă de răspunsurile fără editări sau care nu respectă formatul, fișierele permise ori limitele runnerului. Diagnosticul nu include răspunsul brut al modelului. Rulările vechi care au păstrat numai `InvalidDraft` nu pot arăta retrospectiv regula exactă care a eșuat.
 
 ## App preview: rulezi aplicația demo
 

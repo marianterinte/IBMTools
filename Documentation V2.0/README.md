@@ -16,13 +16,14 @@ Prism este un workspace web local, deschis la `https://localhost:5081`. În juru
 | Folosești Ask Prism sau verifici ce date ajung la IBM | [Ask Prism și AI settings](02-ask-prism.md) |
 | Configurezi un board ori verifici accesul la un work item sau design | [Conectivitate și surse](03-conectivitate.md) |
 | Salvezi un brief, implementezi, publici sau verifici demo-ul | [Design feature, Delivery și App preview](04-design-si-livrare.md) |
+| Generezi o specificație și creezi un frame editabil | [Design feature și Penpot MCP](10-design-feature-mcp-propunere.md) |
 | Urmărești implementarea din UI până în PostgreSQL | [Arhitectură, date și API](06-arhitectura-si-api.md) |
 
 ## Ce poți face în buildul analizat
 
 - **Fără AI:** creezi proiecte și înregistrări locale de tip Feature/User Story, cauți în registru, aprobi decizii versionate, salvezi briefuri cu referințe de design și citești un board GitHub Projects configurat, dacă ai acces.
 - **Cu AI:** Ask Prism răspunde informativ pentru proiectul activ. Un mod separat poate verifica un eșantion din repo și board. Pentru implementare există **New feature**, cu model OpenCode și un runner .NET + React dedicat DishRating; publicarea și merge-ul cer aprobări separate.
-- **Limite:** nu există import generic de artefacte cu istoric de conținut, sincronizare bidirecțională a registrului, editare directă în Figma/Penpot, Watchtower, graf de dependențe sau orchestrare multi-agent. Azure DevOps nu are listare de board în Prism. G0–G3 din specificația inițială nu sunt declarate închise de funcțiile demo GitHub.
+- **Limite:** crearea pe canvas este un pilot Penpot delimitat; nu există scriere în Figma, editare generală de canvas, sincronizare bidirecțională a registrului, Watchtower, graf de dependențe sau orchestrare multi-agent. Azure DevOps nu are listare de board în Prism. G0–G3 din specificația inițială nu sunt declarate închise de funcțiile demo GitHub.
 
 ## Ce fel de dovezi avem
 

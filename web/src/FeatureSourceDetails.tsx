@@ -40,10 +40,11 @@ export function FeatureDesign({ projectId, featureId }: { projectId: string; fea
   const result = read.data
   if (reference.isPending) return <p className="panel" role="status">Loading design reference…</p>
   if (reference.isError) return <p className="notice" role="status">This design reference is unavailable.</p>
-  if (reference.data?.status === 'LinkOnly') {
+  if (reference.data?.status === 'LinkOnly' || reference.data?.status === 'FrameLinked') {
     const provider = reference.data.provider === 'PenpotLocal' ? 'Penpot' : 'Figma'
     return <section className="panel" aria-label="Feature design">
-      <div className="panel-heading"><div><h2>Design</h2><p>Prism saved the link, not a copy of the design. Access is managed by {provider}.</p></div><Badge tone="neutral">{provider} · Link only</Badge></div>
+      <div className="panel-heading"><div><h2>Design</h2><p>Open the saved reference in {provider} to review or edit it.</p></div>
+        <Badge tone="neutral">{provider} · {reference.data.status === 'FrameLinked' ? 'Confirmed frame' : 'Link only'}</Badge></div>
       <a className="button button-secondary" href={reference.data.url} target="_blank" rel="noreferrer">Open in {provider}</a>
     </section>
   }

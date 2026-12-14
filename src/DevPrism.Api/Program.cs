@@ -57,6 +57,7 @@ app.Use(WorkspaceAccess.Enforce);
 
 var api = app.MapGroup("/api/v1").RequireAuthorization();
 api.MapWorkspaceAuth();
+api.MapWorkspaceAdmin();
 api.MapProjects();
 api.MapDemoReset();
 api.MapAppPreview();

@@ -1,0 +1,11 @@
+{
+  "name": "dev-prism-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test team-auth.test.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.2"
+  }
+}
