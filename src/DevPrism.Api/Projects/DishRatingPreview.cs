@@ -12,6 +12,8 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
 {
     private const string OwnerLabel = "devprism.app-preview";
     private const string RevisionLabel = "devprism.preview-main";
+    private const string MachineName = "podman-machine-default";
+    private const string ConnectionUnavailable = "The rootless Podman connection is unavailable. Check podman-machine-default in Podman Desktop, then check status again.";
     private const string AppUrl = "http://127.0.0.1:5181/";
     private static readonly HttpClient Readiness = new(new SocketsHttpHandler
     {
@@ -26,6 +28,7 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
     private readonly object gate = new();
     private Status? transition;
     private string? lastError;
+    private string? lastMachineError;
     private string? pendingRestart;
 
     /// <summary>Limits main-based preview builds to the same project and repository as the configured delivery runner.</summary>
@@ -38,44 +41,70 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
     internal async Task<Status> Read(Guid projectId, string? repository, CancellationToken ct)
     {
         if (ProfileFor(projectId) is not { } profile) return NotConfigured();
-        string? error;
+        string? error, machineError;
         lock (gate)
         {
             if (transition is { } active) return active;
             error = lastError;
+            machineError = lastMachineError;
         }
 
         Status observed;
+        var connectionReady = false;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(8));
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
         try
         {
-            await CheckPodman(profile, deadline.Token);
-            var pod = await FindPod(profile, deadline.Token);
-            if (pod is null)
-                observed = error is null ? new("Stopped", "The local preview is stopped.", null, true, false)
-                    : new("Failed", error, null, true, false);
-            else if (pod.State == "Running" && await IsReady(deadline.Token))
-                observed = new("Ready", error ?? "The React frontend and .NET API are responding.", AppUrl, false, true, Revision: pod.Revision,
-                    RefreshFailed: error is not null);
+            connectionReady = await IsRootlessConnectionReady(profile, deadline.Token);
+            if (!connectionReady)
+            {
+                observed = await InspectMachineState(profile, deadline.Token) switch
+                {
+                    "stopped" => new("PodmanStopped", machineError ?? "The Podman machine is stopped. Start Podman to enable the preview controls."),
+                    "starting" => new("Unavailable", "Podman is starting outside Prism. Check status once the machine is ready."),
+                    _ => new("Unavailable", machineError ?? ConnectionUnavailable),
+                };
+            }
             else
-                observed = new("Unavailable", error ?? "The preview exists but is not ready. Stop it, then start it again.", null, false, true);
+            {
+                var pod = await FindPod(profile, deadline.Token);
+                if (pod is null)
+                    observed = error is null ? new("Stopped", "The local preview is stopped.", CanStart: true)
+                        : new("Failed", error, CanStart: true);
+                else if (pod.State == "Running" && await IsReady(deadline.Token))
+                    observed = new("Ready", error ?? "The React frontend and .NET API are responding.", AppUrl, CanStop: true, Revision: pod.Revision,
+                        RefreshFailed: error is not null);
+                else
+                    observed = new("Unavailable", error ?? "The preview exists but is not ready. Stop it, then start it again.", CanStop: true);
+            }
         }
         catch (Exception ex) when (IsOperationFailure(ex) && !ct.IsCancellationRequested)
         {
-            observed = new("Unavailable", Explain(ex, "Podman could not be checked. Start the rootless Podman machine and refresh."), null, false, false);
+            observed = new("Unavailable", Explain(ex, connectionReady ? "Podman is reachable, but the preview pod could not be checked."
+                : ConnectionUnavailable));
         }
-        lock (gate) return transition ?? observed with { CanRestartFromMain = CanRestartFromMain(projectId, repository) };
+        lock (gate)
+        {
+            if (transition is { } active) return active;
+            if (connectionReady && lastMachineError == machineError) lastMachineError = null;
+            return observed with { CanRestartFromMain = (observed.CanStart || observed.CanStop) && CanRestartFromMain(projectId, repository) };
+        }
     }
 
     /// <summary>Serializes lifecycle actions and keeps an accepted operation independent of browser navigation.</summary>
-    internal Status Request(Guid projectId, bool start)
+    internal Status Request(Guid projectId, bool start) => Request(projectId, start ? Operation.Start : Operation.Stop);
+
+    /// <summary>Lets the configured preview project explicitly recover a stopped Windows Podman machine.</summary>
+    internal Status RequestPodmanStart(Guid projectId) => OperatingSystem.IsWindows() ? Request(projectId, Operation.StartPodman)
+        : new("NotConfigured", "This preview can only start the Podman machine on Windows.");
+
+    private Status Request(Guid projectId, Operation operation)
     {
         if (ProfileFor(projectId) is not { } profile) return NotConfigured();
         lock (gate)
         {
             if (transition is not null) return new("Busy", "Another preview operation is still running.");
-            return Begin(profile, start, null);
+            return Begin(profile, operation);
         }
     }
 
@@ -86,49 +115,69 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
         var repo = GitHubRepoRef.Parse(repository)!;
         lock (gate)
         {
-            if (transition is null) return Begin(profile, true, repo);
+            if (transition is null) return Begin(profile, Operation.Start, repo);
             if (afterMerge) pendingRestart = repo;
             return new("Busy", "Another preview operation is still running.");
         }
     }
 
     /// <summary>Starts one lifecycle operation under the preview gate.</summary>
-    private Status Begin(Profile profile, bool start, string? repository)
+    private Status Begin(Profile profile, Operation operation, string? repository = null)
     {
-        var receipt = repository is not null ? new Status("Restarting", "Rebuilding the frontend and API from GitHub main…", CanRestartFromMain: true)
-            : start ? new("Starting", "Building and starting DishRating in Podman…") : new("Stopping", "Stopping the DishRating preview…");
+        Status receipt = operation switch
+        {
+            Operation.StartPodman => new("StartingPodman", "Starting the Podman machine and checking its rootless connection…"),
+            Operation.Stop => new("Stopping", "Stopping the DishRating preview…"),
+            _ => repository is null ? new("Starting", "Building and starting DishRating in Podman…")
+                : new("Restarting", "Rebuilding the frontend and API from GitHub main…"),
+        };
         transition = receipt;
-        lastError = null;
-        _ = Task.Run(() => Change(profile, start, repository));
+        if (operation == Operation.StartPodman) lastMachineError = null;
+        else lastError = null;
+        _ = Task.Run(() => Change(profile, operation, repository));
         return receipt;
     }
 
     /// <summary>Runs the accepted operation with a deadline and records sanitized failures for the status view.</summary>
-    private async Task Change(Profile profile, bool start, string? repository)
+    private async Task Change(Profile profile, Operation operation, string? repository)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
-        deadline.CancelAfter(start ? TimeSpan.FromMinutes(3) : TimeSpan.FromSeconds(25));
+        deadline.CancelAfter(operation switch
+        {
+            Operation.StartPodman => TimeSpan.FromMinutes(2),
+            Operation.Stop => TimeSpan.FromSeconds(25),
+            _ => TimeSpan.FromMinutes(3),
+        });
         string? error = null;
         try
         {
-            await CheckPodman(profile, deadline.Token);
-            if (start) await Start(profile, repository, deadline.Token);
-            else if (await FindPod(profile, deadline.Token) is { } pod) await Remove(profile, pod.Id, deadline.Token);
+            if (operation == Operation.StartPodman) await StartPodman(profile, deadline.Token);
+            else
+            {
+                if (!await IsRootlessConnectionReady(profile, deadline.Token)) throw new PreviewFailure(ConnectionUnavailable);
+                if (operation == Operation.Start) await Start(profile, repository, deadline.Token);
+                else if (await FindPod(profile, deadline.Token) is { } pod) await Remove(profile, pod.Id, deadline.Token);
+            }
         }
         catch (Exception ex) when (IsOperationFailure(ex))
         {
-            error = Explain(ex, start ? "The preview could not start. Check Podman and the local DishRating profile."
-                : "The preview could not stop. Check Podman and try again.");
+            error = Explain(ex, operation switch
+            {
+                Operation.StartPodman => "Prism could not start Podman. Start the existing machine in Podman Desktop, then check status again.",
+                Operation.Stop => "The preview could not stop. Check Podman and try again.",
+                _ => "The preview could not start. Check Podman and the local DishRating profile.",
+            });
         }
         finally
         {
             lock (gate)
             {
-                lastError = error;
+                if (operation == Operation.StartPodman) lastMachineError = error;
+                else lastError = error;
                 transition = null;
                 var queued = pendingRestart;
                 pendingRestart = null;
-                if (queued is not null && !lifetime.ApplicationStopping.IsCancellationRequested) Begin(profile, true, queued);
+                if (queued is not null && !lifetime.ApplicationStopping.IsCancellationRequested) Begin(profile, Operation.Start, queued);
             }
         }
     }
@@ -273,12 +322,45 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
         { return false; }
     }
 
-    /// <summary>Queries only the selected rootless Podman connection.</summary>
-    private static async Task CheckPodman(Profile profile, CancellationToken ct)
+    /// <summary>Queries only the selected Podman connection and never falls back to rootful.</summary>
+    private static async Task<bool> IsRootlessConnectionReady(Profile profile, CancellationToken ct)
     {
-        var result = await Run(profile, ["info", "--format", "{{.Host.Security.Rootless}}"], ct);
-        if (result is not { Exit: 0, Output: "true" })
-            throw new PreviewFailure("Start the rootless Podman machine, then refresh this page.");
+        using var probe = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        probe.CancelAfter(TimeSpan.FromSeconds(4));
+        try
+        {
+            return await Run(profile, ["info", "--format", "{{.Host.Security.Rootless}}"], probe.Token) is { Exit: 0, Output: "true" };
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
+    }
+
+    /// <summary>Inspects the existing Windows machine with the local CLI, independently of its remote socket.</summary>
+    private static async Task<string?> InspectMachineState(Profile profile, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        var result = await Run(profile, ["machine", "inspect", "--format", "{{.State}}", MachineName], ct, machineCommand: true);
+        return result.Exit == 0 ? result.Output : null;
+    }
+
+    /// <summary>Starts only the pre-existing named VM; it never initializes, reconfigures, or stops a machine.</summary>
+    private static async Task StartPodman(Profile profile, CancellationToken ct)
+    {
+        if (await IsRootlessConnectionReady(profile, ct)) return;
+        var state = await InspectMachineState(profile, ct);
+        if (state == "stopped")
+        {
+            var result = await Run(profile, ["machine", "start", "--no-info", MachineName], ct, machineCommand: true);
+            if (result.Exit != 0 && await InspectMachineState(profile, ct) is not ("running" or "starting"))
+                throw new PreviewFailure("Podman did not start. Retry here or start the existing machine in Podman Desktop.");
+        }
+        else if (state is not ("running" or "starting")) throw new PreviewFailure(ConnectionUnavailable);
+
+        for (var attempt = 0; attempt < 12; attempt++)
+        {
+            if (await IsRootlessConnectionReady(profile, ct)) return;
+            await Task.Delay(TimeSpan.FromSeconds(1), ct);
+        }
+        throw new PreviewFailure("Podman was started, but its rootless connection is not ready. Check the podman-machine-default connection in Podman Desktop.");
     }
 
     /// <summary>Resolves the owned pod by exact name and label, never adopting an unrelated workload.</summary>
@@ -349,15 +431,20 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
         return result.Exit == 0 ? result.Output : throw new PreviewFailure(failure);
     }
 
-    /// <summary>Invokes rootless Podman without a host shell, using bounded output and a minimal environment.</summary>
-    private static async Task<(int Exit, string Output)> Run(Profile profile, string[] args, CancellationToken ct)
+    /// <summary>Invokes Podman without a host shell, using bounded output and a minimal environment.</summary>
+    private static async Task<(int Exit, string Output)> Run(Profile profile, string[] args, CancellationToken ct, bool machineCommand = false)
     {
         var start = new ProcessStartInfo(profile.Podman) { UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
         start.Environment.Clear();
         foreach (var name in new[] { "PATH", "SystemRoot", "WINDIR", "PROGRAMDATA", "USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "XDG_RUNTIME_DIR" })
             if (Environment.GetEnvironmentVariable(name) is { } value) start.Environment[name] = value;
-        foreach (var arg in new[] { "--connection", "podman-machine-default" }.Concat(args)) start.ArgumentList.Add(arg);
+        if (!machineCommand)
+        {
+            start.ArgumentList.Add("--connection");
+            start.ArgumentList.Add(MachineName);
+        }
+        foreach (var arg in args) start.ArgumentList.Add(arg);
         using var process = Process.Start(start) ?? throw new PreviewFailure("Podman could not start.");
         process.StandardInput.Close();
         var output = Drain(process.StandardOutput, 12_000, ct);
@@ -383,6 +470,8 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
 
     /// <summary>Explains missing workstation configuration without exposing paths.</summary>
     private static Status NotConfigured() => new("NotConfigured", "A local Podman preview profile is not configured for this project.");
+
+    private enum Operation { Start, Stop, StartPodman }
 
     private sealed record Profile(string Podman, string Checkout, string DotNetImage, string NodeImage, string Name)
     {

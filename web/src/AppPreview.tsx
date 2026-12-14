@@ -4,7 +4,8 @@ import { Badge, ContextCard, Icon, PageIntro, WorkspaceColumns } from './Workspa
 import { useAppPreview } from './appPreviewApi'
 
 const labels = {
-  NotConfigured: 'Not configured', Stopped: 'Stopped', Starting: 'Starting',
+  NotConfigured: 'Not configured', PodmanStopped: 'Podman stopped', StartingPodman: 'Starting Podman',
+  Stopped: 'Preview stopped', Starting: 'Starting preview',
   Ready: 'Ready', Stopping: 'Stopping', Restarting: 'Updating from main', Unavailable: 'Unavailable', Failed: 'Preview failed',
 } as const
 
@@ -18,7 +19,8 @@ export function MergedFeaturePreview({ projectId }: { projectId: string }) {
     <span className="icon-tile"><Icon name="play" /></span>
     <div>
       <span className="eyebrow">App preview</span>
-      <h3>{liveFromMain ? 'Preview ready' : active ? 'Updating preview' : 'View the merged changes'}</h3>
+      <h3>{liveFromMain ? 'Preview ready' : data?.state === 'StartingPodman' ? 'Starting Podman'
+        : active ? 'Updating preview' : 'View the merged changes'}</h3>
       <p role="status">{change.error?.message ?? (status.isError ? 'Preview status could not be checked.'
         : data?.message ?? 'Checking the local preview…')}
         {data?.revision ? <> GitHub main @ <code>{data.revision.slice(0, 12)}</code>.</> : null}</p>
@@ -39,14 +41,15 @@ export function AppPreview({ projectId }: { projectId: string }) {
   return <>
     <PageIntro eyebrow="Project / Runtime" title="App" accent="preview" description="Run the local DishRating application in Podman and open it in a new browser tab." />
     <WorkspaceColumns context={<ContextCard title="Local runtime" icon="info">
-      <p>The preview runs on this workstation. Restart from main to pick up merged changes, or start from the configured checkout to try local changes.</p>
+      <p>Start from the configured checkout to try local changes, or restart from main to pick up merged changes.</p>
+      <p>Start Podman only starts the existing machine. Stop preview only stops DishRating and leaves the shared Podman machine running.</p>
     </ContextCard>}>
       <section className="panel" aria-labelledby="app-preview-title">
         <div className="panel-heading">
           <span className="icon-tile"><Icon name="play" /></span>
           <div><h2 id="app-preview-title">DishRating</h2><p>React frontend and .NET API</p></div>
           <div className="app-preview-status" role="status"><Badge tone={data?.refreshFailed ? 'warning' : data?.state === 'Ready' ? 'good'
-            : data?.state === 'Failed' || data?.state === 'Unavailable' || status.isError ? 'warning' : 'neutral'}>
+            : data?.state === 'Failed' || data?.state === 'Unavailable' || data?.state === 'PodmanStopped' || status.isError ? 'warning' : 'neutral'}>
             {data?.refreshFailed ? 'Previous build running' : data ? labels[data.state] : status.isError ? 'Status unavailable' : 'Checking…'}
           </Badge></div>
         </div>
@@ -54,6 +57,8 @@ export function AppPreview({ projectId }: { projectId: string }) {
           {data.revision ? <> GitHub main @ <code>{data.revision.slice(0, 12)}</code>.</> : null}</p> : null}
         {status.isError || change.isError ? <p className="notice error" role="alert">{(change.error ?? status.error)?.message}</p> : null}
         <div className="button-row">
+          {data?.state === 'PodmanStopped' || data?.state === 'StartingPodman' ? <button type="button" className="button button-primary"
+            disabled={active} onClick={() => change.mutate('podman/start')}><Icon name="play" />{active ? 'Starting Podman…' : 'Start Podman'}</button> : null}
           {data?.canStart ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('start')}><Icon name="play" /> Start from checkout</button> : null}
           {appUrl ? <a className="button button-primary" href={appUrl} target="_blank" rel="noopener noreferrer">{data?.refreshFailed ? 'View previous build' : 'View live'} <Icon name="arrow" /></a> : null}
           {data?.canRestartFromMain ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('restart')}>Restart from main</button> : null}

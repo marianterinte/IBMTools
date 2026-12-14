@@ -18,6 +18,8 @@ internal static class AppPreviewEndpoints
             .ProducesProblem(403).ProducesProblem(409).ProducesProblem(503);
         preview.MapPost("/stop", Stop).Produces<DishRatingPreview.Status>(202).Produces(404)
             .ProducesProblem(403).ProducesProblem(409).ProducesProblem(503);
+        preview.MapPost("/podman/start", StartPodman).Produces<DishRatingPreview.Status>(202).Produces(404)
+            .ProducesProblem(403).ProducesProblem(409).ProducesProblem(503);
         preview.MapPost("/restart", Restart).Produces<DishRatingPreview.Status>(202).Produces(404)
             .ProducesProblem(403).ProducesProblem(409).ProducesProblem(503);
     }
@@ -33,6 +35,10 @@ internal static class AppPreviewEndpoints
     /// <summary>Accepts an explicit stop of the configured project preview.</summary>
     private static Task<IResult> Stop(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, CancellationToken ct) =>
         ForProject(projectId, db, _ => Task.FromResult(Receipt(projectId, preview.Request(projectId, false))), ct);
+
+    /// <summary>Explicitly starts the existing fixed Podman machine for the configured project.</summary>
+    private static Task<IResult> StartPodman(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, CancellationToken ct) =>
+        ForProject(projectId, db, _ => Task.FromResult(Receipt(projectId, preview.RequestPodmanStart(projectId))), ct);
 
     /// <summary>Rebuilds the configured project's preview from its saved delivery repository.</summary>
     private static Task<IResult> Restart(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, CancellationToken ct) =>

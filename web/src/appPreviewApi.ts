@@ -1,7 +1,7 @@
 // ADR-26. Shares the local preview state between App preview and feature delivery.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-type PreviewState = 'NotConfigured' | 'Stopped' | 'Starting' | 'Ready' | 'Stopping' | 'Restarting' | 'Unavailable' | 'Failed'
+type PreviewState = 'NotConfigured' | 'PodmanStopped' | 'StartingPodman' | 'Stopped' | 'Starting' | 'Ready' | 'Stopping' | 'Restarting' | 'Unavailable' | 'Failed'
 type PreviewStatus = {
   state: PreviewState; message: string; url: string | null; canStart: boolean; canStop: boolean
   canRestartFromMain: boolean; revision?: string | null; refreshFailed: boolean
@@ -11,7 +11,7 @@ export const appPreviewKey = (projectId: string) => ['project', projectId, 'app-
 
 /** Reports whether the preview is building or changing containers. */
 export function previewInProgress(state?: PreviewState) {
-  return state === 'Starting' || state === 'Stopping' || state === 'Restarting'
+  return state === 'StartingPodman' || state === 'Starting' || state === 'Stopping' || state === 'Restarting'
 }
 
 /** Reads or changes the preview via the scoped, same-origin Prism API. */
@@ -32,7 +32,7 @@ export function useAppPreview(projectId: string) {
   const status = useQuery({ queryKey: key, queryFn: ({ signal }) => previewRequest(path, { signal }),
     retry: false, refetchInterval: query => previewInProgress(query.state.data?.state) ? 1200 : 15000 })
   const change = useMutation({
-    mutationFn: (action: 'start' | 'stop' | 'restart') => previewRequest(`${path}/${action}`, { method: 'POST' }),
+    mutationFn: (action: 'podman/start' | 'start' | 'stop' | 'restart') => previewRequest(`${path}/${action}`, { method: 'POST' }),
     onMutate: () => cache.cancelQueries({ queryKey: key, exact: true }),
     onSuccess: result => { cache.setQueryData(key, result) },
   })
