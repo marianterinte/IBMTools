@@ -11,12 +11,21 @@ internal sealed partial record SourceSelection(string Provider, string ScopeKey,
     internal const string Boards = "AzureDevOpsBoards";
     internal const string Figma = "Figma";
     internal const string GitHub = "GitHubProjects";
+    internal const string Penpot = "PenpotLocal";
+    internal const string PenpotOrigin = "http://127.0.0.1:9001";
     internal const string Prefix = "selection-v1:";
     internal const int MaxUrlLength = 2048;
 
     internal static bool TryParse(string? provider, string? input, [NotNullWhen(true)] out SourceSelection? selection)
     {
         selection = null;
+        if (provider == Penpot && TryPenpotLink(input, out var fileId, out var pageId, out var teamId))
+        {
+            var penpotPath = $"/?screen=workspace&file-id={fileId:D}" + (pageId is Guid page ? $"&page-id={page:D}" : "")
+                + (teamId is Guid team ? $"&team-id={team:D}" : "");
+            selection = new(Penpot, Prefix + penpotPath, PenpotOrigin + penpotPath);
+            return true;
+        }
         var text = input?.Trim();
         if (text is not { Length: > 0 and <= MaxUrlLength }
             || text.Any(char.IsControl) || text.Contains('\\')
@@ -48,8 +57,40 @@ internal sealed partial record SourceSelection(string Provider, string ScopeKey,
     {
         Boards => "https://dev.azure.com",
         GitHub => GitHubProjectRef.Origin,
+        Penpot => PenpotOrigin,
         _ => "https://www.figma.com",
     };
+
+    /// <summary>Accepts only file links from the fixed local instance and retains no share token or arbitrary parameter.</summary>
+    internal static bool TryPenpotLink(string? input, out Guid fileId, out Guid? pageId, out Guid? teamId)
+    {
+        fileId = default;
+        pageId = null;
+        teamId = null;
+        var text = input?.Trim();
+        if (text is not { Length: > 0 and <= MaxUrlLength } || text.Any(char.IsControl) || text.Contains('\\')
+            || !Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttp || uri.Port != 9001
+            || uri.Host is not ("127.0.0.1" or "localhost") || uri.UserInfo.Length != 0) return false;
+        var route = uri.AbsolutePath;
+        var query = uri.Query;
+        if (uri.Fragment.StartsWith("#/", StringComparison.Ordinal))
+        {
+            if (route != "/" || query.Length != 0) return false;
+            var parts = uri.Fragment[1..].Split('?', 2);
+            route = parts[0];
+            query = parts.Length == 2 ? parts[1] : "";
+        }
+        if (route is not ("/workspace" or "/view" or "/")) return false;
+        var parameters = QueryHelpers.ParseQuery(query);
+        if (parameters.TryGetValue("screen", out var screens) && (screens.Count != 1 || screens[0] is not ("workspace" or "viewer"))) return false;
+        if (!parameters.TryGetValue("file-id", out var files) || files.Count != 1
+            || !Guid.TryParseExact(files[0], "D", out fileId) || fileId == Guid.Empty) return false;
+        if (parameters.TryGetValue("page-id", out var pages) && pages.Count == 1
+            && Guid.TryParseExact(pages[0], "D", out var page) && page != Guid.Empty) pageId = page;
+        if (parameters.TryGetValue("team-id", out var teams) && teams.Count == 1
+            && Guid.TryParseExact(teams[0], "D", out var team) && team != Guid.Empty) teamId = team;
+        return true;
+    }
 
     private static string? BoardsPath(Uri uri)
     {

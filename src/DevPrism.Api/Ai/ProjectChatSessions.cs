@@ -2,6 +2,7 @@
 namespace DevPrism.Api.Ai;
 
 using System.Text.Json;
+using DevPrism.Api.Mcp;
 using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -74,22 +75,25 @@ internal static partial class ProjectChatEndpoints
 
     /// <summary>Records one exchange. AI sends require explicit approval for this message and support replay of completed results.</summary>
     private static Task<IResult> SaveTurn(Guid projectId, Guid sessionId, PostTurn input, DevPrismDbContext db, IConfiguration configuration,
-        IbmProfiles profiles, OpenCodeModelProbe probe, TimeProvider clock, CancellationToken ct) =>
+        IbmProfiles profiles, OpenCodeModelProbe probe, TimeProvider clock, GitHubRepoReader repos, DotNetReactBootstrap runner,
+        GitHubAuthorization github, ILoggerFactory logs, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
             var text = input.Text?.Trim();
             if (input.RequestId == Guid.Empty) return Invalid("requestId", "Supply a message ID.");
             if (text is not { Length: > 0 and <= 2200 } || text.Contains('\0')) return Invalid("text", "Enter a message of at most 2200 characters.");
             if (input.Intent is PlanIntent or IbmDraftIntent or "draft-feature") return UseFeatureWizard(projectId);
-            if (input.Sources is not null) return Invalid("sources", "Ask Prism only uses the local project workspace. Read external sources from Features or Connections.");
+            if (input.Sources is not null) return Invalid("sources", "Folosește modul de verificare; sursele se aleg doar din proiectul curent.");
+            if (input.VerifySources && input.Intent != ConversationIntent) return Invalid("verifySources", "Verificarea este disponibilă numai în conversație.");
             if (input.Intent == ConversationIntent)
             {
                 if (CreatesWork(NormalizeChat(text)))
-                    return await PersistTurn(projectId, sessionId, input, text, db, clock, WizardHandoff(projectId), ct);
+                    return await PersistTurn(projectId, sessionId, input, text, db, clock,
+                        WizardHandoff(projectId) with { VerifiedSources = input.VerifySources }, ct);
                 if (input.AllowIbm != true) return Invalid("allowIbm", "Enable IBM AI for this conversation before sending context.");
                 if (input.ExpectedModel is not { Length: > 0 and <= 160 } model)
                     return Invalid("expectedModel", "Enable AI for the displayed OpenCode model before sending this message.");
-                return await SaveAskTurn(projectId, sessionId, input, model, text, db, profiles, probe, clock, ct);
+                return await SaveAskTurn(projectId, sessionId, input, model, text, db, profiles, probe, clock, repos, runner, github, logs, ct);
             }
             return await PersistTurn(projectId, sessionId, input, text, db, clock, null, ct);
         });
@@ -133,7 +137,8 @@ internal static partial class ProjectChatEndpoints
             && row.SessionId == sessionId && row.Id == input.RequestId, ct);
         if (prior is null) return null;
         var turn = ToTurn(prior);
-        return prior.Text == text && prior.Intent == input.Intent && turn.Reply.SourceRequest == input.Sources ? Results.Ok(turn)
+        return prior.Text == text && prior.Intent == input.Intent && turn.Reply.SourceRequest == input.Sources
+            && turn.Reply.VerifiedSources == input.VerifySources ? Results.Ok(turn)
             : Conflict("The message ID was already used with different text or action.");
     }
 
@@ -163,7 +168,8 @@ internal static partial class ProjectChatEndpoints
     private static Turn ToTurn(ProjectChatTurnRecord row) => new(row.Id, row.Text, row.CreatedAt, JsonSerializer.Deserialize<Reply>(row.ReplyJson)!);
     private static IResult Conflict(string title) => Results.Problem(statusCode: 409, title: title);
 
-    internal sealed record PostTurn(Guid RequestId, string? Intent, string? Text, bool? AllowIbm = null, string? ExpectedModel = null, SourceOptions? Sources = null);
+    internal sealed record PostTurn(Guid RequestId, string? Intent, string? Text, bool? AllowIbm = null, string? ExpectedModel = null,
+        SourceOptions? Sources = null, bool VerifySources = false);
     internal sealed record Session(Guid Id, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int TurnCount);
     internal sealed record Sessions(Session[] Items);
     internal sealed record Turn(Guid Id, string Text, DateTimeOffset CreatedAt, Reply Reply);

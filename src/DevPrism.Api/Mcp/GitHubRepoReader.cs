@@ -40,8 +40,13 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
     internal Task<Observation> ReadMainFiles(string repository, string[] paths, CancellationToken ct) =>
         Observe(repository, null, null, paths, ct, MainRef);
 
+    /// <summary>Samples committed code and first-parent history from one verified GitHub snapshot.</summary>
+    internal Task<Observation> Investigate(string repository, string topic, bool useMain, CancellationToken ct) =>
+        Observe(repository, null, topic, null, ct, useMain ? MainRef : "HEAD", investigate: true);
+
     /// <summary>Verifies the advertised ref, fetches bounded blobs, and rejects a branch change during the read.</summary>
-    private async Task<Observation> Observe(string repository, string? expected, string? topic, string[]? paths, CancellationToken ct, string reference = "HEAD")
+    private async Task<Observation> Observe(string repository, string? expected, string? topic, string[]? paths, CancellationToken ct,
+        string reference = "HEAD", bool investigate = false)
     {
         if (GitHubRepoRef.Parse(repository) is not { } target) return new("RepositoryRequired");
         var git = GitPath();
@@ -64,7 +69,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
 
             var init = await Run(git, directory, ["init", "--bare", "--quiet", "--template="], 4096, cancel);
             if (init.Exit != 0) return new("Unavailable");
-            var fetch = await Run(git, directory, ["fetch", "--quiet", "--no-auto-maintenance", "--depth=1", "--no-tags",
+            var fetch = await Run(git, directory, ["fetch", "--quiet", "--no-auto-maintenance", investigate ? "--depth=16" : "--depth=1", "--no-tags",
                 "--no-recurse-submodules", $"--filter=blob:limit={MaxFileBytes + 1}", remote, reference], 4096, cancel);
             if (fetch.Exit != 0) return new(Failure(fetch));
             // Do not accept an unfiltered fetch when a server declines partial clone filtering.
@@ -76,6 +81,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
             if (tree.Limited) return new("IncompleteTree", commit);
             if (tree.Exit != 0) return new("UnverifiedResponse");
             var files = tree.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(ParseEntry).OfType<Entry>().ToArray();
+            if (investigate) return await InspectSnapshot(git, directory, commit, topic!, files, cancel);
             Entry[] selected;
             if (paths is not null)
             {
@@ -114,6 +120,68 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
             slot.Release();
         }
     }
+
+    private static bool IsDocumentation(string path) => Path.GetExtension(path).Equals(".md", StringComparison.OrdinalIgnoreCase)
+        || Path.GetFileName(path).Equals("README", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Prefers relevant paths, entry points and recently changed source over a generic README sample.</summary>
+    private async Task<Observation> InspectSnapshot(string git, string directory, string commit, string topic, Entry[] files, CancellationToken ct)
+    {
+        var history = await Run(git, directory, ["log", "--first-parent", "--no-notes", "--no-show-signature", "-n", "12",
+            "--format=%H%x09%s", commit], 12_000, ct);
+        var commits = history is { Exit: 0, Limited: false } ? history.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(row => row.TrimEnd('\r').Split('\t', 2)).Where(row => row.Length == 2 && ValidCommit(row[0]))
+            .Select(row => new RecentCommit(row[0], row[1][..Math.Min(240, row[1].Length)])).ToArray() : null;
+        var touched = await Run(git, directory, ["log", "--first-parent", "--diff-merges=first-parent", "--no-notes", "--no-show-signature",
+            "--no-renames", "-n", "6", "--format=", "--name-only", "-z", commit, "--"], 96_000, ct);
+        var recentPaths = touched.Exit == 0 ? touched.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Select(path => path.TrimStart('\r', '\n')).ToHashSet(StringComparer.Ordinal) : [];
+        var terms = Words().Matches(topic).Select(match => match.Value).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToArray();
+        var candidates = files.Where(file => IsSource(file.Path) && !IsDocumentation(file.Path)).ToArray();
+        var selected = candidates.OrderByDescending(file => Score(file.Path, terms) + (recentPaths.Contains(file.Path) ? 4 : 0)
+            + (Path.GetFileNameWithoutExtension(file.Path).ToLowerInvariant() is "program" or "app" or "main" or "index" ? 3 : 0))
+            .ThenBy(file => file.Path, StringComparer.Ordinal).Take(10);
+        var excerpts = new List<Excerpt>();
+        foreach (var file in selected)
+        {
+            var blob = await Run(git, directory, ["cat-file", "blob", file.Sha], MaxFileBytes, ct);
+            if (blob.Exit != 0 || blob.Limited || blob.Output.Any(ch => char.IsControl(ch) && ch is not ('\r' or '\n' or '\t'))) continue;
+            excerpts.Add(new(file.Path, SampleCode(blob.Output, terms)));
+            if (excerpts.Count == 6) break;
+        }
+        // A README alone is not implementation evidence.
+        return new("Ready", commit, excerpts.ToArray(), commits, candidates.Length);
+    }
+
+    /// <summary>Keeps source line numbers and samples relevant code even when it is below the file header.</summary>
+    private static string SampleCode(string source, string[] terms)
+    {
+        const int limit = 3000;
+        var lines = source.ReplaceLineEndings("\n").Split('\n');
+        var chosen = new SortedSet<int>(Enumerable.Range(0, Math.Min(8, lines.Length)));
+        var anchors = lines.Select((line, number) => (number, score:
+            10 * terms.Count(term => line.Contains(term, StringComparison.OrdinalIgnoreCase)) + (EvidenceAnchor().IsMatch(line) ? 1 : 0)))
+            .Where(entry => entry.score > 0).OrderByDescending(entry => entry.score).ThenBy(entry => entry.number);
+        foreach (var (number, _) in anchors)
+        {
+            if (chosen.Contains(number)) continue;
+            for (var index = Math.Max(0, number - 1); index < Math.Min(lines.Length, number + 5); index++) chosen.Add(index);
+            if (chosen.Count >= 36) break;
+        }
+        if (chosen.Count <= 8)
+            for (var index = 8; index < Math.Min(32, lines.Length); index++) chosen.Add(index);
+        var excerpt = new StringBuilder();
+        foreach (var number in chosen)
+        {
+            var line = lines[number];
+            excerpt.Append(number + 1).Append(": ").AppendLine(line[..Math.Min(180, line.Length)]);
+            if (excerpt.Length >= limit) break;
+        }
+        return excerpt.ToString(0, Math.Min(limit, excerpt.Length));
+    }
+
+    [GeneratedRegex(@"\b(?:MapGet|MapPost|MapPut|MapPatch|MapDelete|fetch|onClick|onSubmit|describe|test)\s*[(=]|\bexport\s+(?:default|function|class|const)\b", RegexOptions.NonBacktracking)]
+    private static partial Regex EvidenceAnchor();
 
     private string? GitPath()
     {
@@ -221,5 +289,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
     private sealed record Command(int Exit, string Output, string Error, bool Limited);
     private sealed record Entry(string Path, string Sha, int Size, string Mode);
     internal sealed record Excerpt(string Path, string Text);
-    internal sealed record Observation(string Status, string? Commit = null, Excerpt[]? Excerpts = null);
+    internal sealed record RecentCommit(string Sha, string Subject);
+    internal sealed record Observation(string Status, string? Commit = null, Excerpt[]? Excerpts = null,
+        RecentCommit[]? RecentCommits = null, int CandidateFiles = 0);
 }

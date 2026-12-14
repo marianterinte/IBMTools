@@ -17,6 +17,11 @@ const providers = {
     hint: 'Paste a GitHub Projects link from a personal account or an organization. A board view link also works.',
     placeholder: 'https://github.com/users/example/projects/1',
   },
+  PenpotLocal: {
+    title: 'Penpot',
+    hint: 'Copiază linkul editorului Penpot local. Linkul se salvează numai în acest proiect.',
+    placeholder: 'http://127.0.0.1:9001/?screen=workspace&file-id=…',
+  },
 } as const
 
 type Provider = keyof typeof providers
@@ -25,7 +30,10 @@ type SelectionList = { items: Selection[]; truncated: boolean }
 
 async function request(path: string, init?: RequestInit) {
   const response = await fetch(path, { cache: 'no-store', ...init })
-  if (response.status === 400) throw new Error('Enter a supported HTTPS link for this provider.')
+  if (response.status === 400) {
+    const problem = await response.json().catch(() => null) as { errors?: Record<string, string[]> } | null
+    throw new Error(problem?.errors?.sourceUrl?.[0] ?? 'Enter a supported source link for this provider.')
+  }
   if (response.status === 404) throw new Error('This project or source link is no longer available. Refresh the page to see the latest list.')
   if (response.status === 409) {
     const problem = await response.json().catch(() => null) as { title?: string } | null

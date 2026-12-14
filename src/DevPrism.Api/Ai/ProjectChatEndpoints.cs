@@ -19,6 +19,7 @@ internal static partial class ProjectChatEndpoints
     {
         var chat = api.MapGroup("/projects/{projectId:guid}/chat");
         chat.MapPost("/messages", Send).Produces<Reply>().ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        chat.MapPost("/evidence/check", InspectEvidence).Produces<EvidenceSource[]>().ProducesValidationProblem().Produces(404).ProducesProblem(503);
         MapSessions(chat);
     }
 
@@ -134,5 +135,6 @@ internal static partial class ProjectChatEndpoints
     internal sealed record Reply(string Origin, Match[] Matches, bool Truncated, FeatureDraft? Draft, ModelUsage? Model = null,
         RegistryFilter? Filter = null, string? Guidance = null, bool OfferIbmDraft = false,
         PlanRevision? Plan = null, string? PlanningKind = null, PlanningSource[]? Context = null, bool ContextLimited = false,
-        ChatSource[]? Sources = null, SourceOptions? SourceRequest = null, string? WizardUrl = null);
+        ChatSource[]? Sources = null, SourceOptions? SourceRequest = null, string? WizardUrl = null,
+        bool VerifiedSources = false, EvidenceSource[]? Evidence = null);
 }

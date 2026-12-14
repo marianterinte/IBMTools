@@ -7,7 +7,16 @@ The app is a Streamable HTTP MCP client for Azure DevOps Boards, Figma Remote, a
 | Figma | `https://mcp.figma.com/mcp` (predefined) | A design file or frame URL. **Check source** requires a frame link with its node ID. |
 | Azure DevOps | `https://mcp.dev.azure.com/<organization>` (replace the organization slug and save) | A Boards project or work item link. **Check source** requires a work item in the organization configured in the effective profile. |
 
-Projects inherit the global settings unless you save a project override. **Use global profile** removes the override without deleting the source links. A project can select another approved Azure DevOps organization or disable a provider. Figma currently has one approved endpoint. The app rejects arbitrary server URLs and does not forward provider credentials to redirects. The database stores profile settings and resource links, **not OAuth tokens**. Inherited profiles share the same local sign-in; an override has its own local authorization. Sign in separately on another PC or after restarting the app. **Global** and **This project** change the settings scope while keeping the working project selected. **Back to project** restores the last work view in the same tab. The browser keeps navigation preferences, not provider credentials.
+**Global** and **This project** change the settings view while keeping the working project selected. Opening either view does not change credentials, profiles, or resource links. **Back to project** restores the last work view in the same tab.
+
+| Connection | What is shared | What belongs to the project |
+|---|---|---|
+| GitHub Projects | One OAuth setup and sign-in on this PC; reconnecting or disconnecting applies to all Prism projects. | Saved board links and the active tracker. Adding a link does not replace the shared account or set the tracker. |
+| [Penpot local](local-penpot.md) | One verified PAT on this PC, shared by both views. The card uses the local API, not MCP. | Saved design links. Adding or removing a link does not change the PAT. |
+| Figma Remote MCP / Azure DevOps | Global profile settings are the default. Projects that inherit the same profile share its local sign-in; a project override has its own authorization. | An explicit profile override applies only to this project. **Use global profile** removes that override without editing the global profile or deleting links. |
+| Figma REST (PAT) | One saved token on this PC, independent of Figma Remote MCP. | Design links and the file/frame being verified. |
+
+A project can select another approved Azure DevOps organization or disable its project profile. Figma Remote MCP currently has one approved endpoint. The database stores profile settings and resource links, not provider secrets. The browser keeps navigation preferences, not credentials. A green connection badge does not grant access to all resources; verify each saved link explicitly.
 
 ## Check Figma Desktop on this PC
 

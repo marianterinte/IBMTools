@@ -7,6 +7,8 @@ import { GitHubProjectsPanel } from './GitHubProjects'
 import { githubAuthMessages, githubCardStatus, useGitHubStatus } from './githubProjectsApi'
 import { McpProviderIcon, type McpCardId } from './McpProviderIcon'
 import { ProviderSourceLinks } from './ProviderConnections'
+import { PenpotLocalPanel } from './PenpotLocalPanel'
+import { penpotCardStatus, usePenpotStatus } from './penpotLocalApi'
 import { Badge, Icon, type ProjectOption } from './WorkspaceUi'
 import { credentialInputType } from './credentialInput'
 
@@ -83,6 +85,7 @@ const providerCards = [
   { id: 'AzureDevOpsBoards', title: 'Azure DevOps', description: 'Boards · Remote' },
   { id: 'Figma', title: 'Figma', description: 'Design · Remote and desktop' },
   { id: 'GitHubProjects', title: 'GitHub Projects', description: 'Boards · GitHub' },
+  { id: 'PenpotLocal', title: 'Penpot', description: 'Design · API local' },
 ] as const satisfies ReadonlyArray<{ id: McpCardId; title: string; description: string }>
 
 type CardStatus = { label: string; tone: 'good' | 'neutral' | 'warning' }
@@ -120,6 +123,7 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
   const desktop = useDesktopCheck()
   const figmaRest = useFigmaRestToken()
   const github = useGitHubStatus()
+  const penpot = usePenpotStatus()
   const id = useId()
   const [params] = useSearchParams()
   const callbackKey = params.get('mcpAuth') ?? ''
@@ -128,7 +132,8 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
   const githubCallback = Object.hasOwn(githubAuthMessages, githubCallbackKey) ? githubAuthMessages[githubCallbackKey] : undefined
   const provider = params.get('provider')
   const [expanded, setExpanded] = useState<McpCardId | null>(() => githubCallback || provider === 'github'
-    ? 'GitHubProjects' : callback || provider === 'figma' || provider === 'figma-rest' ? 'Figma' : provider === 'azure' ? 'AzureDevOpsBoards' : null)
+    ? 'GitHubProjects' : callback || provider === 'figma' || provider === 'figma-rest' ? 'Figma'
+      : provider === 'azure' ? 'AzureDevOpsBoards' : provider === 'penpot' ? 'PenpotLocal' : null)
   const [figmaTab, setFigmaTab] = useState<FigmaTab>('remote')
   const figmaTabButtons = useRef<Partial<Record<FigmaTab, HTMLButtonElement>>>({})
   const [figmaMethod, setFigmaMethod] = useState<'pat' | 'mcp'>(() => callback ? 'mcp' : 'pat')
@@ -167,7 +172,8 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
     const profile = profiles.data?.find((entry) => entry.provider === card.id)
     const mcpStatus = remoteCardStatus(profiles.isError ? undefined : profile, profiles.isPending)
     const status: CardStatus = card.id === 'GitHubProjects' ? githubCardStatus(github)
-      : card.id !== 'Figma' ? mcpStatus
+      : card.id === 'PenpotLocal' ? penpotCardStatus(penpot)
+        : card.id !== 'Figma' ? mcpStatus
         : figmaTab === 'desktop' ? desktopCardStatus(desktop) : figmaMethod === 'pat' ? figmaPatStatus : mcpStatus
     return { ...card, profile, status, detailId: `${id}-${card.id}` }
   })
@@ -198,6 +204,8 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
         <Badge tone={card.status.tone}>{card.status.label}</Badge>
       </div>
       {card.id === 'GitHubProjects' ? <GitHubProjectsPanel status={github} projectId={projectId}
+          projects={projects} projectsLoading={projectsLoading} expanded={expanded === card.id} />
+        : card.id === 'PenpotLocal' ? <PenpotLocalPanel status={penpot} projectId={projectId}
           projects={projects} projectsLoading={projectsLoading} expanded={expanded === card.id} />
         : card.id === 'Figma' ? <>
           <div className="provider-tabs" role="tablist" aria-label="Figma connection type">

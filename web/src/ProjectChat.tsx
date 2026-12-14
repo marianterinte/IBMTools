@@ -29,6 +29,7 @@ type Reply = {
   context?: PlanningSource[] | null
   contextLimited?: boolean
   sources?: { label: string; url: string | null; revision?: string | null }[] | null
+  evidence?: EvidenceSource[] | null
   truncated: boolean
   draft: Draft | null
   model?: { modelId: string; elapsedMs: number | null; inputTokens: number | null; outputTokens: number | null } | null
@@ -38,7 +39,21 @@ type Turn = { id: string; text: string; createdAt: string; reply: Reply }
 type Session = { id: string; createdAt: string; updatedAt: string; turnCount: number }
 type PlanReceipt = { planId: string; version: string; featureId: string; featureName: string; createdAt: string }
 type History = { session: Session; turns: Turn[]; receipts: PlanReceipt[] }
-type SendMessage = { intent: 'ai-chat'; text: string; requestId: string; allowIbm: true; expectedModel: string }
+type EvidenceSource = { label: string; status: 'read' | 'partial' | 'unavailable' | 'empty' | 'recorded'; detail: string; url?: string | null; revision?: string | null }
+type SendMessage = { intent: 'ai-chat'; text: string; requestId: string; allowIbm: true; expectedModel: string; verifySources: boolean }
+
+const evidenceStates: Record<EvidenceSource['status'], string> = {
+  read: 'Citit', partial: 'Parțial', unavailable: 'Indisponibil', empty: 'Fără rezultate', recorded: 'Înregistrat',
+}
+
+function EvidenceList({ sources }: { sources: EvidenceSource[] }) {
+  return <ul aria-label="Surse verificate">{sources.map((source, index) => <li key={`${source.label}-${index}`}>
+    {source.url?.startsWith('/projects/') ? <Link to={source.url}>{source.label}</Link>
+      : source.url?.startsWith('https://github.com/') ? <a href={source.url} target="_blank" rel="noreferrer">{source.label}</a> : source.label}
+    {source.revision ? <code title={source.revision}>{source.revision.slice(0, 10)}</code> : null}
+    <span> · {evidenceStates[source.status]} — {source.detail}</span>
+  </li>)}</ul>
+}
 
 /** Uses the loopback API only. IBM requests require consent in the open conversation. */
 async function chatRequest<T>(path: string, options?: RequestInit): Promise<T> {
@@ -57,7 +72,7 @@ export function ProjectChat({ projectId }: { projectId: string }) {
   return <>
     <div className="chat-page-intro"><PageIntro eyebrow="Project / Chat" title="Ask" accent="Prism" description="Ask about your project and explore the sources behind an answer." hero /></div>
     <Conversation key={projectId} projectId={projectId} fullPage scope={<><AskPrismSearch projectId={projectId} /><ContextCard title="Project scope" icon="info">
-      <p>Ask Prism answers from this project's saved features, decisions and delivery evidence. Use New feature to create work.</p>
+      <p>Ask Prism răspunde din registrul proiectului. Cu verificarea activată, poate consulta și codul, istoricul Git și boardul GitHub Projects. Crearea de lucrări rămâne în New feature.</p>
       <p>Conversations are stored in the workspace database. Do not enter secrets.</p>
       <p><Link to={`/projects/${projectId}/features`} className="text-link">Browse features <Icon name="arrow" /></Link></p>
       <Link to="/settings/ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab) <Icon name="arrow" /></Link>
@@ -206,6 +221,14 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
   const id = useId()
   const cache = useQueryClient()
   const [text, setText] = useState('')
+  const [verifiedModel, setVerifiedModel] = useState<string | null>(null)
+  const verifySources = enabled && !!ibmModel && verifiedModel === ibmModel
+  if (verifiedModel && !verifySources) setVerifiedModel(null)
+  const evidenceCheck = useMutation({
+    mutationFn: (question: string) => chatRequest<EvidenceSource[]>(`/api/v1/projects/${projectId}/chat/evidence/check`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: question }),
+    }),
+  })
   const requestId = useRef<{ signature: string; id: string }>(null)
   const log = useRef<HTMLDivElement>(null)
   const messages = useRef<HTMLDivElement>(null)
@@ -244,7 +267,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     return () => observer.disconnect()
   }, [])
   const canCompose = history.isSuccess && !changingSession && !send.isPending && (turns?.length ?? 0) < 50
-  const canSubmit = canCompose && enabled && !checkingAi && !!ibmModel
+  const canSubmit = canCompose && enabled && !checkingAi && !evidenceCheck.isPending && !!ibmModel
   const canSend = canSubmit && !!text.trim()
 
   function jumpToLatest() {
@@ -256,19 +279,20 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     }
   }
 
-  /** Sends an informational message with no connector selection or action intent. */
+  /** Sends an informational message; the server resolves any approved sources from this project. */
   function submit() {
     if (!canSubmit || !ibmModel) return
     const draft = text
     const message = draft.trim()
     if (!message) return
-    const signature = JSON.stringify({ message, model: ibmModel })
+    const signature = JSON.stringify({ message, model: ibmModel, verifySources })
     if (requestId.current?.signature !== signature) requestId.current = { signature, id: crypto.randomUUID() }
     followLatest.current = true
     setShowLatest(false)
     setText('')
     onSending(true)
-    send.mutate({ draft, message: { intent: 'ai-chat', text: message, requestId: requestId.current.id, allowIbm: true, expectedModel: ibmModel } })
+    evidenceCheck.reset()
+    send.mutate({ draft, message: { intent: 'ai-chat', text: message, requestId: requestId.current.id, allowIbm: true, expectedModel: ibmModel, verifySources } })
   }
 
   return <>
@@ -286,7 +310,11 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
         <ChatUserMessage text={turn.text} />
         <ChatAssistantMessage label={turn.reply.origin === 'LocalBootstrap' ? 'Prism · starter' : turn.reply.origin === 'IbmPlanning' ? (turn.reply.planningKind === 'question' ? 'Prism · clarification' : 'Prism · work item')
           : turn.reply.origin === 'LocalSearch' ? 'Prism · local search' : turn.reply.origin === 'IbmDraft' || turn.reply.origin === 'LocalDraft' ? 'Prism · draft' : 'Prism'}>
-        {turn.reply.guidance ? <ChatReplyText text={turn.reply.guidance} /> : null}
+        {turn.reply.guidance ? <ChatReplyText text={turn.reply.guidance}
+          sourceUrls={turn.reply.evidence?.flatMap(source => source.url ? [source.url] : [])} /> : null}
+        {turn.reply.evidence?.length ? <details className="chat-source-details"><summary>Surse verificate · {turn.reply.evidence.length}</summary>
+          <EvidenceList sources={turn.reply.evidence} />
+        </details> : null}
          {turn.reply.origin === 'WizardHandoff' ? <Link className="text-link" to={`/projects/${projectId}/features/new`}>Open New feature</Link> : null}
         {turn.reply.sources?.length ? <details className="chat-source-details"><summary>Sources used · {turn.reply.sources.length}</summary>
           <ul aria-label="Provider context shared with IBM">{turn.reply.sources.map(source => <li key={source.url ?? source.label}>
@@ -318,8 +346,8 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     <form className="form-divider chat-composer" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); submit() }} aria-label="Send project chat message">
       {ibmModel ? <div className="form-field">
          <label className="check-row" htmlFor={`${id}-ai`}><input id={`${id}-ai`} type="checkbox" checked={enabled} disabled={checkingAi || send.isPending || changingSession}
-          aria-describedby={`${id}-ai-note`} onChange={(event) => { onConsentChange(event.target.checked); requestId.current = null; send.reset() }} /> Use IBM AI in this conversation</label>
-         <details className="chat-privacy" id={`${id}-ai-note`}><summary>What is shared with IBM?</summary><p>Send shares your message, matching feature titles, approved decisions, delivery summaries and up to 12 eligible recent exchanges. It does not read live sources.</p></details>
+         aria-describedby={`${id}-ai-note`} onChange={(event) => { onConsentChange(event.target.checked); setVerifiedModel(null); requestId.current = null; send.reset() }} /> Folosește IBM AI în această conversație</label>
+        <details className="chat-privacy" id={`${id}-ai-note`}><summary>Ce se trimite la IBM?</summary><p>În modul obișnuit: mesajul, titluri și decizii Prism relevante, rezumate de livrare și până la 12 schimburi eligibile din această sesiune. Nu se consultă surse live.</p></details>
       </div> : null}
       <div className="form-field"><label htmlFor={`${id}-text`}>Message</label>
          <textarea id={`${id}-text`} value={text} rows={2} maxLength={2200} required placeholder={pending ? 'Waiting for Prism…' : 'Ask about this project…'}
@@ -330,7 +358,19 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
                 submit()
              }
            }}
-          onChange={(event) => { setText(event.target.value); requestId.current = null; send.reset() }} /></div>
+          onChange={(event) => { setText(event.target.value); evidenceCheck.reset(); requestId.current = null; send.reset() }} /></div>
+      <div className="form-field">
+        <label className="check-row" htmlFor={`${id}-verify`}><input id={`${id}-verify`} type="checkbox" checked={verifySources}
+          disabled={!canCompose || !enabled || checkingAi || evidenceCheck.isPending} aria-describedby={`${id}-verify-note`}
+          onChange={event => { setVerifiedModel(event.target.checked ? ibmModel : null); requestId.current = null; send.reset() }} /> Verifică în cod și GitHub Projects</label>
+        <p className="secondary" id={`${id}-verify-note`}>Dacă bifezi și trimiți mesajul, IBM primește și fragmente de cod, mesaje de commit, titluri și stări de pe board și dovezi de livrare din acest proiect. Prism doar citește sursele.</p>
+        <div className="button-row"><button type="button" className="button button-secondary"
+          disabled={!canCompose || !text.trim() || evidenceCheck.isPending} onClick={() => evidenceCheck.mutate(text.trim())}>
+          {evidenceCheck.isPending ? 'Verific sursele…' : 'Verifică sursele fără IBM'}</button></div>
+        {evidenceCheck.error ? <p role="alert" className="notice error">{evidenceCheck.error.message}</p> : null}
+        {evidenceCheck.data ? <details open className="chat-source-details"><summary>Surse găsite (nimic trimis la IBM)</summary>
+          <EvidenceList sources={evidenceCheck.data} /></details> : null}
+      </div>
       {!enabled ? <p id={`${id}-send-note`} className="secondary">
         {checkingAi ? 'Checking AI status. You can write your message while you wait.' : !ibmModel ? <>
           You can write a message now. To send it, check the OpenCode profile in{' '}

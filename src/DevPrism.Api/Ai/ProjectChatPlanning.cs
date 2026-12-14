@@ -25,9 +25,10 @@ internal static partial class ProjectChatEndpoints
         "nou", "noua", "nouă", "facem", "este", "intr-un", "într-un", "din", "faci",
     };
 
-    /// <summary>Answers from the local project registry and eligible conversational history, without connector reads or action tools.</summary>
+    /// <summary>Answers from the local registry or explicitly approved, project-scoped evidence. No action tools.</summary>
     private static async Task<IResult> SaveAskTurn(Guid projectId, Guid sessionId, PostTurn input, string expectedModel, string text,
-        DevPrismDbContext db, IbmProfiles profiles, OpenCodeModelProbe probe, TimeProvider clock, CancellationToken ct)
+        DevPrismDbContext db, IbmProfiles profiles, OpenCodeModelProbe probe, TimeProvider clock, GitHubRepoReader repos,
+        DotNetReactBootstrap runner, GitHubAuthorization github, ILoggerFactory logs, CancellationToken ct)
     {
         if (!DraftSlot.Wait(0, ct)) return DraftProblem(TestState.Busy);
         try
@@ -46,19 +47,23 @@ internal static partial class ProjectChatEndpoints
             var recent = await db.ChatTurns.AsNoTracking().Where(row => row.ProjectId == projectId && row.SessionId == sessionId
                 && row.Position <= count && row.Intent == ConversationIntent
                 && EF.Functions.JsonContains(row.ReplyJson, """{"Origin":"IbmConversation"}""")
+                && !EF.Functions.JsonContains(row.ReplyJson, """{"VerifiedSources":true}""")
                 && (EF.Functions.JsonContains(row.ReplyJson, """{"SourceRequest":null}""")
                      || !EF.Functions.JsonExists(row.ReplyJson, "SourceRequest"))
                 && (EF.Functions.JsonContains(row.ReplyJson, """{"Context":null}""")
                      || !EF.Functions.JsonExists(row.ReplyJson, "Context")))
                 .OrderByDescending(row => row.Position).Take(MaxConversationExchanges + 1).ToArrayAsync(ct);
             var (history, limited) = ConversationHistory(recent);
-            var local = await ReadPlanningContext(projectId, db, null, text, ct);
-            var delivery = await ReadAskDeliveryFacts(projectId, local.Sources, db, ct);
-            var conversation = await probe.Converse(profile, expectedModel, text, history, ct, [.. local.Facts, .. delivery]);
+            var evidence = input.VerifySources ? await CollectEvidence(projectId, text, db, repos, runner, github, logs, ct) : null;
+            var local = evidence is null ? await ReadPlanningContext(projectId, db, null, text, ct) : new PlanningContext([], []);
+            var delivery = evidence is null ? await ReadAskDeliveryFacts(projectId, local.Sources, db, ct) : [];
+            var conversation = await probe.Converse(profile, expectedModel, text, history, ct,
+                evidence?.Facts ?? [.. local.Facts, .. delivery], verifySources: input.VerifySources);
             if (conversation is not { State: TestState.Succeeded, Answer: { } response, ModelId: { } model })
                 return PlanningProblem(conversation.State, conversation: true);
             var reply = new Reply("IbmConversation", [], false, null, new(model, conversation.ElapsedMs, conversation.InputTokens, conversation.OutputTokens),
-                Guidance: response.Message, Context: local.Sources.Length == 0 ? null : local.Sources, ContextLimited: limited || local.Limited);
+                Guidance: response.Message, Context: local.Sources.Length == 0 ? null : local.Sources, ContextLimited: limited || local.Limited,
+                VerifiedSources: input.VerifySources, Evidence: evidence?.Sources);
             return await PersistTurn(projectId, sessionId, input, text, db, clock, reply, ct, count);
         }
         catch (ContextLimitException)

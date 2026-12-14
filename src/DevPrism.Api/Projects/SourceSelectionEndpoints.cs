@@ -49,7 +49,9 @@ internal static class SourceSelectionEndpoints
             if (!SourceSelection.TryParse(input.Provider, input.SourceUrl, out var selection))
                 return Results.ValidationProblem(new Dictionary<string, string[]>
                 {
-                    ["sourceUrl"] = ["Enter an official HTTPS link for the selected provider: Azure DevOps Boards, Figma Design, or GitHub Projects."],
+                    ["sourceUrl"] = [input.Provider == SourceSelection.Penpot
+                        ? "Introdu un link către un fișier din instanța Penpot locală de pe portul 9001."
+                        : "Enter an official HTTPS link for the selected provider: Azure DevOps Boards, Figma Design, or GitHub Projects."],
                 });
 
             var existing = SavedSelections(db, projectId).AsNoTracking().Where(row =>
@@ -109,7 +111,7 @@ internal static class SourceSelectionEndpoints
 
     internal static IQueryable<ConnectionRecord> SavedSelections(DevPrismDbContext db, Guid projectId) =>
         db.Connections.Where(row => row.ProjectId == projectId && !row.Enabled && row.SecretReference == null
-            && (row.Provider == SourceSelection.Boards || row.Provider == SourceSelection.Figma || row.Provider == SourceSelection.GitHub)
+            && (row.Provider == SourceSelection.Boards || row.Provider == SourceSelection.Figma || row.Provider == SourceSelection.GitHub || row.Provider == SourceSelection.Penpot)
             && row.ScopeKey.StartsWith(SourceSelection.Prefix));
 
     internal static Task<bool> OwnsProject(DevPrismDbContext db, Guid projectId, CancellationToken ct) =>

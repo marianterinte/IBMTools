@@ -55,7 +55,10 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
       <Route path="/settings/mcp" element={<WorkspaceFrame {...frame} project={active}>
         <PageIntro eyebrow="Settings / Integrations" title="MCP" accent="connections" description="Manage global defaults and sign-ins. Opening settings does not change your active project." hero />
         <SettingsScope project={active} />
-        <WorkspaceColumns context={<ContextCard title="Local sign-in" icon="info"><p>Profiles are shared through the configured database. Credentials stay on this PC and provider sign-in belongs to this running app. Remote provider writes and imports are not enabled.</p></ContextCard>}>
+        <WorkspaceColumns context={<ContextCard title="Global sau pe proiect?" icon="info">
+          <p><strong>GitHub Projects și Penpot:</strong> fiecare folosește un singur cont conectat pe acest PC. Un proiect nu înlocuiește contul; își salvează separat linkurile către boarduri sau fișiere.</p>
+          <p><strong>Figma Remote MCP și Azure DevOps:</strong> setările globale sunt implicite. Un profil salvat în This project are prioritate doar acolo. Revenirea la setările moștenite nu modifică profilul global.</p>
+        </ContextCard>}>
           <McpProfilesPanel projects={active ? [active] : frame.projects} projectsLoading={frame.projectsLoading} />
         </WorkspaceColumns>
       </WorkspaceFrame>} />
@@ -176,7 +179,12 @@ function ProjectView({ frame, wizard }: { frame: { health: WorkspaceHealth; proj
       {current === 'connections' ? <>
         <PageIntro eyebrow="Project / Sources" title="MCP" accent="connections" description="Select a provider to manage its connection or see this project’s saved source links." />
         <SettingsScope project={project.data} scoped />
-        <WorkspaceColumns context={<ContextCard title="Links and provider access" icon="info"><p>Connecting to MCP does not verify access to every resource. Save the project’s tracker link here, then activate it in Features → Active tracker.</p><div className="button-row"><Link className="text-link" to={`${base}/features?view=tracker`}>Set active tracker <Icon name="arrow" /></Link></div></ContextCard>}>
+        <WorkspaceColumns context={<ContextCard title="Ce se aplică acestui proiect?" icon="info">
+          <p>Linkurile sunt ale acestui proiect. Conturile GitHub Projects și Penpot sunt comune pe acest PC; deconectarea lor afectează toate proiectele, dar nu șterge linkurile.</p>
+          <p>Un profil Figma Remote MCP sau Azure DevOps salvat aici are prioritate doar pentru acest proiect, fără să suprascrie setările globale.</p>
+          <p>Conectarea contului nu confirmă accesul la fiecare fișier sau board. Pentru a folosi un board drept tracker, salvează linkul aici și activează-l în Features.</p>
+          <div className="button-row"><Link className="text-link" to={`${base}/features?view=tracker`}>Set active tracker <Icon name="arrow" /></Link></div>
+        </ContextCard>}>
           <McpProfilesPanel key={project.data.id} projectId={project.data.id} />
         </WorkspaceColumns>
       </> : null}

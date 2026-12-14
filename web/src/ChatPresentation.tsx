@@ -49,8 +49,8 @@ export function ChatWaiting({ drafting }: { drafting: boolean }) {
 }
 
 /** Formats model text without HTML, embedded media, or links with unsafe schemes. */
-export function ChatReplyText({ text }: { text: string }) {
+export function ChatReplyText({ text, sourceUrls }: { text: string; sourceUrls?: string[] }) {
   return <div className="chat-reply-text"><Suspense fallback={<p className="record-text">{text}</p>}>
-    <ChatMarkdown text={text} />
+    <ChatMarkdown text={text} sourceUrls={sourceUrls} />
   </Suspense></div>
 }

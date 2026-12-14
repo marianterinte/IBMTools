@@ -122,6 +122,7 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
   return <>
     <p>{connected ? (state?.canWriteProjects ? 'Board writing is authorized for explicitly approved delivery actions.' : 'Your GitHub account is connected for reading project boards.')
       : 'Connect your GitHub account to view GitHub Projects boards.'}</p>
+    <p className="secondary"><strong>Cont comun pe acest PC.</strong> Global și This project folosesc aceeași autentificare GitHub. Doar linkurile către boarduri sunt specifice proiectului.</p>
     {!projectId ? <GitHubProjectPicker projects={projects} loading={projectsLoading} /> : null}
     {status.isError ? <p className="notice error" role="alert">Could not load the local GitHub setup status.</p> : null}
     {state?.source === 'Local' && state.configured ? <p className="notice">OAuth credentials and verified sessions are protected on this PC. Reconnect if the session expires or GitHub revokes access. Another PC needs its own setup.</p> : null}
@@ -134,7 +135,11 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
       {state?.configured && !state.canWriteProjects ? <button type="button" className="button button-secondary" disabled={busy || status.isError}
         onClick={() => { setNotice(undefined); connection.mutate('connect-write') }}>Authorize board writing</button> : null}
       {connected ? <button type="button" className="button button-secondary" disabled={busy}
-        onClick={() => { setNotice(undefined); connection.mutate('disconnect') }}>Disconnect locally</button> : null}
+        onClick={() => {
+          if (!window.confirm('Deconectezi GitHub Projects pentru toate proiectele de pe acest PC? Linkurile salvate rămân intacte.')) return
+          setNotice(undefined)
+          connection.mutate('disconnect')
+        }}>Disconnect locally</button> : null}
     </div>
     {state?.source === 'External' ? <p className="secondary">The OAuth client is managed by backend configuration.</p> : null}
     {state && !state.canEdit && state.source !== 'External' ? <p className="secondary">In-app credential setup requires Windows protected storage. Configure the client on the backend on this system.</p> : null}
