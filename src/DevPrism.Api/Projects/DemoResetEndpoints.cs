@@ -1,4 +1,4 @@
-// Spec: 05_DATA_MODEL, 11_API_AND_EVENTS and ADR-29. Atomic reset of local demo data only.
+// Spec: Documentation V2.0/05-pornire-si-operare.md. Local reset and explicitly reviewed GitHub cleanup.
 namespace DevPrism.Api.Projects;
 
 using DevPrism.Api.Ai;
@@ -8,13 +8,17 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
 /// <summary>Clears Prism work and conversations for one explicitly configured demo project.</summary>
-internal static class DemoResetEndpoints
+internal static partial class DemoResetEndpoints
 {
     /// <summary>Requires the packaged app's mutation boundary and an explicit confirmation.</summary>
     internal static void MapDemoReset(this RouteGroupBuilder api)
     {
         const string path = "/projects/{projectId:guid}/demo-reset";
         api.MapGet(path, Availability).Produces<ResetAvailability>().Produces(404).ProducesProblem(503);
+        api.MapGet(path + "/github-review", ReviewGitHubReset).WorkstationOnly().Produces<GitHubResetReview>()
+            .Produces(403).Produces(404).ProducesProblem(409).ProducesProblem(503);
+        api.MapPost(path + "/github", ResetGitHubAndLocal).WorkstationOnly().Produces<GitHubResetResult>()
+            .Produces(403).Produces(404).ProducesValidationProblem().ProducesProblem(409).ProducesProblem(503);
         api.MapPost(path, Reset).Produces(204).ProducesValidationProblem().Produces(404)
             .ProducesProblem(403).ProducesProblem(409).ProducesProblem(503);
     }
@@ -24,7 +28,7 @@ internal static class DemoResetEndpoints
         && Guid.TryParse(configuration["DemoReset:ProjectId"], out var allowed) && allowed == projectId;
 
     /// <summary>Reads whether a configured demo is idle; the mutation must still recheck under lock.</summary>
-    private static async Task<IResult> Availability(Guid projectId, IConfiguration configuration,
+    private static async Task<IResult> Availability(Guid projectId, HttpContext context, IConfiguration configuration,
         DevPrismDbContext db, RatingCodingPilot pilot, CancellationToken ct)
     {
         if (!IsEnabled(projectId, configuration)) return Results.NotFound();
@@ -37,7 +41,8 @@ internal static class DemoResetEndpoints
             if (!await WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == projectId, token))
                 return Results.NotFound();
             var busy = pilot.Slot.CurrentCount == 0 || await HasActiveWork(projectId, db, token);
-            return Results.Ok(new ResetAvailability(!busy, busy ? BusyReason : null));
+            return Results.Ok(new ResetAvailability(!busy, busy ? BusyReason : null,
+                context.CanManageProject() && context.User.IsInRole(WorkspaceAccess.Manager) && ReadTarget(configuration) is not null));
         }
         catch (Exception error) when (error is NpgsqlException or TimeoutException
             || error is OperationCanceledException && !ct.IsCancellationRequested)
@@ -59,6 +64,14 @@ internal static class DemoResetEndpoints
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(12));
         var token = deadline.Token;
+        try { return await ClearLocal(projectId, db, token); }
+        finally { pilot.Slot.Release(); }
+    }
+
+    /// <summary>Commits local cleanup only after all requested prerequisites have been confirmed.</summary>
+    private static async Task<IResult> ClearLocal(Guid projectId, DevPrismDbContext db, CancellationToken token, string? reviewedLocal = null,
+        ResetTarget? reviewedTarget = null)
+    {
         try
         {
             await using var transaction = await db.Database.BeginTransactionAsync(token);
@@ -74,6 +87,18 @@ internal static class DemoResetEndpoints
                 """, token);
             var plans = db.FeatureDeliveryPlans.Where(row => row.ProjectId == projectId);
             if (await HasActiveWork(projectId, db, token)) return Busy();
+            if (reviewedTarget is not null)
+            {
+                // Block new feature comments, reviews, turns and sync rows via their foreign keys while verifying and deleting.
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT project_id FROM project_trackers WHERE project_id = {projectId} FOR UPDATE", token);
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT id FROM connections WHERE project_id = {projectId} FOR UPDATE", token);
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT id FROM features WHERE project_id = {projectId} FOR UPDATE", token);
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT id FROM project_chat_sessions WHERE project_id = {projectId} FOR UPDATE", token);
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT id FROM decision_versions WHERE project_id = {projectId} FOR UPDATE", token);
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT id FROM sync_runs WHERE project_id = {projectId} FOR UPDATE", token);
+                if (!await MatchesTarget(projectId, reviewedTarget, db, token) || reviewedLocal != await LocalRevision(projectId, db, token))
+                    return Results.Problem(statusCode: 409, title: "The local workspace changed during the reset. Review it again.");
+            }
 
             // Receipts, decisions and board links restrict feature deletion. Sessions cascade to turns.
             await db.ChatPlanReceipts.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(token);
@@ -82,6 +107,7 @@ internal static class DemoResetEndpoints
             await plans.ExecuteDeleteAsync(token);
             await db.Features.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(token);
             await db.ChatSessions.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(token);
+            if (reviewedTarget is not null) await db.SyncRuns.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(token);
             await transaction.CommitAsync(token);
             return Results.NoContent();
         }
@@ -91,11 +117,10 @@ internal static class DemoResetEndpoints
             return Results.Problem(statusCode: 409, title: "Project data changed during the reset. Try again.");
         }
         catch (Exception error) when (error is NpgsqlException or TimeoutException
-            || error is OperationCanceledException && !ct.IsCancellationRequested)
+            || error is OperationCanceledException or DbUpdateException)
         {
             return Unavailable();
         }
-        finally { pilot.Slot.Release(); }
     }
 
     /// <summary>Checks the persisted work that must finish before resetting this project.</summary>
@@ -104,13 +129,13 @@ internal static class DemoResetEndpoints
         var implementation = ProjectChatEndpoints.WizardImplementationStates;
         var publication = ProjectChatEndpoints.WizardPublicationStates;
         return await db.FeatureDeliveryPlans.AnyAsync(row => row.ProjectId == projectId
-            && (row.State == "Queued" || implementation.Contains(row.State) || publication.Contains(row.State)), ct)
+             && (row.State == "Queued" || implementation.Contains(row.State) || publication.Contains(row.State)), ct)
             || await db.SyncRuns.AnyAsync(row => row.ProjectId == projectId
                 && (row.State == SyncRunState.Queued || row.State == SyncRunState.Running), ct);
     }
 
     private const string BusyReason = "Wait for active sync or delivery work to finish before resetting.";
-    internal sealed record ResetAvailability(bool Available, string? Reason);
+    internal sealed record ResetAvailability(bool Available, string? Reason, bool GitHubConfigured = false);
 
     /// <summary>Lets active jobs finish before removing their local records.</summary>
     private static IResult Busy() => Results.Problem(statusCode: 409, title: BusyReason);

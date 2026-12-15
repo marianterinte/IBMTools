@@ -2,9 +2,11 @@
 
 ## Design feature: specificație și design opțional
 
-Din **Features → Design feature**, redactează specificația manual sau folosește **Generate specification with AI** pe baza ideii. Poți păstra doar brief-ul, atașa un design existent sau genera și aproba un frame editabil prin [Penpot MCP](10-design-feature-mcp-propunere.md). Figma rămâne referință. Un link lipit nu reprezintă o verificare a accesului.
+Din **Features → Design feature**, redactează specificația manual sau folosește **Generate specification with AI** pe baza ideii. Poți păstra doar brief-ul, atașa un design existent sau, ca Manager, genera și aproba un frame editabil prin [Penpot MCP](10-design-feature-mcp-propunere.md). Acesta este traseul de specificație și design înainte de cod; **New feature** duce direct la planificarea implementării.
 
-**Save designed feature** creează atomic feature-ul și brief-ul. Bifa **Publish to GitHub board** deschide după salvare review-ul de publicare, cu confirmare separată. Atașamentul nu este inclus în issue. La **Implement feature** poți porni din specificație sau include explicit snapshotul citit de la frame-ul Penpot confirmat de Prism. Review-ul arată layout-ul care va ajunge la IBM odată cu implementarea.
+**Save designed feature** salvează atomic feature-ul și brief-ul în Prism. În fluxul vizual, **Create in Penpot and save feature** creează un frame în pagina verificată, îl recitește și salvează automat feature-ul cu linkul în tabul **Design**. Bifa **Publish to GitHub board**, debifată implicit, deschide după salvare review-ul de publicare, cu confirmare separată. Atașamentul nu este inclus în issue. La **Implement feature** poți porni din specificație sau bifa **Use the reviewed Penpot design in code** pentru un frame creat și confirmat prin MCP. Review-ul arată snapshotul care va ajunge la IBM dacă aprobi implementarea.
+
+În tabul **Design**, un link atașat manual este o referință. Pentru un frame Figma configurat în wizard, **Read frame outline** și **Load preview** sunt citiri MCP separate, la cerere. Linkul original rămâne disponibil și când citirile sunt limitate de cotă. Prism nu scrie pe canvasul Figma și nu trimite frame-ul Figma la model.
 
 ### Publicare opțională a brief-ului
 
@@ -27,14 +29,14 @@ Pentru un simplu record folosește **Save local record**, disponibil și când p
 
 **Recuperare:** după restart, joburile vechi nefinalizate pot deveni `Interrupted`, iar o publicare întreruptă `PublishUnknown`. Reluarea este explicită, pe aceeași înregistrare. Dacă `main` a avansat, rezultatul necesită un plan nou. Dacă publicarea este incompletă sau incertă, **Verify publication** caută branch-ul, issue-ul și PR-ul original fără a le crea; confirmările găsite rămân pe același feature. Un retry care poate scrie în GitHub are propria aprobare.
 
-**Erori de plan:** wizardul diferențiază răspunsurile trunchiate, JSON-ul invalid, criteriile nepotrivite și dependențele invalide. Încearcă o singură corecție pentru un draft nevalid și păstrează cererea pentru editare sau salvare locală. **View failure details** arată diagnosticul de implementare, când este disponibil, fără răspunsul brut al modelului.
+**Erori de plan și cod:** wizardul diferențiază răspunsurile trunchiate, JSON-ul invalid, criteriile nepotrivite și dependențele invalide. Încearcă o singură corecție pentru un draft de plan nevalid și păstrează cererea pentru editare sau salvare locală. Pentru o implementare eșuată la `WritingCode`, **View failure details** poate indica răspuns trunchiat, JSON invalid, lipsa editărilor, fișier nepermis sau depășirea limitei (16.000 de caractere per fișier), fără a afișa răspunsul brut al modelului. Un HTTP `200` la citirea stării Delivery confirmă numai că starea a fost citită.
 
-**Verificat pe date sintetice:** în Chrome, salvarea locală funcționează fără IBM sau tracker. Cu Git și IBM configurate, wizardul a generat un plan fără board și a reutilizat planul la retrimiterea aceleiași cereri. Runnerul neconfigurat a blocat execuția fără să creeze un feature. Probele de validare au verificat diagnosticul pentru răspuns trunchiat și criterii invalide, precum și diferența dintre un test legat de commit și un criteriu de căutare neacoperit. Publicarea și merge-ul nu au fost executate în această verificare.
+**Verificat pe date sintetice:** în Chrome, cererea și profilul de verificare au fost recuperate după refresh în același tab, iar salvarea locală a deschis feature-ul, fără IBM sau tracker. Cu Git și IBM configurate, wizardul a generat un plan fără board și a reutilizat planul la retrimiterea aceleiași cereri. Runnerul neconfigurat a blocat execuția fără să creeze un feature. Probele de validare au verificat diagnosticul pentru răspuns trunchiat și criterii invalide, precum și diferența dintre un test legat de commit și un criteriu de căutare neacoperit. Publicarea și merge-ul nu au fost executate în această verificare.
 
 ## App preview: rulezi aplicația demo
 
 - **Start Podman** pornește, la cerere, mașina Windows existentă și verifică legătura rootless; nu construiește aplicația.
-- **Start from checkout** construiește clona locală configurată. **Restart from main** construiește fișierele de la un commit GitHub `main` verificat, fără să comute clona. Un build nou nereușit poate lăsa preview-ul anterior în funcțiune.
+- **Start from checkout** construiește fișierele din clona locală configurată, inclusiv modificările locale, fără `git pull`. **Restart from main** citește `main` din GitHub, afișează commitul rulat și reconstruiește în Podman fără să modifice clona sau să apeleze IBM. Dacă o schimbare este doar într-un branch, PR deschis sau pe alt calculator, ea nu apare în preview-ul din `main`. Un build nou nereușit poate lăsa preview-ul anterior în funcțiune.
 - **View live** se oferă când răspund frontendul și `/api/health` prin proxy; deschide `http://127.0.0.1:5181/`. **Stop preview** oprește doar podul demo, cu date temporare, nu mașina Podman. Deschiderea paginii de status nu pornește nimic.
 
 Preview-ul curent nu lansează branch-ul testat înainte de merge și nu oferă un circuit de revizii automate pe același PR din feedback-ul de preview. Runnerul este pentru profilul DishRating, nu un scheduler de agenți sau un executor de comenzi arbitrare pentru proiecte generice.

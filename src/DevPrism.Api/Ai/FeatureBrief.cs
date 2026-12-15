@@ -22,7 +22,7 @@ internal static partial class ProjectChatEndpoints
         project.MapPost("/feature-briefs/penpot/destination", DiscoverPenpotDestination).WorkstationOnly().Produces<PenpotCanvas.Destination>()
             .Produces(403).Produces(404).ProducesProblem(503);
         project.MapPost("/feature-briefs/penpot", CreatePenpotDesign).WorkstationOnly().Produces<PenpotCreated>()
-            .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+            .ProducesValidationProblem().Produces(403).Produces(404).ProducesProblem(409).ProducesProblem(503);
         var brief = project.MapGroup("/features/{featureId:guid}/brief-publication");
         brief.MapGet("", ReviewBriefPublication).Produces<BriefPublicationReview>().Produces(404).ProducesProblem(503);
         brief.MapPost("", PublishReviewedBrief).Produces<WizardDelivery>().ProducesValidationProblem().Produces(404)
@@ -69,7 +69,7 @@ internal static partial class ProjectChatEndpoints
                 || confirmed.Actor != db.WorkspaceUserId) return Results.NotFound();
             if (!SameApproval(designReceipt.ApprovedPlan, approved)) return Conflict("The specification changed after creating the frame. Restore the reviewed specification or create a new design.");
             if (!SourceSelection.TryParse(SourceSelection.Penpot, confirmed.TargetUrl, out var penpot)) return Results.NotFound();
-            link = new(SourceSelection.Penpot, penpot.ScopeKey, frame, operation);
+            link = new(SourceSelection.Penpot, penpot.ScopeKey, frame, operation, confirmed.Direct);
         }
         var prior = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId && row.Id == input.RequestId, ct);
         if (prior is not null)
@@ -210,7 +210,8 @@ internal static partial class ProjectChatEndpoints
 
     internal sealed record FeatureBriefInput(Guid RequestId, string? Title, string? Description, string?[]? Criteria,
         Guid? DesignSelectionId = null, string? DesignProvider = null, string? DesignUrl = null, Guid? DesignOperationId = null);
-    internal sealed record BriefDesignReference(string Provider, string ScopeKey, Guid? FrameId = null, Guid? OperationId = null);
+    // Keep the route flag on any frame from the short-lived API pilot; those links are still valid references.
+    internal sealed record BriefDesignReference(string Provider, string ScopeKey, Guid? FrameId = null, Guid? OperationId = null, bool Direct = false);
     internal sealed record BriefPublicationReview(string? Reason, BriefApproval? Approval = null);
     internal sealed record BriefApproval(string Repository, string Board, Guid TrackerVersion, long ProjectVersion,
         DateTimeOffset BriefVersion, DateTimeOffset ExpiresAt, string Title, string Body, string Column, string Operation, string? IssueUrl = null);

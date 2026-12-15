@@ -11,6 +11,7 @@ Prism demonstrates where we think software development is heading: **AI uses con
 - **Brings the feature into one easy-to-use web interface.** Once integrations are connected, you can open a GitHub Projects card read through MCP and see its brief, design reference, approved decisions, and, where available, the diff, tests, and pull request. You can stay in Prism for supported tasks and follow links to the original tools when needed.
 - **Keeps context beyond the chat.** Decisions and delivery evidence stay linked to the feature. With **Ask Prism**, you can search the registry and check a sample of the repository and board on demand, including without sending data to IBM.
 - **Shows an AI-assisted workflow from requirement to review.** In the DishRating demo, you review the plan and inspect the actual diff and test results. Publishing and merging require separate confirmations. **VS Code** remains the place to edit and debug; **Prism** shows the bigger picture: the requirement, decisions, and delivery status.
+- **Connects design to implementation.** In **Design feature**, you start with an idea, review the specification, and can approve the creation of an editable Penpot frame through MCP. Prism saves the link on the feature. Later, you can implement from the brief alone or include the reviewed design.
 
 Prism runs locally. The team demo supports Manager and Developer accounts, project access, and feature comments. It also includes a focused rating-rule check with human review and source revisions.
 

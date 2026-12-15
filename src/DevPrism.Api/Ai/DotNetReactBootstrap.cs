@@ -78,6 +78,16 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
         return true;
     }
 
+    /// <summary>Resolves a repository credential only for the configured, verified demo clone.</summary>
+    internal async Task<string?> ReadDemoRepositoryCredential(Guid projectId, string repository, CancellationToken ct)
+    {
+        if (Target(projectId, repository, feature: true) is not { } target || !await CheckOrigin(target, ct)) return null;
+        var result = await Run(target.Git, ["-C", target.Directory, "credential", "fill"],
+            $"protocol=https\nhost=github.com\npath={target.Repository}.git\n\n", ct, 8192, nonInteractiveGit: true);
+        return result.Exit == 0 ? result.Output.Split('\n').Select(line => line.TrimEnd('\r'))
+            .FirstOrDefault(line => line.StartsWith("password=", StringComparison.Ordinal))?[9..] : null;
+    }
+
     /// <summary>Runs fixed checks with no network, host mounts or model-generated commands before creating a local commit.</summary>
     internal async Task<Result> Execute(Guid projectId, Guid version, ProjectChatEndpoints.RepoCodeSelection approved, CancellationToken ct)
     {
@@ -170,10 +180,28 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
     private static async Task<BranchResult?> CreateBranch(string git, string directory, string basis, Guid version,
         Dictionary<string, string> files, CancellationToken ct, string? featureTitle = null, string? approvedBranch = null)
     {
-        Task<CommandResult> Git(string[] args, string? input = null) => Run(git, ["-C", directory, "-c", "user.name=Prism",
-            "-c", "user.email=prism@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", .. args], input, ct);
-        var listed = await Run(git, ["-C", directory, "ls-tree", "-r", basis], null, ct, 8192);
-        if (listed.Exit != 0) return null;
+        Task<CommandResult> Git(string[] args, string? input = null, int limit = 512) => Run(git, ["-C", directory, "-c", "user.name=Prism",
+            "-c", "user.email=prism@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", .. args], input, ct, limit);
+        if (await BuildGitTree(basis, files, Git) is not { } tree) return null;
+        var branch = approvedBranch ?? (featureTitle is null ? LocalBranch(version) : FeatureBranch(version, featureTitle));
+        var reference = "refs/heads/" + branch;
+        var prior = await Git(["rev-parse", "--verify", reference]);
+        if (prior.Exit == 0 && GitHubRepoReader.ValidCommit(prior.Output))
+        {
+            var shape = await Git(["show", "-s", "--format=%P %T", prior.Output]);
+            return shape.Exit == 0 && shape.Output == $"{basis} {tree}" ? new(branch, prior.Output) : null;
+        }
+        var commit = await Git(["commit-tree", tree, "-p", basis, "-m", featureTitle is null ? "Bootstrap DishRating .NET and React starter" : "Implement " + featureTitle]);
+        if (commit.Exit != 0 || !GitHubRepoReader.ValidCommit(commit.Output)) return null;
+        return (await Git(["update-ref", reference, commit.Output, new string('0', 40)])).Exit == 0 ? new(branch, commit.Output) : null;
+    }
+
+    /// <summary>Builds a tree from ordinary files without changing a checkout or ref.</summary>
+    private static async Task<string?> BuildGitTree(string basis, Dictionary<string, string> files,
+        Func<string[], string?, int, Task<CommandResult>> run)
+    {
+        var listed = await run(["ls-tree", "-r", basis], null, 8193);
+        if (listed.Exit != 0 || listed.Output.Length >= 8192) return null;
         var entries = new Dictionary<string, string>();
         foreach (var line in listed.Output.Split('\n'))
         {
@@ -183,7 +211,7 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
         }
         foreach (var (path, content) in files)
         {
-            var blob = await Git(["hash-object", "-w", "--stdin"], content);
+            var blob = await run(["hash-object", "-w", "--stdin"], content, 512);
             if (blob.Exit != 0 || !GitHubRepoReader.ValidCommit(blob.Output)) return null;
             entries[path] = $"100644 blob {blob.Output}\t{path.Split('/')[^1]}";
         }
@@ -196,21 +224,10 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
                 else if (await Tree(prefix + group.Key + "/") is { } child) lines.Add($"040000 tree {child}\t{group.Key}");
                 else return null;
             }
-            var result = await Git(["mktree"], string.Join('\n', lines) + "\n");
+            var result = await run(["mktree"], string.Join('\n', lines) + "\n", 512);
             return result.Exit == 0 && GitHubRepoReader.ValidCommit(result.Output) ? result.Output : null;
         }
-        if (await Tree("") is not { } tree) return null;
-        var branch = approvedBranch ?? (featureTitle is null ? LocalBranch(version) : FeatureBranch(version, featureTitle));
-        var reference = "refs/heads/" + branch;
-        var prior = await Git(["rev-parse", "--verify", reference]);
-        if (prior.Exit == 0 && GitHubRepoReader.ValidCommit(prior.Output))
-        {
-            var shape = await Git(["show", "-s", "--format=%P %T", prior.Output]);
-            return shape.Exit == 0 && shape.Output == $"{basis} {tree}" ? new(branch, prior.Output) : null;
-        }
-        var commit = await Git(["commit-tree", tree, "-p", basis, "-m", featureTitle is null ? "Bootstrap DishRating .NET and React starter" : "Implement " + featureTitle]);
-        if (commit.Exit != 0 || !GitHubRepoReader.ValidCommit(commit.Output)) return null;
-        return (await Git(["update-ref", reference, commit.Output, new string('0', 40)])).Exit == 0 ? new(branch, commit.Output) : null;
+        return await Tree("");
     }
 
     internal sealed record Candidate(ProjectChatEndpoints.RepoCodeSelection? Target, string? Error);

@@ -42,10 +42,12 @@ internal static partial class ProjectChatEndpoints
                     || JsonSerializer.Serialize(previous.Layout) != JsonSerializer.Serialize(layout))
                     return Conflict("This operation ID belongs to a different review.");
                 if (previous.FrameId is Guid frame) return Results.Ok(new PenpotCreated(row.Id, target.FrameUrl(frame), frame));
+                if (previous.Direct) return Conflict("This earlier API write could not be confirmed. Check the page in Penpot before starting a new MCP review.");
             }
             else
             {
-                // Recheck the discovered link, including team identity, before recording a write attempt.
+                // Recheck the displayed destination before recording a write attempt.
+                if (input.SelectionId is not null) return Conflict("Choose the destination through the Penpot MCP plugin, then start a new review.");
                 var destination = await PenpotCanvas.Discover(penpot, ct);
                 if (destination.Status != "Ready") return PenpotDesignProblem(destination.Status);
                 if (!string.Equals(destination.Url, target.Url, StringComparison.Ordinal)) return PenpotDesignProblem("DifferentTarget");
@@ -78,7 +80,7 @@ internal static partial class ProjectChatEndpoints
     /// <summary>Reports missing or mismatched plugin sessions without displaying the provider's raw output.</summary>
     private static IResult PenpotDesignProblem(string status) => status switch
     {
-        "DifferentTarget" => Conflict("The Penpot plugin is on a different file or page. Return to the reviewed destination or detect the new destination before starting a new review."),
+        "DifferentTarget" => Conflict("The Penpot file or page changed after review. Check the destination again before creating a frame."),
         "PluginNotConnected" or "EditorRequired" => Conflict("Open the target page in Penpot and connect the Penpot MCP plugin there."),
         "MultipleSessions" => Conflict("More than one Penpot MCP session is connected. Leave only the target tab connected and retry."),
         "ConnectPenpotAccount" => Conflict("Connect the local Penpot account in Connectivity to resolve the editor link."),
@@ -89,8 +91,8 @@ internal static partial class ProjectChatEndpoints
         _ => Results.Problem(statusCode: 503, title: $"Penpot MCP could not verify the selected session ({status}). Start the local MCP server and connect the plugin in the destination tab."),
     };
 
-    internal sealed record PenpotCreateInput(Guid RequestId, bool Approved, FeatureSpecification? Brief, CanvasLayout? Layout, string? TargetUrl);
+    internal sealed record PenpotCreateInput(Guid RequestId, bool Approved, FeatureSpecification? Brief, CanvasLayout? Layout, string? TargetUrl, Guid? SelectionId = null);
     internal sealed record PenpotCreated(Guid DesignOperationId, string Url, Guid FrameId);
-    internal sealed record PenpotAttempt(Guid Actor, string TargetUrl, CanvasLayout Layout, Guid? FrameId = null, Guid? SavedFeatureId = null);
+    internal sealed record PenpotAttempt(Guid Actor, string TargetUrl, CanvasLayout Layout, Guid? FrameId = null, Guid? SavedFeatureId = null, bool Direct = false);
     internal sealed record ReviewedPenpotContext(string Url, CanvasLayout Layout, DateTimeOffset ObservedAt, long? Revision = null);
 }

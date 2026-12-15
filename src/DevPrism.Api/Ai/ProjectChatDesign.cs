@@ -92,10 +92,10 @@ internal static partial class ProjectChatEndpoints
             ReviewedPenpotContext? designContext = null;
             if (input?.UsePenpot == true)
             {
-                if (target.BriefDesign is not { Provider: SourceSelection.Penpot, FrameId: { } frame, OperationId: { } operation } link
+                if (target.BriefDesign is not { Provider: SourceSelection.Penpot, FrameId: { } frame, OperationId: { } operation, Direct: false } link
                     || !TryBriefDesign(link.Provider, link.ScopeKey, out var source)
                     || !PenpotCanvas.TryTarget(source.SourceUrl, out var destination) || destination is null)
-                    return Conflict("This feature has no Penpot frame created and confirmed by Prism. Use the specification alone.");
+                    return Conflict("This feature has no frame created and confirmed through Penpot MCP. Use the specification alone.");
                 var observation = await PenpotCanvas.Observe(destination, operation, frame, null, ct);
                 if (observation is not { Status: "Confirmed", Layout: { } layout }) return PenpotDesignProblem(observation.Status);
                 if (!OpenCodeModelProbe.ValidCanvas(layout, credential.ApiKey)) return Invalid("design", "The frame contains unsupported or sensitive content.");

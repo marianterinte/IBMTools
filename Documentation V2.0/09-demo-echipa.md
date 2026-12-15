@@ -51,6 +51,8 @@ Pe 15 decembrie 2026 s-a verificat traseul **proiect → GitHub Projects/repo �
 
 Pentru repetiție după instalarea buildului nou: conectează-te ca manager, verifică repo-ul și boardul, apoi ca developer deschide boardul și alege **Verifică sursele fără IBM**. Compară stările pe fiecare sursă. Deschiderea unui link de design, a issue-ului sau a PR-ului în instrumentul original nu este dovadă că Prism a citit conținutul prin adaptor. Dacă boardul nu răspunde, continuă scenariul cu registrul și comentariile locale.
 
+Probele ulterioare sunt consemnate separat: [Penpot MCP a creat și recitit un frame pe un fișier temporar](10-design-feature-mcp-propunere.md#pornire-și-probă-mcp), iar [testul de reset DishRating](05-pornire-si-operare.md#demo-reset) a verificat curățarea GitHub și Prism cu trackerul și membrii păstrați. Aceste probe nu confirmă citirile Remote MCP Figma sau Azure DevOps.
+
 ## Contract și dovezi ale incrementului
 
 - `/api/v1/auth/{login,session,logout}`: login cu parolă și limită de încercări, stare sesiune, logout. API returnează `401` fără sesiune, `403` pentru operație interzisă unui membru și `404` pentru proiect nedelegat. Readiness rămâne public pe loopback.

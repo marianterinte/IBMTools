@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test team-auth.test.mjs"
+    "test": "node --test team-auth.test.mjs",
+    "test:demo-reset": "node --test demo-reset.test.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.65.2"

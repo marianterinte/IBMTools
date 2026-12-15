@@ -16,7 +16,7 @@ type CanvasDestination = { status: string; url?: string; fileName?: string; page
 function canvasStatus(status: string) {
   switch (status) {
     case 'Ready': return 'Plugin conectat la pagina din editor.'
-    case 'PluginNotConnected': return 'Deschide pluginul în Penpot și apasă Connect MCP Server.'
+    case 'PluginNotConnected': return 'Serverul MCP răspunde, dar niciun editor Penpot nu este conectat.'
     case 'MultipleSessions': return 'Lasă conectat prin MCP doar tabul cu pagina dorită.'
     case 'EditorRequired': return 'Deschide un fișier de design în tabul Penpot conectat.'
     case 'McpUnavailable': return 'Serverul local Penpot MCP nu răspunde.'
@@ -97,7 +97,7 @@ export function PenpotLocalPanel({ status, projectId, projects, projectsLoading,
   }
 
   return <>
-    <p>{connected ? 'Contul Penpot este conectat pentru citire.' : 'Conectează contul Penpot înainte de a verifica un fișier. Nu ai nevoie de un link ca să salvezi tokenul.'}</p>
+    <p>{connected ? 'Contul Penpot este conectat prin API (PAT). Sesiunea MCP din editor se verifică separat.' : 'Conectează contul Penpot înainte de a verifica un fișier. Nu ai nevoie de un link ca să salvezi tokenul.'}</p>
     <p className="secondary"><strong>Cont comun pe acest PC.</strong> Global și This project afișează aceeași conectare. Linkurile către design se salvează separat în fiecare proiect.</p>
     <div className="button-row">
       {state?.canEdit ? <button type="button" className={`button ${state.configured ? 'button-secondary' : 'button-primary'}`} disabled={busy}
@@ -130,7 +130,7 @@ export function PenpotLocalPanel({ status, projectId, projects, projectsLoading,
     {notice ? <p className={`notice${notice.error ? ' error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.text}</p> : null}
     {projectId && expanded ? <section className="form-divider" aria-label="Conexiune Penpot MCP">
       <h3>Penpot MCP · canvas</h3>
-      <p className="secondary">Pentru citire și scriere pe canvas, deschide pluginul în pagina dorită și apasă <strong>Connect MCP Server</strong>. La prima configurare, încarcă <code>http://localhost:4400/manifest.json</code> din Plugins.</p>
+      <p className="secondary">Deschide fișierul și pagina în editorul Penpot, apoi alege <strong>Plugins (Ctrl+Alt+P)</strong>. Dacă pluginul lipsește, introdu <code>http://localhost:4400/manifest.json</code> în <strong>Write a plugin URL</strong> și alege <strong>Install → Allow</strong>. În <strong>Penpot MCP Plugin</strong>, apasă <strong>Open → Connect MCP Server</strong>. Prism detectează automat pagina când e conectat un singur tab.</p>
       <button type="button" className="button button-secondary" disabled={canvas.isPending} onClick={() => canvas.mutate(projectId)}>
         <Icon name="refresh" /> {canvas.isPending ? 'Se verifică…' : 'Verifică pluginul MCP'}
       </button>

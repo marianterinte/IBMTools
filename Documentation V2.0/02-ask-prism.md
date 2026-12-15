@@ -16,7 +16,7 @@ Investigația generală folosește un eșantion: maximum 12 înregistrări, 8 de
 
 Acordul IBM se aplică modelului afișat în sesiunea deschisă și nu se restaurează după reîncărcarea paginii. Schimbarea modelului cere un nou acord; **Refresh AI status** doar recitește configurația. Răspunsurile cu surse externe rămân în transcript, dar nu sunt retransmise automat ca istoric la alte mesaje. Cererile de creare recunoscute sunt direcționate către **New feature**; Ask Prism nu creează feature-uri, nu publică și nu pornește runnerul. Propunerile vechi rămân consultabile în istoricul salvat.
 
-**Verificat pe date sintetice:** în Chrome, răspunsul factual a rămas în istoric după reload, iar întrebarea următoare a păstrat feature-ul și a afișat că trackerul lipsește. IBM a returnat o explicație cu citare rezolvată de server; o referință la o sursă inexistentă a fost respinsă în proba de validare.
+**Verificat pe date sintetice:** în Chrome, răspunsul factual a rămas în istoric după reload, iar întrebarea următoare a păstrat feature-ul și a afișat că trackerul lipsește. IBM a returnat o explicație cu citare rezolvată de server; o referință la o sursă inexistentă a fost respinsă în proba de validare. În proba separată de [audit al wizardului](../Documentation%20V1.0/prism-mvp-audit/06-implementare.md#verificare), cererea de creare a dus la **New feature** fără a crea o înregistrare din chat.
 
 ## Configurează IBM
 

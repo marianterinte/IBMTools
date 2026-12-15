@@ -11,6 +11,7 @@ Prism demonstrează o direcție în care credem că merge dezvoltarea software: 
 - **Centralizează feature-ul într-o interfață web ușor de folosit.** După conectarea integrărilor, poți deschide un card GitHub Projects citit prin MCP și vedea în același loc brief-ul, referința de design, deciziile aprobate și, unde există, diff-ul, testele și PR-ul. Pentru activitățile suportate rămâi în Prism; linkurile către sursele originale sunt disponibile când ai nevoie de ele.
 - **Păstrează contextul dincolo de conversație.** Deciziile și dovezile de livrare rămân legate de feature. Cu **Ask Prism** poți căuta în registru și verifica la cerere un eșantion din repo și board, inclusiv fără să trimiți date la IBM.
 - **Arată un flux AI de la cerință la review.** În demo-ul DishRating, revizuiești planul și inspectezi diff-ul real și rezultatele testelor. Publicarea și merge-ul au confirmări separate. **VS Code** rămâne locul pentru editare și debugging; **Prism** oferă imaginea de ansamblu: cerința, deciziile și stadiul livrării.
+- **Leagă designul de implementare.** În **Design feature**, pornești de la o idee, revizuiești specificația și poți aproba crearea unui frame editabil în Penpot prin MCP. Prism salvează linkul la feature; poți porni mai târziu implementarea cu brief-ul și designul revizuit sau doar cu brief-ul.
 
 Prism rulează local. Demo-ul de echipă oferă autentificare pentru conturi Manager și Developer, acces pe proiect și comentarii pe feature. Există și o verificare demonstrativă, limitată la o regulă de rating, cu verdict uman și surse revizionabile.
 

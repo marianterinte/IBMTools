@@ -5,7 +5,8 @@ export type PenpotLayout = { width: number; height: number; background: string; 
 
 /** Displays only the supported text and rectangles from the reviewed snapshot. */
 export function PenpotLayoutPreview({ layout, label }: { layout: PenpotLayout; label: string }) {
-  return <svg role="img" aria-label={label} viewBox={`0 0 ${layout.width} ${layout.height}`} style={{ width: '100%', maxHeight: 480 }}>
+  return <svg role="img" aria-label={label} viewBox={`0 0 ${layout.width} ${layout.height}`}
+    style={{ display: 'block', width: '100%', height: 'auto', aspectRatio: `${layout.width} / ${layout.height}`, maxHeight: 480 }}>
     <rect width="100%" height="100%" fill={layout.background} />
     {layout.layers.map((layer, index) => layer.kind === 'rect'
       ? <rect key={index} x={layer.x} y={layer.y} width={layer.width} height={layer.height} fill={layer.color} rx={layer.radius} />

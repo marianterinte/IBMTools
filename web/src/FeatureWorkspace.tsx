@@ -73,7 +73,8 @@ function FeatureEntryActions({ page, projectId }: { page: string; projectId: str
       <span className="design-providers" role="group" aria-label="Design provider connections">
         {(connected.length ? connected : providers).map(item => {
           const status = item.connected ? 'Connected' : 'Not verified'
-          const detail = item.connected ? 'Read access confirmed. Editing requires an editable file and a connected MCP session.' : 'Connection not verified.'
+          const detail = item.connected ? item.id === 'PenpotLocal' ? 'Penpot API account verified. The editor MCP connection is checked separately.'
+            : 'Read connection verified.' : 'Connection not verified.'
           return <Link key={item.id} className="design-provider" data-connected={item.connected} title={`${item.name}: ${status}. ${detail}`} aria-label={`${item.name}: ${status}`}
             to={`/projects/${projectId}/connections?settings=1&provider=${item.provider}`}>
             <span className="design-provider-mark" aria-hidden="true"><McpProviderIcon provider={item.id} />

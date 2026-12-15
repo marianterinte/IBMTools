@@ -669,7 +669,7 @@ internal static partial class ProjectChatEndpoints
         var evidence = row.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(row.Evidence);
         return new(row.State, target.Repo, target.Base, target.Board, target.Request, plan, evidence, publication?.Result, publication?.BoardStatus,
             row.UpdatedAt, target.DesignId is not null || target.BriefDesign is not null, row.FeatureId, target.CheckProfile, target.ManualBrief,
-            target.BriefDesign is { Provider: SourceSelection.Penpot, FrameId: not null, OperationId: not null },
+            target.BriefDesign is { Provider: SourceSelection.Penpot, FrameId: not null, OperationId: not null, Direct: false },
             CriterionCoverage(plan.AcceptanceCriteria, target.CheckProfile, evidence?.Run));
     }
 
