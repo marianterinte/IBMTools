@@ -62,9 +62,12 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
   const draft = useMutation({
     mutationFn: ({ answer, requestId }: { answer?: string; requestId: string }) => briefId
       ? featureDeliveryRequest<Draft>(`/api/v1${home}/${encodeURIComponent(briefId)}/implementation-plan`,
-          deliveryPost({ usePenpot }))
+          deliveryPost({ usePenpot, checkProfile }))
       : featureDeliveryRequest<Draft>(api, deliveryPost({ request, answer, requestId, allowIbm: true, designId: designId || undefined, checkProfile })),
-    onSuccess: response => setFields(current => ({ ...current, draft: response, proposal: response.proposal, attempt: undefined })),
+    onSuccess: response => {
+      setup.reset()
+      setFields(current => ({ ...current, draft: response, proposal: response.proposal, attempt: undefined }))
+    },
   })
   const execute = useMutation({
     mutationFn: ({ planId, proposal }: { planId: string; proposal: FeatureProposal }) =>
@@ -83,7 +86,9 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
   const provision = available.data?.blocker
   const expired = Boolean(savedDraft?.expiresAt && Date.parse(savedDraft.expiresAt) <= now)
   const runnerReady = available.data?.runner === 'Ready'
-  const canSubmit = enabled && !pending && !boardCard && (reviewing ? runnerReady && !expired
+  const prerequisites = available.data?.prerequisites
+  const baseChanged = Boolean(reviewing && setup.data?.commit && reviewing.target.base !== setup.data.commit)
+  const canSubmit = enabled && !pending && !boardCard && (reviewing ? runnerReady && !expired && !baseChanged && !setup.isPending
     : Boolean(briefId || (request.trim() && (!question || answer.trim()))))
 
   useEffect(() => {
@@ -113,6 +118,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
 
   function backToDescription() {
     setFields(current => ({ ...current, proposal: undefined, draft: undefined, attempt: undefined }))
+    setup.reset()
     draft.reset()
     execute.reset()
   }
@@ -203,10 +209,15 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
                    value={reviewing.proposal.assumptions[index] ?? ''} onChange={event => setProposal({ ...reviewing.proposal,
                      assumptions: Array.from({ length: 3 }, (_, i) => i === index ? event.target.value : reviewing.proposal.assumptions[i] ?? '') })} />)}
                </fieldset>
-               {expired ? <p className="notice" role="status">This plan expired. Go back and review a fresh plan; your request is still here.</p> : null}
+                {expired ? <p className="notice" role="status">This plan expired. Go back and review a fresh plan; your request is still here.</p> : null}
+                {baseChanged ? <p className="notice" role="status">GitHub main changed. Go back to review a fresh plan on the new commit.</p> : null}
                {!runnerReady ? <p className="notice" role="status">{available.data?.runner === 'NotConfigured' ? 'The DishRating runner is not configured for this repository.' : 'Start the local Podman runner before implementation.'} <button className="button button-secondary" type="button" disabled={available.isFetching} onClick={() => void available.refetch()}>Check runner again</button></p> : null}
-              </> : briefId ? <>
-                <p>Prism verifies a fresh GitHub main commit and keeps the existing feature and any confirmed issue.</p>
+               </> : briefId ? <>
+                 <p>Prism verifies a fresh GitHub main commit and keeps the existing feature and any confirmed issue.</p>
+                 <div className="wizard-field"><label htmlFor={`${id}-brief-checks`}>Automated verification</label>
+                   <select id={`${id}-brief-checks`} disabled={pending} value={checkProfile} onChange={event => setFields({ ...fields, checkProfile: event.target.value })}>
+                     {Object.entries(deliveryCheckProfiles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                   </select></div>
                 {savedBrief.data?.hasPenpotFrame && account?.account.canManageWorkstation ? <div className="wizard-field">
                   <label className="check-row"><input type="checkbox" checked={usePenpot} disabled={pending} onChange={event => setUsePenpot(event.target.checked)} /> Use the reviewed Penpot design in code</label>
                   {usePenpot ? <small>Keep the attached frame’s page as the only Penpot tab connected to MCP. Prism reads the frame for your review; starting implementation sends that snapshot to IBM.</small> : null}
@@ -224,7 +235,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
                {savedDraft?.kind === 'answer' ? <p className="notice" role="status">{savedDraft.message}</p> : null}
                <div className="wizard-field"><label htmlFor={`${id}-checks`}>Automated verification</label>
                  <select id={`${id}-checks`} disabled={pending} value={checkProfile} onChange={event => setFields({ ...fields, checkProfile: event.target.value, attempt: undefined })}>
-                   {Object.entries(deliveryCheckProfiles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    {Object.entries(deliveryCheckProfiles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                  </select><small>Choose a specialized check only if the requested behavior matches it.</small>
                </div>
                <div className="wizard-field"><label htmlFor={`${id}-design`}>Figma frame <small>(optional)</small></label>
@@ -246,7 +257,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
                 <div><dt>Repository</dt><dd><code>{reviewing.target.repository}</code></dd></div>
                 <div><dt>Base commit</dt><dd><code title={reviewing.target.base}>main @ {reviewing.target.base?.slice(0, 12)}</code></dd></div>
                 <div><dt>Feature branch</dt><dd><code>{reviewing.target.branch}</code></dd></div>
-                 <div><dt>Project board</dt><dd>{reviewing.target.board}</dd></div>
+                  <div><dt>Project board</dt><dd>{reviewing.target.board || 'Not configured · optional for code delivery'}</dd></div>
                  {reviewing.target.checkProfile ? <div><dt>Verification</dt><dd>{deliveryCheckProfiles[reviewing.target.checkProfile]}</dd></div> : null}
                  {reviewing.target.designId ? <div><dt>Design</dt><dd>Attached · not used in the AI plan</dd></div> : null}
                  {reviewing.target.designContext ? <div><dt>Design input</dt><dd><a href={reviewing.target.designContext.url} target="_blank" rel="noreferrer">Open Penpot frame</a>
@@ -266,8 +277,15 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
                 <li><Icon name="code" /><span><strong>Review the tested code</strong><small>Inspect the diff and check results before opening a PR.</small></span></li></ul>
                {!briefId ? <p className="wizard-disclosure" id={`${id}-sharing`}>Review plan allows Prism to send this request, limited code excerpts and matching approved decisions to IBM. Your edits are kept in this browser tab; do not enter secrets.</p> : null}
              </section>}
-             <section className="wizard-card form-divider" aria-label="Connection check">
-               <h2>Connection check</h2><p className="secondary">Checks the configured GitHub repository and board without changing either.</p>
+              <section className="wizard-card form-divider" aria-label="Readiness by step">
+                <h2>Readiness by step</h2>
+                {prerequisites ? <dl className="delivery-target-fields">
+                  <div><dt>Save local record</dt><dd>No external prerequisites</dd></div>
+                  <div><dt>Review plan</dt><dd>{prerequisites.repositoryConfigured ? 'Repo configured' : 'Configure the delivery repository'} · {prerequisites.model === 'Ready' ? 'IBM profile configured' : `IBM setup: ${prerequisites.model}`}</dd></div>
+                  <div><dt>Start implementation</dt><dd>{prerequisites.runner === 'Ready' ? 'Local runner ready' : prerequisites.runner === 'NotConfigured' ? 'Configure the DishRating runner' : 'Start rootless Podman and check its images'}</dd></div>
+                  <div><dt>Publish</dt><dd>Tested commit, repo authorization and separate approval. {prerequisites.boardConfigured ? 'Board sync is separate.' : 'A board is needed only for board sync.'}</dd></div>
+                </dl> : null}
+                <p className="secondary">Check GitHub to verify read access. A successful read does not confirm write permissions.</p>
                <button type="button" className="button button-secondary" disabled={setup.isPending || pending} onClick={() => setup.mutate()}>{setup.isPending ? 'Checking…' : 'Check GitHub access'}</button>
                {setup.error ? <p className="notice error" role="alert">{setup.error.message}</p> : null}
                {setup.data ? <dl className="delivery-target-fields">
@@ -285,7 +303,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
                <small>{reviewing ? 'Prism sends the approved plan and bounded code context to IBM. Nothing is written to GitHub.' : briefId ? 'The existing feature is reused.' : 'No implementation starts at this step.'}</small></div>
             <div className="wizard-bar-actions">
                {reviewing ? <button className="button button-secondary" type="button" disabled={pending} onClick={backToDescription}><Icon name="back" /> {briefId ? 'Back to brief' : 'Back to request'}</button> : null}
-               {!reviewing && !briefId ? <button className="button button-secondary" type="button" disabled={pending} onClick={() => setLocal(true)}>Save local record</button> : null}
+                {!briefId ? <button className="button button-secondary" type="button" disabled={pending} onClick={() => setLocal(true)}>Save local record</button> : null}
               <button className="button button-primary" type="submit" aria-describedby={reviewing || briefId ? undefined : `${id}-sharing`} disabled={!canSubmit}>
                 {reviewing ? execute.isPending ? 'Starting…' : 'Start implementation' : draft.isPending ? 'Preparing plan…' : 'Review plan'}
                 <Icon name={reviewing ? 'play' : 'arrow'} />
@@ -295,8 +313,12 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
         </footer>
        </form>}
        {local ? <FeatureCreateDialog projectId={projectId} boardProof={boardCard?.proof}
-         draft={boardCard ? { key: boardCard.key, name: boardCard.name, description: '' } : undefined}
-         description={request.slice(0, 2000)} onDismiss={() => setLocal(false)} onCompleted={clearSavedFields} /> : null}
+          draft={boardCard ? { key: boardCard.key, name: boardCard.name, description: '' } : reviewing ? {
+            key: reviewing.proposal.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 70).replace(/-$/, '') || 'feature',
+            name: reviewing.proposal.title, kind: reviewing.proposal.kind === 'user-story' ? 'user-story' : 'feature',
+            description: [reviewing.proposal.description, ...reviewing.proposal.acceptanceCriteria].join('\n').slice(0, 2000),
+          } : undefined}
+          description={request.slice(0, 2000)} onDismiss={() => setLocal(false)} onCompleted={clearSavedFields} /> : null}
     </main>
   </div>
 }

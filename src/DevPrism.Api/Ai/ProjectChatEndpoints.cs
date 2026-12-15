@@ -136,5 +136,6 @@ internal static partial class ProjectChatEndpoints
         RegistryFilter? Filter = null, string? Guidance = null, bool OfferIbmDraft = false,
         PlanRevision? Plan = null, string? PlanningKind = null, PlanningSource[]? Context = null, bool ContextLimited = false,
         ChatSource[]? Sources = null, SourceOptions? SourceRequest = null, string? WizardUrl = null,
-        bool VerifiedSources = false, EvidenceSource[]? Evidence = null);
+        bool VerifiedSources = false, EvidenceSource[]? Evidence = null, Guid? FocusFeatureId = null,
+        Guid? RequestedFeatureId = null);
 }

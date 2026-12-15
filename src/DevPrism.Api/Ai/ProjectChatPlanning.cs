@@ -28,47 +28,52 @@ internal static partial class ProjectChatEndpoints
     /// <summary>Answers from the local registry or explicitly approved, project-scoped evidence. No action tools.</summary>
     private static async Task<IResult> SaveAskTurn(Guid projectId, Guid sessionId, PostTurn input, string expectedModel, string text,
         DevPrismDbContext db, IbmProfiles profiles, OpenCodeModelProbe probe, TimeProvider clock, GitHubRepoReader repos,
-        DotNetReactBootstrap runner, GitHubAuthorization github, ILoggerFactory logs, CancellationToken ct)
+        DotNetReactBootstrap runner, GitHubAuthorization github, ILoggerFactory logs, CancellationToken ct, FeatureRecord? focus, int count)
     {
-        if (!DraftSlot.Wait(0, ct)) return DraftProblem(TestState.Busy);
-        try
-        {
-            if (await Replay(projectId, sessionId, input, text, db, ct) is { } replay) return replay;
-            if (profiles.Find(IbmProfiles.CodingAgents) is not { } profile) return DraftProblem(TestState.ContractUnverified);
-            var count = await db.ChatSessions.AsNoTracking().Where(row => row.ProjectId == projectId && row.Id == sessionId)
-                .Select(row => (int?)row.TurnCount).SingleOrDefaultAsync(ct);
-            if (count is null) return Results.NotFound();
-            if (count >= MaxTurns) return SessionFull();
-            var profileState = profile.PrepareTest(out var credential);
-            if (credential is null) return DraftProblem(profileState);
-            if (credential.ModelId != expectedModel) return PlanningProblem(TestState.ModelChanged);
-            if (Sensitive(text, credential.ApiKey)) return DraftProblem(TestState.SensitiveInput);
-            // Legacy plans and provider-backed replies remain visible in history but are not replayed to IBM.
-            var recent = await db.ChatTurns.AsNoTracking().Where(row => row.ProjectId == projectId && row.SessionId == sessionId
+        var evidence = input.VerifySources ? await CollectEvidence(projectId, focus is null ? text : $"{focus.Name} {text}", db, repos, runner, github, logs, ct, focus) : null;
+        var focused = focus is null || evidence is not null ? null : await ReadAskFeatureFacts(focus, verify: false, runner, db, ct);
+        var local = evidence is null && focused is null ? await ReadPlanningContext(projectId, db, null, text, ct) : new PlanningContext([], []);
+        var delivery = evidence is null && focused is null ? await ReadAskDeliveryFacts(projectId, local.Sources, db, ct) : [];
+        var facts = evidence?.Facts ?? (focused is null ? [.. local.Facts, .. delivery]
+            : focused.Select(row => new PlanningFact(row.Status, row.Url ?? row.Label, null,
+                row.Label + ": " + row.Detail + (row.Revision is null ? "" : " Revision: " + row.Revision))).ToArray());
+        var sources = evidence?.Sources ?? focused ?? local.Facts.Concat(delivery).Select(fact => new EvidenceSource(
+            fact.Kind == "approved-decision" ? "Decizie aprobată" : fact.Kind == "local-delivery" ? "Verificări înregistrate" : "Înregistrare Prism",
+            "recorded", fact.Summary, fact.Label, fact.Revision?.ToString(System.Globalization.CultureInfo.InvariantCulture))).ToArray();
+        Task<IResult> Fallback(string reason) => PersistTurn(projectId, sessionId, input, text, db, clock,
+            new("FeatureFacts", [], false, null, Guidance: reason, VerifiedSources: input.VerifySources, Evidence: sources,
+                FocusFeatureId: focus?.Id, RequestedFeatureId: input.FocusFeatureId), ct, count);
+
+        if (facts.Length == 0 || !sources.Any(source => source.Status is "read" or "recorded"))
+            return await Fallback("Nu am găsit dovezi suficiente pentru un răspuns. Alege un feature sau verifică sursele proiectului.");
+        if (profiles.Find(IbmProfiles.CodingAgents) is not { } profile)
+            return await Fallback("Profilul IBM nu este disponibil. Dovezile pe care le-am putut citi sunt mai jos.");
+        var profileState = profile.PrepareTest(out var credential);
+        if (credential is null) return await Fallback($"IBM nu este disponibil ({profileState}). Dovezile pe care le-am putut citi sunt mai jos.");
+        if (credential.ModelId != expectedModel) return PlanningProblem(TestState.ModelChanged);
+        if (Sensitive(text, credential.ApiKey)) return DraftProblem(TestState.SensitiveInput);
+        // Keep legacy eligible exchanges; current answers contain snapshots and are not sent back as evidence.
+        var recent = await db.ChatTurns.AsNoTracking().Where(row => row.ProjectId == projectId && row.SessionId == sessionId
                 && row.Position <= count && row.Intent == ConversationIntent
                 && EF.Functions.JsonContains(row.ReplyJson, """{"Origin":"IbmConversation"}""")
                 && !EF.Functions.JsonContains(row.ReplyJson, """{"VerifiedSources":true}""")
+                && (EF.Functions.JsonContains(row.ReplyJson, """{"Evidence":null}""") || !EF.Functions.JsonExists(row.ReplyJson, "Evidence"))
                 && (EF.Functions.JsonContains(row.ReplyJson, """{"SourceRequest":null}""")
                      || !EF.Functions.JsonExists(row.ReplyJson, "SourceRequest"))
                 && (EF.Functions.JsonContains(row.ReplyJson, """{"Context":null}""")
                      || !EF.Functions.JsonExists(row.ReplyJson, "Context")))
                 .OrderByDescending(row => row.Position).Take(MaxConversationExchanges + 1).ToArrayAsync(ct);
-            var (history, limited) = ConversationHistory(recent);
-            var evidence = input.VerifySources ? await CollectEvidence(projectId, text, db, repos, runner, github, logs, ct) : null;
-            var local = evidence is null ? await ReadPlanningContext(projectId, db, null, text, ct) : new PlanningContext([], []);
-            var delivery = evidence is null ? await ReadAskDeliveryFacts(projectId, local.Sources, db, ct) : [];
-            var conversation = await probe.Converse(profile, expectedModel, text, history, ct,
-                evidence?.Facts ?? [.. local.Facts, .. delivery], verifySources: input.VerifySources);
-            if (conversation is not { State: TestState.Succeeded, Answer: { } response, ModelId: { } model })
-                return PlanningProblem(conversation.State, conversation: true);
-            var reply = new Reply("IbmConversation", [], false, null, new(model, conversation.ElapsedMs, conversation.InputTokens, conversation.OutputTokens),
-                Guidance: response.Message, Context: local.Sources.Length == 0 ? null : local.Sources, ContextLimited: limited || local.Limited,
-                VerifiedSources: input.VerifySources, Evidence: evidence?.Sources);
-            return await PersistTurn(projectId, sessionId, input, text, db, clock, reply, ct, count);
+        var (history, limited) = ConversationHistory(recent);
+        var conversation = await probe.Converse(profile, expectedModel, text, history, ct, facts, verifySources: true);
+        if (conversation is not { State: TestState.Succeeded, Answer: { } response, ModelId: { } model })
+        {
+            if (conversation.State is TestState.ModelChanged or TestState.SensitiveInput) return PlanningProblem(conversation.State, conversation: true);
+            return await Fallback($"IBM nu a produs un răspuns verificabil ({conversation.State}). Dovezile disponibile sunt mai jos.");
         }
-        catch (ContextLimitException)
-        { return Results.Problem(statusCode: 422, title: "Too many approved decisions match this request. Narrow the request before sending it to IBM."); }
-        finally { DraftSlot.Release(); }
+        var reply = new Reply("IbmConversation", [], false, null, new(model, conversation.ElapsedMs, conversation.InputTokens, conversation.OutputTokens),
+            Guidance: response.Message, ContextLimited: limited || local.Limited, VerifiedSources: input.VerifySources, Evidence: sources,
+            FocusFeatureId: focus?.Id, RequestedFeatureId: input.FocusFeatureId);
+        return await PersistTurn(projectId, sessionId, input, text, db, clock, reply, ct, count);
     }
 
     /// <summary>Adds only recorded check summaries for local feature matches, without reading GitHub or transmitting logs and diffs.</summary>
@@ -86,7 +91,7 @@ internal static partial class ProjectChatEndpoints
             var evidence = row.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(row.Evidence);
             var summary = evidence is null ? "No automated checks recorded yet." : $"{evidence.Run.Status}: {evidence.Run.Message}";
             if (GitHubRepoReader.ValidCommit(evidence?.Run.Commit)) summary += $" Tested commit: {evidence!.Run.Commit}.";
-            return new PlanningFact("local-delivery", features[row.FeatureId].Label, null,
+            return new PlanningFact("local-delivery", $"/projects/{projectId:D}/features/{row.FeatureId:D}?tab=delivery", null,
                 $"Last recorded Prism state: {row.State}. {summary} This is not a current GitHub observation.");
         }).ToArray();
     }
@@ -131,19 +136,21 @@ internal static partial class ProjectChatEndpoints
         if (tokens.Length == 0) return new([], []);
         // Use a single text expression for ILIKE ANY; different column lengths otherwise infer conflicting array mappings.
         var features = await db.Features.AsNoTracking().Where(row => row.ProjectId == projectId
-            && tokens.Any(token => EF.Functions.ILike(row.Name + " " + row.Key, token)))
-            .OrderBy(row => row.Key).Take(6).Select(row => new { row.Id, row.Key, row.Name, row.Kind, row.Version }).ToArrayAsync(ct);
+            && tokens.Any(token => EF.Functions.ILike(row.Name + " " + row.Key + " " + row.Description, token)))
+            .OrderBy(row => row.Key).Take(6).Select(row => new { row.Id, row.Key, row.Name, row.Kind, row.Version, row.Description }).ToArrayAsync(ct);
         var limited = features.Length > 5;
         features = features.Take(5).ToArray();
         var ids = features.Select(row => row.Id).ToArray();
         var decisions = await db.Decisions.AsNoTracking().Where(row => row.ProjectId == projectId && ids.Contains(row.FeatureId)
             && row.State == DecisionState.Approved).OrderBy(row => row.Key).ThenBy(row => row.Id).Take(9)
             .Select(row => new { row.Id, row.FeatureId, row.Key, row.Revision, row.Statement }).ToArrayAsync(ct);
-        if (decisions.Length > 8) throw new ContextLimitException();
+        limited |= decisions.Length > 8;
+        decisions = decisions.Take(8).ToArray();
         var sources = features.Select(row => new PlanningSource("work-item", row.Id, row.Id, row.Key, row.Version))
             .Concat(decisions.Select(row => new PlanningSource("approved-decision", row.Id, row.FeatureId, row.Key, row.Revision))).ToArray();
-        var facts = features.Select(row => new PlanningFact("work-item", row.Key, row.Version, row.Kind + ": " + row.Name))
-            .Concat(decisions.Select(row => new PlanningFact("approved-decision", row.Key, row.Revision,
+        var facts = features.Select(row => new PlanningFact("work-item", $"/projects/{projectId:D}/features/{row.Id:D}", row.Version,
+            row.Kind + ": " + row.Name + ". " + Brief(row.Description, 400)))
+            .Concat(decisions.Select(row => new PlanningFact("approved-decision", $"/projects/{projectId:D}/features/{row.FeatureId:D}", row.Revision,
                 "Scope: " + features.Single(feature => feature.Id == row.FeatureId).Key + ". " + row.Statement))).ToArray();
         return new(sources, facts, limited);
     }
@@ -249,5 +256,4 @@ internal static partial class ProjectChatEndpoints
         long? ProjectVersion = null, RepoCodeSelection? CodingTarget = null, string? RunProfile = null, RepoCodeSelection? FeatureBase = null, DesignTarget? Design = null);
     internal sealed record ExecutePlanInput(bool Approved);
     internal sealed record PlanReceipt(Guid PlanId, Guid Version, Guid FeatureId, string FeatureName, DateTimeOffset CreatedAt);
-    private sealed class ContextLimitException : Exception;
 }

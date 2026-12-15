@@ -325,7 +325,12 @@ form { min-width: 0; }
 .connection-led { flex: none; width: 7px; height: 7px; margin-inline-start: auto; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 15%, transparent); }
 .design-entry, .design-providers, .design-provider { display: inline-flex; align-items: center; gap: 6px; }
 .design-entry { flex-wrap: wrap; }
-.design-provider { min-height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--good); }
+.design-provider { min-height: 39px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 8px; color: var(--good); font-size: .75rem; font-weight: 650; text-decoration: none; }
+.design-provider[data-connected='true'] { border-color: var(--good); }
+.design-provider[data-connected='true']:hover { background: color-mix(in srgb, var(--surface) 90%, var(--good)); }
+.design-provider-mark { position: relative; display: grid; place-items: end center; width: 24px; height: 30px; }
+.design-provider-mark .mcp-provider-icon { width: 23px; height: 23px; border-radius: 6px; }
+.design-provider-mark .connection-led { position: absolute; inset-block-start: 1px; inset-inline-start: 50%; transform: translateX(-50%); width: 6px; height: 6px; margin: 0; }
 .design-provider svg, .feature-design-fields .button svg { width: 15px; height: 15px; }
 .design-provider[data-connected='false'] { color: var(--muted); }
 .design-provider[data-connected='false'] svg { filter: grayscale(1); }

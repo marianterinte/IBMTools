@@ -85,7 +85,9 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromMinutes(4));
             try { evidence = await Implement(job, db, deadline.Token); }
-            catch (Exception error) when (!ct.IsCancellationRequested && error is (OperationCanceledException or IOException or InvalidOperationException
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+            { evidence = new(new("RunnerFailed", "The local run reached its time limit. Review the last stage and retry the same feature. Nothing was published.")); }
+            catch (Exception error) when (!ct.IsCancellationRequested && error is (IOException or InvalidOperationException
                 or System.ComponentModel.Win32Exception or JsonException or HttpRequestException))
             { evidence = new(new("RunnerFailed", "The local runner could not complete. No publication was attempted by this run.")); }
             if (evidence.Run.Status is not ("Passed" or "MainMoved"))
@@ -103,7 +105,7 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
     {
         var target = ReadWizardSnapshot(job);
         if (!await WizardTargetCurrent(job.ProjectId, target, db, ct) || profiles.Find(IbmProfiles.CodingAgents) is not { } profile)
-            return new(new("ContextChanged", "The project, tracker, decisions or model changed. Review a fresh plan."));
+            return new(new("ContextChanged", "The project, design reference, decisions or model setup changed. Review a fresh plan."));
         if (!await runner.IsFeatureRunnerReady(ct)) return new(new("RunnerUnavailable", DotNetReactBootstrap.StartRunner));
         var proposal = JsonSerializer.Deserialize<OpenCodeModelProbe.PlanningProposal>(job.ApprovedPlan!)!;
         var priorRun = job.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(job.Evidence)?.Run;

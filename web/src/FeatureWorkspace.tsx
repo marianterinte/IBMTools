@@ -72,10 +72,13 @@ function FeatureEntryActions({ page, projectId }: { page: string; projectId: str
     <span className="design-entry"><Link className="button button-secondary" to={`${page}/design`} state={{ featureListSearch: search }}><Icon name="layers" /> Design feature</Link>
       <span className="design-providers" role="group" aria-label="Design provider connections">
         {(connected.length ? connected : providers).map(item => {
-          const status = `${item.name}: ${item.connected ? 'Connected (not a write grant)' : 'Connection not verified'}`
-          return <Link key={item.id} className="design-provider" data-connected={item.connected} title={status} aria-label={status}
+          const status = item.connected ? 'Connected' : 'Not verified'
+          const detail = item.connected ? 'Read access confirmed. Editing requires an editable file and a connected MCP session.' : 'Connection not verified.'
+          return <Link key={item.id} className="design-provider" data-connected={item.connected} title={`${item.name}: ${status}. ${detail}`} aria-label={`${item.name}: ${status}`}
             to={`/projects/${projectId}/connections?settings=1&provider=${item.provider}`}>
-            <McpProviderIcon provider={item.id} /><span className="connection-led" aria-hidden="true" />
+            <span className="design-provider-mark" aria-hidden="true"><McpProviderIcon provider={item.id} />
+              <span className="connection-led" /></span>
+            <span>{status}</span>
           </Link>
         })}
       </span></span>
@@ -187,6 +190,7 @@ function FeatureDetail({ projectId, featureId, page, api, prismOnly, canManage }
     <>
       <PageIntro eyebrow="Project / Features / Detail" title={featureData?.name ?? 'Feature details'} description="Feature brief, linked sources and decisions."
         action={<div className="button-row">
+          {featureData ? <Link className="button button-secondary" to={`/projects/${projectId}/chat?feature=${featureId}`}><Icon name="chat" /> Ask about this feature</Link> : null}
           {delivery.data?.state.startsWith('Brief') && delivery.data.publication?.issueUrl ? <a className="text-link" href={delivery.data.publication.issueUrl} target="_blank" rel="noreferrer">Open original issue</a> : null}
           {canManage && isBrief && !awaitingReconciliation ? <Link className="button button-primary" to={`${page}/new?brief=${featureId}`}>Implement feature <Icon name="arrow" /></Link> : null}
           {delivery.data && !delivery.data.state.startsWith('Brief') && !deliveryTab ? <Link className={`button ${delivery.data.state === 'ReadyToPublish' ? 'button-primary' : 'button-secondary'}`} to={`${page}/${featureId}?tab=delivery`}>{delivery.data.state === 'ReadyToPublish' ? 'Review delivery' : 'View delivery'}</Link> : null}

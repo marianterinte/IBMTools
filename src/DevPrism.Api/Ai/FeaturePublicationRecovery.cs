@@ -1,0 +1,40 @@
+// Spec: Documentation V2.0/04-design-si-livrare.md. Read-only reconciliation of an attempted publication.
+namespace DevPrism.Api.Ai;
+
+using System.Text.Json;
+using DevPrism.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+internal static partial class ProjectChatEndpoints
+{
+    /// <summary>Recovers confirmed identities on the original repository without pushing or creating GitHub records.</summary>
+    private static Task<IResult> ReconcileWizardDelivery(Guid projectId, Guid featureId, DevPrismDbContext db, IConfiguration configuration,
+        DotNetReactBootstrap runner, RatingCodingPilot pilot, TimeProvider clock, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
+    {
+        if (!pilot.Slot.Wait(0)) return Conflict("Another delivery operation is running.");
+        try
+        {
+            var row = await db.FeatureDeliveryPlans.SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
+            if (row is null) return Results.NotFound();
+            var current = WizardView(row);
+            if (current.State is not ("PublishUnknown" or "PublishPartial")
+                && !(current.State == "NeedsNewPlan" && current.Publication?.BranchUrl is not null))
+                return Conflict("There is no incomplete publication to verify.");
+            if (current.Evidence?.Run is not { Status: "Passed", Branch: { } branch, Commit: { } head })
+                return Conflict("There is no incomplete publication to verify.");
+            var result = await runner.Deliver(projectId, row.Id, new(current.Repository, current.Base), branch, head, null, null, ct,
+                current.Proposal, featureId, approvedBranch: WizardBranch(row.Id, ReadWizardSnapshot(row)), setFeatureTodo: false,
+                expectedIssue: current.Publication?.IssueUrl, publishCodeOnly: true, reconcileOnly: true);
+            result = result with { BranchUrl = result.BranchUrl ?? current.Publication?.BranchUrl,
+                IssueUrl = result.IssueUrl ?? current.Publication?.IssueUrl, PullRequest = result.PullRequest ?? current.Publication?.PullRequest,
+                BoardUrl = current.Publication?.BoardUrl };
+            var saved = row.Publication is null ? null : JsonSerializer.Deserialize<WizardPublication>(row.Publication);
+            row.Publication = JsonSerializer.Serialize(new WizardPublication(result, current.BoardStatus, saved?.BriefApproval, saved?.IssueAttempted == true));
+            if (result is { Status: "Delivered", PullRequest: not null, IssueUrl: not null }) row.State = "Published";
+            row.UpdatedAt = clock.GetUtcNow();
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(WizardView(row));
+        }
+        finally { pilot.Slot.Release(); }
+    });
+}

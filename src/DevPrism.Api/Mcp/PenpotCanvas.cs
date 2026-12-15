@@ -102,9 +102,16 @@ internal static class PenpotCanvas
                 if (text.Contains("Multiple Penpot sessions are connected", StringComparison.Ordinal)) return ("MultipleSessions", null);
                 return ("PluginRejected", null);
             }
+            using var document = JsonDocument.Parse(text);
+            var root = document.RootElement;
+            // The official plugin wraps the return value together with its console log.
+            // Only consume the structured result; do not expose or persist the log.
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("result", out var value))
+                return value.ValueKind == JsonValueKind.Object ? ("Ready", value.GetRawText()) : ("UnverifiedResponse", null);
             return ("Ready", text);
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested && ex is (HttpRequestException or IOException or JsonException or McpException or OperationCanceledException or InvalidOperationException))
+        catch (JsonException) { return ("UnverifiedResponse", null); }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is (HttpRequestException or IOException or McpException or OperationCanceledException or InvalidOperationException))
         { return ("McpUnavailable", null); }
     }
 

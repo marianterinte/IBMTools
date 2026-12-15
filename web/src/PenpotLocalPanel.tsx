@@ -5,10 +5,26 @@ import { credentialInputType } from './credentialInput'
 import { penpotApi as api, penpotRequest as request, penpotStatusKey as statusKey, type PenpotStatus as Status, type usePenpotStatus } from './penpotLocalApi'
 import { ProviderSourceLinks } from './ProviderConnections'
 import { Badge, Icon, type ProjectOption } from './WorkspaceUi'
+import { featureDeliveryRequest } from './featureDeliveryApi'
 
 const penpotUrl = 'http://127.0.0.1:9001/'
 type FileDetails = { name: string; pages?: number | null; shapes?: number | null; components?: number | null; revision?: number | null }
 type Observation = { status: string; file?: FileDetails | null; detailStatus?: string | null }
+type CanvasDestination = { status: string; url?: string; fileName?: string; pageName?: string }
+
+/** Describes the state of the editor connection independently of the API token. */
+function canvasStatus(status: string) {
+  switch (status) {
+    case 'Ready': return 'Plugin conectat la pagina din editor.'
+    case 'PluginNotConnected': return 'Deschide pluginul în Penpot și apasă Connect MCP Server.'
+    case 'MultipleSessions': return 'Lasă conectat prin MCP doar tabul cu pagina dorită.'
+    case 'EditorRequired': return 'Deschide un fișier de design în tabul Penpot conectat.'
+    case 'McpUnavailable': return 'Serverul local Penpot MCP nu răspunde.'
+    case 'ConnectPenpotAccount':
+    case 'TeamUnverified': return 'Verifică în această pagină contul Penpot; Prism are nevoie de el pentru a confirma echipa fișierului.'
+    default: return 'Prism nu a putut verifica pagina conectată. Reconectează pluginul și încearcă din nou.'
+  }
+}
 
 function statusText(status: string) {
   switch (status) {
@@ -48,6 +64,11 @@ export function PenpotLocalPanel({ status, projectId, projects, projectsLoading,
       `/api/v1/projects/${encodeURIComponent(projectId ?? '')}/penpot-local/${encodeURIComponent(selectionId)}/inspect`, { method: 'POST' }),
     onSettled: async () => { await cache.invalidateQueries({ queryKey: statusKey, exact: true }) },
   })
+  const canvas = useMutation({
+    mutationFn: (id: string) => featureDeliveryRequest<CanvasDestination>(
+      `/api/v1/projects/${encodeURIComponent(id)}/feature-briefs/penpot/destination`, { method: 'POST' }),
+  })
+  const canvasResult = canvas.variables === projectId && canvas.isSuccess ? canvas.data : undefined
   const busy = saving || connection.isPending || read.isPending
   const fileResult = connected && read.variables?.credentialVersion === state?.version ? read.data : undefined
 
@@ -107,6 +128,21 @@ export function PenpotLocalPanel({ status, projectId, projects, projectsLoading,
     </div>
     {status.error || connection.error ? <p className="notice error" role="alert">{(connection.error ?? status.error)?.message}</p> : null}
     {notice ? <p className={`notice${notice.error ? ' error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.text}</p> : null}
+    {projectId && expanded ? <section className="form-divider" aria-label="Conexiune Penpot MCP">
+      <h3>Penpot MCP · canvas</h3>
+      <p className="secondary">Pentru citire și scriere pe canvas, deschide pluginul în pagina dorită și apasă <strong>Connect MCP Server</strong>. La prima configurare, încarcă <code>http://localhost:4400/manifest.json</code> din Plugins.</p>
+      <button type="button" className="button button-secondary" disabled={canvas.isPending} onClick={() => canvas.mutate(projectId)}>
+        <Icon name="refresh" /> {canvas.isPending ? 'Se verifică…' : 'Verifică pluginul MCP'}
+      </button>
+      {canvas.error ? <p className="notice error" role="alert">{canvas.error.message}</p> : null}
+      {canvasResult ? <div className="notice" role="status">
+        <p>{canvasStatus(canvasResult.status)}</p>
+        {canvasResult.status === 'Ready' && canvasResult.url ? <>
+          <p><a href={canvasResult.url} target="_blank" rel="noreferrer">{canvasResult.fileName} / {canvasResult.pageName}</a></p>
+          <p>Dreptul de editare se verifică atunci când aprobi crearea unui frame.</p>
+        </> : null}
+      </div> : null}
+    </section> : null}
     {!projectId && expanded ? <PenpotProjectPicker projects={projects} loading={projectsLoading} /> : null}
     {projectId && expanded ? <>
       <ProviderSourceLinks projectId={projectId} provider="PenpotLocal" active={expanded}

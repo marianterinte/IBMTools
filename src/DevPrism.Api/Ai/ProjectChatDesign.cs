@@ -70,13 +70,21 @@ internal static partial class ProjectChatEndpoints
             var target = ReadWizardSnapshot(row);
             var project = await db.Projects.AsNoTracking().SingleAsync(item => item.Id == projectId, ct);
             var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
-            if (project is not { BackendStack: ".NET", FrontendStack: "React" } || GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo
-                || tracker is null || !TryWizardBoard(tracker, out var board)) return Conflict("Configure the delivery repository and GitHub Projects tracker.");
+            if (project is not { BackendStack: ".NET", FrontendStack: "React" } || GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo)
+                return Conflict("Configure the .NET and React delivery repository.");
+            var boardUrl = tracker is not null && TryWizardBoard(tracker, out var board) ? board.Url : "";
             if ((target.Repo.Length > 0 && !string.Equals(target.Repo, repo, StringComparison.OrdinalIgnoreCase))
-                || (target.Board.Length > 0 && !string.Equals(target.Board, board.Url, StringComparison.OrdinalIgnoreCase)))
+                || (target.Board.Length > 0 && !string.Equals(target.Board, boardUrl, StringComparison.OrdinalIgnoreCase)))
                 return Conflict("The saved feature points to a different repository or board.");
-            if (!await PlanningSourcesCurrent(projectId, target.Sources, db, ct))
-                return Conflict("An approved source changed. Review the updated decisions before continuing this feature.");
+            var currentSources = target.Sources;
+            if (!await PlanningSourcesCurrent(projectId, currentSources, db, ct))
+            {
+                var refreshed = await ReadPlanningContext(projectId, db, view.Proposal.Title, view.Proposal.Description, ct);
+                if (refreshed.Limited) return Conflict("Too many local decisions match this feature. Review its scope before preparing implementation.");
+                currentSources = refreshed.Sources;
+            }
+            var checkProfile = input?.CheckProfile ?? target.CheckProfile ?? DotNetReactBootstrap.StandardChecks;
+            if (!DotNetReactBootstrap.ValidCheckProfile(checkProfile)) return Invalid("checkProfile", "Choose a supported verification profile.");
             if (profiles.Find(IbmProfiles.CodingAgents) is not { } profile || profile.PrepareTest(out var credential) != OpenCodeModelProbe.TestState.Ready
                 || credential is null) return Conflict("Configure the IBM OpenCode model before preparing implementation.");
             var main = await reader.CheckMain(repo, ct);
@@ -94,17 +102,17 @@ internal static partial class ProjectChatEndpoints
                 designContext = new(destination.FrameUrl(frame), layout, clock.GetUtcNow(), observation.Revision);
             }
             var id = Guid.NewGuid();
-            var next = target with { Repo = repo, Board = board.Url, TrackerVersion = tracker.Version, ProjectVersion = project.Version,
+            var next = target with { Repo = repo, Board = boardUrl, TrackerVersion = boardUrl.Length > 0 ? tracker!.Version : Guid.Empty, ProjectVersion = project.Version,
                 Base = basis, Model = credential.ModelId, Proposal = view.Proposal, CanWriteBoard = github.Token?.CanWriteProjects == true,
                 TrackDuringExecution = false, BriefFeatureId = featureId, Branch = DotNetReactBootstrap.WizardFeatureBranch(id, view.Proposal.Title),
-                PreviousRevision = row.UpdatedAt, Files = null, PenpotContext = designContext };
+                PreviousRevision = row.UpdatedAt, Files = null, PenpotContext = designContext, CheckProfile = checkProfile, Sources = currentSources };
             var draft = new FeatureDeliveryPlanRecord { ProjectId = projectId, Id = id, Snapshot = JsonSerializer.Serialize(next), State = "Draft", UpdatedAt = clock.GetUtcNow() };
             db.FeatureDeliveryPlans.Add(draft);
             await db.SaveChangesAsync(ct);
             return Results.Ok(SavedWizardDraft(draft, next));
         });
 
-    internal sealed record BriefImplementationInput(bool UsePenpot);
+    internal sealed record BriefImplementationInput(bool UsePenpot, string? CheckProfile = null);
 
     /// <summary>Persists a reviewed brief and reconciles one issue; it cannot queue a coding job.</summary>
     private static Task<IResult> PublishFeatureDesign(Guid projectId, Guid sessionId, Guid version, ExecutePlanInput input,

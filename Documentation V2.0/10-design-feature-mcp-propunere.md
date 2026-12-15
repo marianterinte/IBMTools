@@ -1,6 +1,6 @@
 # Design feature cu sau fără design vizual
 
-**Stare:** pilotul Penpot este implementat în cod. LED-ul verde din Connectivity confirmă conectarea pentru citire, nu permisiunea de a scrie într-un fișier. Scrierea folosește o sesiune MCP separată.
+**Stare:** Penpot MCP este calea pentru citiri și scrieri pe canvas, inclusiv când Penpot rulează local. LED-ul verde confirmă accesul la API prin PAT; **Check Penpot destination** confirmă separat sesiunea pluginului și pagina deschisă. Dreptul de editare pe acea pagină se confirmă la scriere.
 
 ## Flux
 
@@ -21,7 +21,9 @@
 2. Într-un fișier sintetic din Penpot, alege **Plugins → Load from URL**, introdu `http://localhost:4400/manifest.json`, pornește pluginul și conectează-l. Folosește rolul Manager în Prism. **Create design in Penpot with AI** afișează automat destinația; **Check Penpot destination** o verifică din nou. Când runtime-ul pluginului nu furnizează echipa, Prism folosește PAT-ul de citire pentru a o confirma. Nu trebuie să copiezi linkul sau ID-ul sesiunii.
 3. După **Approve and create in Penpot**, verifică linkul rezultat și salvează feature-ul. Dacă răspunsul se pierde, folosește **Retry / check Penpot frame** în același review; Prism caută markerul operației pe pagina aprobată. Un reload în același tab recuperează review-ul și adresa destinației.
 
-**Verificare:** build .NET Release, lint/build React, probe de validare și un fixture al canvasului pentru țintă greșită, creare, recitire de frame redenumit și citirea unui text modificat. Serverul oficial a răspuns pe loopback și a refuzat sesiunea neconectată. Pe o copie Prism la `5083` și PostgreSQL izolat au trecut: `401` fără sesiune, `403` ca Developer, `400` fără acord IBM sau aprobare pentru canvas, salvare și replay ale brief-ului, `404` pentru un design necunoscut și compatibilitatea endpointului de implementare cu POST fără body și POST JSON. Instanța partajată nu a fost repornită. Crearea efectivă într-un fișier Penpot și rularea IBM completă necesită o sesiune de editor autorizată; nu sunt declarate verificate.
+**Verificare live:** într-un fișier Penpot temporar, într-un profil separat de browser, adaptorul Prism a detectat pagina din pluginul oficial, a creat un frame editabil dintr-un layout sintetic și l-a recitit prin MCP. După reîncărcarea editorului, API-ul Penpot a confirmat prezența frame-ului și a textului. Testul nu a apelat IBM și nu a publicat un issue.
+
+**Verificări locale și fixture:** build .NET Release, lint/build React, validare de layout, țintă greșită, recitire de frame redenumit și text modificat. Serverul oficial a refuzat sesiunea neconectată. Pe copia Prism la `5083` și PostgreSQL izolat au trecut: `401` fără sesiune, `403` ca Developer, `400` fără acord IBM sau aprobare pentru canvas, salvare și replay ale brief-ului, `404` pentru design necunoscut și POST de implementare cu și fără corp JSON. Generarea IBM și publicarea GitHub nu fac parte din proba live a canvasului.
 
 ## Code review
 

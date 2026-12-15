@@ -160,7 +160,9 @@ export function FeatureDesigner({ projectId }: { projectId: string }) {
               <textarea id="design-feature-idea" rows={4} maxLength={2000} value={idea} onChange={event => setIdea(event.target.value)}
                 placeholder="What should change, and what should stay the same?" />
               <small>Generate specification sends this idea to the configured IBM model. You can also write the specification yourself.</small>
-              <button type="button" className="button button-generate-spec" disabled={!idea.trim()} onClick={() => generation.mutate({ idea: idea.trim() })}>Generate specification with AI</button></div>
+               <button type="button" className="button button-generate-spec" disabled={!idea.trim()} onClick={() => generation.mutate({ idea: idea.trim() })}>
+                 {generation.isPending && generation.variables && 'idea' in generation.variables ? 'Generating specification…' : 'Generate specification with AI'}</button></div>
+            {generation.error && generation.variables && 'idea' in generation.variables ? <p className="notice error" role="alert">{generation.error.message}</p> : null}
             <div className="form-field"><label htmlFor="design-feature-title">Feature name</label>
               <input id="design-feature-title" name="title" required maxLength={120} value={title} onChange={event => setTitle(event.target.value)} placeholder="e.g. Save dishes to a favorites list" /></div>
             <div className="form-field"><label htmlFor="design-feature-description">Specification</label>
@@ -199,7 +201,7 @@ export function FeatureDesigner({ projectId }: { projectId: string }) {
                     : links.length === 0 ? <small>No design links saved for this project.</small> : null}
             </div> : null}
             {mode === 'penpot-ai' ? <>
-              <div className="form-field"><strong>Penpot destination</strong>
+              <div className="form-field"><strong>Penpot MCP destination</strong>
                 {destination ? <p><a href={destination} target="_blank" rel="noreferrer">{target.data?.url === destination
                   ? `${target.data.fileName} / ${target.data.pageName}` : 'Open the reviewed Penpot page'}</a></p>
                   : <p role="status">{target.isFetching ? 'Detecting the connected Penpot page…'
@@ -209,9 +211,12 @@ export function FeatureDesigner({ projectId }: { projectId: string }) {
                   <button type="button" className="button button-secondary" disabled={busy || target.isFetching} onClick={() => void target.refetch()}>Check Penpot destination</button>
                 </div> : null}
                 {!dispatched && target.data?.status === 'PluginNotConnected' ? <small>First setup in Penpot: Plugins → Load from URL → <code>http://localhost:4400/manifest.json</code>. Open the plugin and choose Connect.</small> : null}
+                {!dispatched && destination ? <small>MCP plugin connected to this page. Keep its tab open. Penpot verifies edit access when you approve frame creation.</small> : null}
               </div>
-              {!dispatched ? <button type="button" className="button button-secondary" disabled={!readyBrief || busy}
-                onClick={() => generation.mutate({ brief })}>Generate visual draft with IBM</button> : null}
+               {!dispatched ? <button type="button" className="button button-generate-spec" disabled={!readyBrief || busy}
+                 onClick={() => generation.mutate({ brief })}>
+                 {generation.isPending && generation.variables && 'brief' in generation.variables ? 'Generating visual draft…' : 'Generate visual draft with IBM'}</button> : null}
+               {generation.error && generation.variables && 'brief' in generation.variables ? <p className="notice error" role="alert">{generation.error.message}</p> : null}
               {!dispatched && !readyBrief ? <small>Generate a specification or fill in the feature name and specification above first.</small> : null}
               {currentVisual ? <>
                 <PenpotLayoutPreview layout={currentVisual.layout} label="Proposed Penpot frame" />
@@ -241,8 +246,6 @@ export function FeatureDesigner({ projectId }: { projectId: string }) {
             </> : null}
           </fieldset>
         </section>
-        {generation.isPending ? <p role="status">Waiting for IBM…</p> : null}
-        {generation.error ? <p className="notice error" role="alert">{generation.error.message}</p> : null}
         {save.error ? <p className="notice error" role="alert">{save.error.message}</p> : null}
         <label className="check-row"><input type="checkbox" checked={publish} disabled={busy} onChange={event => setPublish(event.target.checked)} /> Publish to GitHub board (review after saving)</label>
         <div className="button-row feature-design-actions"><button type="submit" className="button button-primary" disabled={busy || (mode === 'penpot-ai' && (!created || !currentVisual))}><Icon name="check" /> {save.isPending ? 'Saving…' : 'Save designed feature'}</button></div>

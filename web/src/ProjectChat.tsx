@@ -1,7 +1,7 @@
 // Spec: 03_UI_UX_SPEC and 09_CHAT_AND_ACTIONS. Shared project-scoped chat view, modal and persisted history.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { ChatAssistantMessage, ChatReplyText, ChatUserMessage, ChatWaiting } from './ChatPresentation'
 import { Badge, Icon, PageIntro, WorkspaceColumns, type ProjectOption } from './WorkspaceUi'
 import { kindLabel, registryParams, type FeatureKind, type RegistryFilter, type RegistryPage } from './featureRegistry'
@@ -20,7 +20,7 @@ type Plan = {
     tasks: { id: string; area: 'backend' | 'frontend' | 'qa'; title: string; details: string; dependsOn: string[] }[] }
 }
 type Reply = {
-  origin: 'LocalSearch' | 'LocalDraft' | 'LocalBootstrap' | 'IbmDraft' | 'IbmPlanning' | 'IbmConversation' | 'Clarify' | 'WizardHandoff'
+  origin: 'LocalSearch' | 'LocalDraft' | 'LocalBootstrap' | 'IbmDraft' | 'IbmPlanning' | 'IbmConversation' | 'Clarify' | 'WizardHandoff' | 'FeatureFacts'
   matches: { id: string; key: string; name: string; kind?: FeatureKind | null }[]
   filter?: RegistryFilter | null
   guidance?: string | null
@@ -30,6 +30,7 @@ type Reply = {
   contextLimited?: boolean
   sources?: { label: string; url: string | null; revision?: string | null }[] | null
   evidence?: EvidenceSource[] | null
+  focusFeatureId?: string | null
   truncated: boolean
   draft: Draft | null
   model?: { modelId: string; elapsedMs: number | null; inputTokens: number | null; outputTokens: number | null } | null
@@ -40,7 +41,7 @@ type Session = { id: string; createdAt: string; updatedAt: string; turnCount: nu
 type PlanReceipt = { planId: string; version: string; featureId: string; featureName: string; createdAt: string }
 type History = { session: Session; turns: Turn[]; receipts: PlanReceipt[] }
 type EvidenceSource = { label: string; status: 'read' | 'partial' | 'unavailable' | 'empty' | 'recorded'; detail: string; url?: string | null; revision?: string | null }
-type SendMessage = { intent: 'ai-chat'; text: string; requestId: string; allowIbm: true; expectedModel: string; verifySources: boolean }
+type SendMessage = { intent: 'ai-chat' | 'feature-facts'; text: string; requestId: string; allowIbm?: true; expectedModel?: string; verifySources: boolean; focusFeatureId?: string }
 
 const evidenceStates: Record<EvidenceSource['status'], string> = {
   read: 'Citit', partial: 'Parțial', unavailable: 'Indisponibil', empty: 'Fără rezultate', recorded: 'Înregistrat',
@@ -69,9 +70,12 @@ async function chatRequest<T>(path: string, options?: RequestInit): Promise<T> {
 
 /** The full-page chat uses the same sessions and permissions as the corner launcher. */
 export function ProjectChat({ projectId }: { projectId: string }) {
+  const [params] = useSearchParams()
+  const candidate = params.get('feature')
+  const focusFeatureId = candidate && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(candidate) ? candidate : undefined
   return <>
     <PageIntro eyebrow="Project / Chat" title="Ask" accent="Prism" />
-    <Conversation key={projectId} projectId={projectId} fullPage />
+    <Conversation key={`${projectId}:${focusFeatureId ?? ''}`} projectId={projectId} fullPage focusFeatureId={focusFeatureId} />
   </>
 }
 
@@ -112,7 +116,7 @@ function lastSelected(projectId: string) {
 }
 
 /** Uses server-persisted transcripts; choosing a new session never overwrites previous ones. */
-function Conversation({ projectId, fullPage = false }: { projectId: string; fullPage?: boolean }) {
+function Conversation({ projectId, fullPage = false, focusFeatureId }: { projectId: string; fullPage?: boolean; focusFeatureId?: string }) {
   const id = useId()
   const cache = useQueryClient()
   const [selected, setSelected] = useState(() => lastSelected(projectId))
@@ -124,6 +128,8 @@ function Conversation({ projectId, fullPage = false }: { projectId: string; full
   const codingProfile = settings.isSuccess ? settings.data.find((profile) => profile.id === 'coding-agents') : undefined
   const ibmModel = codingProfile?.client === 'opencode' && codingProfile.testStatus === 'Ready' ? codingProfile.modelId : null
   const active = list.data?.items.find((session) => session.id === selected) ?? list.data?.items[0]
+  const focus = useQuery({ queryKey: ['project', projectId, 'chat-focus', focusFeatureId], enabled: !!focusFeatureId,
+    queryFn: ({ signal }) => chatRequest<{ name: string; key: string }>(`/api/v1/projects/${projectId}/features/${focusFeatureId}`, { signal }) })
   const [sending, setSending] = useState(false)
   const [consent, setConsent] = useState<{ sessionId: string; modelId: string }>()
   const enabled = list.isSuccess && !!ibmModel && consent?.modelId === ibmModel && consent.sessionId === active?.id
@@ -162,13 +168,15 @@ function Conversation({ projectId, fullPage = false }: { projectId: string; full
 
   const conversation = <section className="panel conversation" aria-labelledby={`${id}-title`}>
     <div className="panel-heading"><span className="icon-tile"><Icon name="chat" /></span><div><h2 id={`${id}-title`}>Conversation</h2></div></div>
+    {focusFeatureId ? <p className="notice">{focus.data ? <>Feature: <Link to={`/projects/${projectId}/features/${focusFeatureId}`}>{focus.data.name} · {focus.data.key}</Link></>
+      : focus.isError ? 'The selected feature is unavailable.' : 'Loading selected feature…'} · <Link to={`/projects/${projectId}/chat`}>Project chat</Link></p> : null}
     <div className="chat-ai-status">
       <div role="status">
         <Badge tone={checkingAi ? 'neutral' : !ibmModel ? 'warning' : enabled ? 'good' : 'neutral'}>{aiLabel}</Badge>
-        <p className="secondary">{checkingAi ? 'Reading the saved profile locally.' : !ibmModel ? <>
+         <p className="secondary">{checkingAi ? 'Reading the saved profile locally.' : !ibmModel ? <>
           {settings.isError ? 'Could not read the saved IBM profile. Refresh to retry.' : ibmSetupHint(codingProfile)}{' '}
           <Link to="/settings/mcp?tab=ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab)</Link>
-        </> : <>OpenCode · {ibmModel}. {enabled ? 'Messages are sent to IBM when you submit them.' : active
+         </> : <>OpenCode · {ibmModel}. {enabled ? 'Explanations may be sent to IBM. Prism answers supported factual questions directly.' : active
           ? 'Enable IBM AI near the message box to start chatting.' : 'Open a session to enable AI.'}</>}</p>
       </div>
       <button type="button" className="button button-secondary" disabled={checkingAi || sending || change.isPending}
@@ -188,7 +196,7 @@ function Conversation({ projectId, fullPage = false }: { projectId: string; full
     {list.isPending ? <p role="status">Loading saved sessions…</p> : null}
     {list.error || change.error ? <p className="notice error" role="alert">{(change.error ?? list.error)?.message}</p> : null}
     {list.isSuccess && !active ? <p>Start a new session to use project chat.</p> : null}
-    {active && list.isSuccess ? <SessionTranscript key={active.id} path={`${api}/${active.id}`} projectId={projectId} queryKey={[...key, active.id]}
+    {active && list.isSuccess ? <SessionTranscript key={active.id} path={`${api}/${active.id}`} projectId={projectId} queryKey={[...key, active.id]} focusFeatureId={focusFeatureId}
       listKey={key} onSending={setSending} ibmModel={ibmModel} enabled={enabled} checkingAi={checkingAi} changingSession={change.isPending}
       onConsentChange={(value) => setConsent(value && ibmModel ? { sessionId: active.id, modelId: ibmModel } : undefined)} /> : null}
   </section>
@@ -210,19 +218,17 @@ function ibmSetupHint(profile?: ProfileStatus) {
 }
 
 /** Renders one scope and preserves an idempotency ID when retrying an unchanged message. */
-function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmModel, enabled, onConsentChange, checkingAi, changingSession }: {
+function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmModel, enabled, onConsentChange, checkingAi, changingSession, focusFeatureId }: {
   projectId: string; path: string; queryKey: readonly string[]; listKey: readonly string[]; onSending: (value: boolean) => void; ibmModel: string | null
-  enabled: boolean; onConsentChange: (value: boolean) => void; checkingAi: boolean; changingSession: boolean
+  enabled: boolean; onConsentChange: (value: boolean) => void; checkingAi: boolean; changingSession: boolean; focusFeatureId?: string
 }) {
   const id = useId()
   const cache = useQueryClient()
   const [text, setText] = useState('')
-  const [verifiedModel, setVerifiedModel] = useState<string | null>(null)
-  const verifySources = enabled && !!ibmModel && verifiedModel === ibmModel
-  if (verifiedModel && !verifySources) setVerifiedModel(null)
+  const [verifySources, setVerifySources] = useState(false)
   const evidenceCheck = useMutation({
     mutationFn: (question: string) => chatRequest<EvidenceSource[]>(`/api/v1/projects/${projectId}/chat/evidence/check`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: question }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: question, focusFeatureId }),
     }),
   })
   const requestId = useRef<{ signature: string; id: string }>(null)
@@ -263,7 +269,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     return () => observer.disconnect()
   }, [])
   const canCompose = history.isSuccess && !changingSession && !send.isPending && (turns?.length ?? 0) < 50
-  const canSubmit = canCompose && enabled && !checkingAi && !evidenceCheck.isPending && !!ibmModel
+  const canSubmit = canCompose && !evidenceCheck.isPending && (!enabled || (!checkingAi && !!ibmModel))
   const canSend = canSubmit && !!text.trim()
 
   function jumpToLatest() {
@@ -277,18 +283,20 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
 
   /** Sends an informational message; the server resolves any approved sources from this project. */
   function submit() {
-    if (!canSubmit || !ibmModel) return
+    if (!canSubmit) return
     const draft = text
     const message = draft.trim()
     if (!message) return
-    const signature = JSON.stringify({ message, model: ibmModel, verifySources })
+    const useModel = enabled && !!ibmModel
+    const signature = JSON.stringify({ message, model: useModel ? ibmModel : null, verifySources, focusFeatureId })
     if (requestId.current?.signature !== signature) requestId.current = { signature, id: crypto.randomUUID() }
     followLatest.current = true
     setShowLatest(false)
     setText('')
     onSending(true)
     evidenceCheck.reset()
-    send.mutate({ draft, message: { intent: 'ai-chat', text: message, requestId: requestId.current.id, allowIbm: true, expectedModel: ibmModel, verifySources } })
+    send.mutate({ draft, message: { intent: useModel ? 'ai-chat' : 'feature-facts', text: message, requestId: requestId.current.id,
+      ...(useModel ? { allowIbm: true, expectedModel: ibmModel } : {}), verifySources, focusFeatureId } })
   }
 
   return <>
@@ -308,7 +316,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
           : turn.reply.origin === 'LocalSearch' ? 'Prism · local search' : turn.reply.origin === 'IbmDraft' || turn.reply.origin === 'LocalDraft' ? 'Prism · draft' : 'Prism'}>
         {turn.reply.guidance ? <ChatReplyText text={turn.reply.guidance}
           sourceUrls={turn.reply.evidence?.flatMap(source => source.url ? [source.url] : [])} /> : null}
-        {turn.reply.evidence?.length ? <details className="chat-source-details"><summary>Surse verificate · {turn.reply.evidence.length}</summary>
+        {turn.reply.evidence?.length ? <details className="chat-source-details" open={turn.reply.origin === 'FeatureFacts' || undefined}><summary>Dovezi și limite · {turn.reply.evidence.length}</summary>
           <EvidenceList sources={turn.reply.evidence} />
         </details> : null}
          {turn.reply.origin === 'WizardHandoff' ? <Link className="text-link" to={`/projects/${projectId}/features/new`}>Open New feature</Link> : null}
@@ -342,8 +350,8 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     <form className="form-divider chat-composer" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); submit() }} aria-label="Send project chat message">
       {ibmModel ? <div className="form-field">
          <label className="check-row" htmlFor={`${id}-ai`}><input id={`${id}-ai`} type="checkbox" checked={enabled} disabled={checkingAi || send.isPending || changingSession}
-         aria-describedby={`${id}-ai-note`} onChange={(event) => { onConsentChange(event.target.checked); setVerifiedModel(null); requestId.current = null; send.reset() }} /> Folosește IBM AI în această conversație</label>
-        <details className="chat-privacy" id={`${id}-ai-note`}><summary>Ce se trimite la IBM?</summary><p>În modul obișnuit: mesajul, titluri și decizii Prism relevante, rezumate de livrare și până la 12 schimburi eligibile din această sesiune. Nu se consultă surse live.</p></details>
+         aria-describedby={`${id}-ai-note`} onChange={(event) => { onConsentChange(event.target.checked); setVerifySources(false); requestId.current = null; send.reset() }} /> Folosește IBM AI în această conversație</label>
+      <details className="chat-privacy" id={`${id}-ai-note`}><summary>Ce se trimite la IBM?</summary><p>Pentru explicații: mesajul, descrieri, decizii și dovezi de livrare relevante, plus schimburile eligibile din istoric. Sursele live sunt opționale.</p></details>
       </div> : null}
       <div className="form-field"><label htmlFor={`${id}-text`}>Message</label>
          <textarea id={`${id}-text`} value={text} rows={2} maxLength={2200} required placeholder={pending ? 'Waiting for Prism…' : 'Ask about this project…'}
@@ -357,9 +365,9 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
           onChange={(event) => { setText(event.target.value); evidenceCheck.reset(); requestId.current = null; send.reset() }} /></div>
       <div className="form-field">
         <label className="check-row" htmlFor={`${id}-verify`}><input id={`${id}-verify`} type="checkbox" checked={verifySources}
-          disabled={!canCompose || !enabled || checkingAi || evidenceCheck.isPending} aria-describedby={`${id}-verify-note`}
-          onChange={event => { setVerifiedModel(event.target.checked ? ibmModel : null); requestId.current = null; send.reset() }} /> Verifică în cod și GitHub Projects</label>
-        <p className="secondary" id={`${id}-verify-note`}>Dacă bifezi și trimiți mesajul, IBM primește și fragmente de cod, mesaje de commit, titluri și stări de pe board și dovezi de livrare din acest proiect. Prism doar citește sursele.</p>
+           disabled={!canCompose || evidenceCheck.isPending} aria-describedby={`${id}-verify-note`}
+           onChange={event => { setVerifySources(event.target.checked); requestId.current = null; send.reset() }} /> Verifică surse live</label>
+         <p className="secondary" id={`${id}-verify-note`}>Întrebările factuale pot verifica PR-ul și cardul asociat. O analiză IBM cu această opțiune poate primi și fragmente din repo și board.</p>
         <div className="button-row"><button type="button" className="button button-secondary"
           disabled={!canCompose || !text.trim() || evidenceCheck.isPending} onClick={() => evidenceCheck.mutate(text.trim())}>
           {evidenceCheck.isPending ? 'Verific sursele…' : 'Verifică sursele fără IBM'}</button></div>
@@ -367,15 +375,9 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
         {evidenceCheck.data ? <details open className="chat-source-details"><summary>Surse găsite (nimic trimis la IBM)</summary>
           <EvidenceList sources={evidenceCheck.data} /></details> : null}
       </div>
-      {!enabled ? <p id={`${id}-send-note`} className="secondary">
-        {checkingAi ? 'Checking AI status. You can write your message while you wait.' : !ibmModel ? <>
-          You can write a message now. To send it, check the OpenCode profile in{' '}
-          <Link to="/settings/mcp?tab=ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab)</Link>,
-          then return here and select Refresh AI status.
-        </> : 'To send your message, select Use IBM AI in this conversation above.'}
-      </p> : null}
+      {!enabled ? <p id={`${id}-send-note`} className="secondary">Prism afișează dovezile feature-ului fără a trimite mesajul la IBM.</p> : null}
       <div className="button-row chat-composer-actions">
-        <button type="submit" className="button button-primary" disabled={!canSend}><Icon name="send" /> {send.isPending ? 'Sending…' : 'Send'}</button>
+         <button type="submit" className="button button-primary" disabled={!canSend}><Icon name="send" /> {send.isPending ? 'Sending…' : enabled ? 'Send' : 'Get feature facts'}</button>
         <Link to={`/projects/${projectId}/features/new`} className="text-link">New feature</Link>
       </div>
       {send.error ? <p role="alert" className="notice error">{send.error.message} Your message is back in the composer.</p> : null}

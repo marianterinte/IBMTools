@@ -11,6 +11,7 @@ export type Delivery = {
     diagnostic?: { code: string; detail: string; nextStep: string; elapsedMs?: number | null } }; diff?: string; review?: { head: string; notes: string } }
   publication?: { status: string; message: string; issueUrl?: string; boardUrl?: string; branchUrl?: string; pullRequest?: { url: string; number: number; head: string; merged: boolean } }
   boardStatus?: string; updatedAt: string; hasDesign: boolean; featureId?: string; checkProfile?: string; manualBrief?: boolean; hasPenpotFrame?: boolean
+  criteriaCoverage?: { status: string; detail: string; commit?: string }[]
 }
 
 export const deliveryCheckProfiles: Record<string, string> = { Standard: 'Standard API and React checks', CreateDish: 'Create dish checks', DeleteDish: 'Delete dish checks' }
@@ -61,7 +62,8 @@ export function deliveryPost(body: object): RequestInit {
 /** Gives the wizard its current server-side setup state, without contacting providers. */
 export function useFeatureWizard(projectId: string) {
   return useQuery({ queryKey: ['project', projectId, 'feature-wizard'], retry: false,
-    queryFn: ({ signal }) => featureDeliveryRequest<{ enabled: boolean; reason?: string; blocker?: string; runner?: string }>(`/api/v1/projects/${projectId}/feature-plans/availability`, { signal }) })
+    queryFn: ({ signal }) => featureDeliveryRequest<{ enabled: boolean; reason?: string; blocker?: string; runner?: string;
+      prerequisites?: { repositoryConfigured: boolean; model: string; runner: string; boardConfigured: boolean } }>(`/api/v1/projects/${projectId}/feature-plans/availability`, { signal }) })
 }
 
 /** Does not poll when the local work has reached a stable state. */

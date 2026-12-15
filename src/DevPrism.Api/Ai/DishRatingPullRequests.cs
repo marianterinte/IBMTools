@@ -12,7 +12,7 @@ internal sealed partial class DotNetReactBootstrap
 
     /// <summary>Finds a matching PR before attempting to create one, so retries reuse its identity.</summary>
     private static async Task<PullRequest?> EnsurePullRequest(HttpClient http, string repo, string secret, string branch,
-        string commit, string basis, string title, int issue, CancellationToken ct, bool reportFailure = false)
+        string commit, string basis, string title, int issue, CancellationToken ct, bool reportFailure = false, bool reconcileOnly = false)
     {
         var endpoint = $"https://api.github.com/repos/{repo}/pulls";
         var head = Uri.EscapeDataString(repo.Split('/')[0] + ":" + branch);
@@ -26,10 +26,11 @@ internal sealed partial class DotNetReactBootstrap
         if (list.RootElement.ValueKind != JsonValueKind.Array) return null;
         if (list.RootElement.GetArrayLength() != 0)
         {
-            var match = list.RootElement.EnumerateArray().Select(item => ReadPull(item, repo, branch, commit, basis)).FirstOrDefault(pull => pull is not null);
+            var match = list.RootElement.EnumerateArray().Select(item => ReadPull(item, repo, branch, commit, basis, reconcileOnly)).FirstOrDefault(pull => pull is not null);
             if (match is null && reportFailure) throw new PullPublicationException("GitHub found an existing PR, but its state or commits do not match the reviewed changes. Check the PR before retrying.");
             return match;
         }
+        if (reconcileOnly) return null;
 
         using var created = await Send(http, HttpMethod.Post, endpoint, secret, new
         {
@@ -59,7 +60,7 @@ internal sealed partial class DotNetReactBootstrap
 
     private sealed class PullPublicationException(string message) : Exception(message);
 
-    private static PullRequest? ReadPull(JsonElement value, string repo, string branch, string head, string basis)
+    private static PullRequest? ReadPull(JsonElement value, string repo, string branch, string head, string basis, bool allowMovedBase = false)
     {
         if (!McpJson.Property(value, "number", out var id) || id.ValueKind != JsonValueKind.Number || !id.TryGetInt32(out var number) || number <= 0
             || !McpJson.Property(value, "head", out var remoteHead) || !McpJson.Property(value, "base", out var remoteBase)
@@ -68,7 +69,7 @@ internal sealed partial class DotNetReactBootstrap
             || !string.Equals(McpJson.Text(baseRepo, "full_name"), repo, StringComparison.OrdinalIgnoreCase)
             || McpJson.Text(remoteHead, "ref") != branch || McpJson.Text(remoteHead, "sha") != head || McpJson.Text(remoteBase, "ref") != "main") return null;
         var merged = McpJson.Property(value, "merged_at", out var time) && time.ValueKind == JsonValueKind.String;
-        if (!merged && (McpJson.Text(remoteBase, "sha") != basis || McpJson.Text(value, "state") != "open")) return null;
+        if (!merged && ((!allowMovedBase && McpJson.Text(remoteBase, "sha") != basis) || McpJson.Text(value, "state") != "open")) return null;
         return new(number, $"https://github.com/{repo}/pull/{number}", head, basis, merged);
     }
 

@@ -8,6 +8,7 @@ using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using static OpenCodeModelProbe;
 
 internal static partial class ProjectChatEndpoints
 {
@@ -86,16 +87,37 @@ internal static partial class ProjectChatEndpoints
             if (text is not { Length: > 0 and <= 2200 } || text.Contains('\0')) return Invalid("text", "Enter a message of at most 2200 characters.");
             if (input.Intent is PlanIntent or IbmDraftIntent or "draft-feature") return UseFeatureWizard(projectId);
             if (input.Sources is not null) return Invalid("sources", "Folosește modul de verificare; sursele se aleg doar din proiectul curent.");
-            if (input.VerifySources && input.Intent != ConversationIntent) return Invalid("verifySources", "Verificarea este disponibilă numai în conversație.");
-            if (input.Intent == ConversationIntent)
+            if (input.VerifySources && input.Intent is not (ConversationIntent or "feature-facts")) return Invalid("verifySources", "Verificarea este disponibilă numai în conversație.");
+            if (input.Intent is ConversationIntent or "feature-facts")
             {
+                IbmProfiles.ProbeCredential? currentCredential = null;
+                profiles.Find(IbmProfiles.CodingAgents)?.PrepareTest(out currentCredential);
+                if (Sensitive(text, currentCredential?.ApiKey)) return DraftProblem(TestState.SensitiveInput);
+                if (await Replay(projectId, sessionId, input, text, db, ct) is { } replay) return replay;
                 if (CreatesWork(NormalizeChat(text)))
                     return await PersistTurn(projectId, sessionId, input, text, db, clock,
-                        WizardHandoff(projectId) with { VerifiedSources = input.VerifySources }, ct);
+                        WizardHandoff(projectId) with { VerifiedSources = input.VerifySources, RequestedFeatureId = input.FocusFeatureId }, ct);
+                var count = await VisibleSessions(db, projectId, context.CanManageProject()).Where(row => row.Id == sessionId)
+                    .Select(row => (int?)row.TurnCount).SingleOrDefaultAsync(ct);
+                if (count is null) return Results.NotFound();
+                if (count >= MaxTurns) return SessionFull();
+                var focus = await ResolveAskFeature(projectId, sessionId, input.FocusFeatureId, text, db, ct);
+                if (input.FocusFeatureId.HasValue && focus is null) return Results.NotFound();
+                if (input.Intent == "feature-facts" || (focus is not null && FactTopic().IsMatch(NormalizeChat(text))))
+                {
+                    if (focus is null && SearchFilter(text) is { } filter && !input.VerifySources)
+                        return await PersistTurn(projectId, sessionId, input, text, db, clock, await Search(projectId, filter, db, ct), ct, count);
+                    var facts = focus is null ? [] : await ReadAskFeatureFacts(focus, input.VerifySources, runner, db, ct, github, logs);
+                    var reply = new Reply("FeatureFacts", [], false, null, Guidance: focus is null
+                        ? "Nu am identificat un singur feature. Folosește numele exact, cheia sau «Ask about this feature»."
+                        : SummarizeAskFacts(focus, text, facts),
+                        VerifiedSources: input.VerifySources, Evidence: facts, FocusFeatureId: focus?.Id, RequestedFeatureId: input.FocusFeatureId);
+                    return await PersistTurn(projectId, sessionId, input, text, db, clock, reply, ct, count);
+                }
                 if (input.AllowIbm != true) return Invalid("allowIbm", "Enable IBM AI for this conversation before sending context.");
                 if (input.ExpectedModel is not { Length: > 0 and <= 160 } model)
                     return Invalid("expectedModel", "Enable AI for the displayed OpenCode model before sending this message.");
-                return await SaveAskTurn(projectId, sessionId, input, model, text, db, profiles, probe, clock, repos, runner, github, logs, ct);
+                return await SaveAskTurn(projectId, sessionId, input, model, text, db, profiles, probe, clock, repos, runner, github, logs, ct, focus, count.Value);
             }
             return await PersistTurn(projectId, sessionId, input, text, db, clock, null, ct);
         });
@@ -140,7 +162,7 @@ internal static partial class ProjectChatEndpoints
         if (prior is null) return null;
         var turn = ToTurn(prior);
         return prior.Text == text && prior.Intent == input.Intent && turn.Reply.SourceRequest == input.Sources
-            && turn.Reply.VerifiedSources == input.VerifySources ? Results.Ok(turn)
+            && turn.Reply.VerifiedSources == input.VerifySources && turn.Reply.RequestedFeatureId == input.FocusFeatureId ? Results.Ok(turn)
             : Conflict("The message ID was already used with different text or action.");
     }
 
@@ -175,7 +197,7 @@ internal static partial class ProjectChatEndpoints
     private static IResult Conflict(string title) => Results.Problem(statusCode: 409, title: title);
 
     internal sealed record PostTurn(Guid RequestId, string? Intent, string? Text, bool? AllowIbm = null, string? ExpectedModel = null,
-        SourceOptions? Sources = null, bool VerifySources = false);
+        SourceOptions? Sources = null, bool VerifySources = false, Guid? FocusFeatureId = null);
     internal sealed record Session(Guid Id, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int TurnCount);
     internal sealed record Sessions(Session[] Items);
     internal sealed record Turn(Guid Id, string Text, DateTimeOffset CreatedAt, Reply Reply);

@@ -7,6 +7,7 @@ Rulează comenzile din rădăcina `IBMTools`, în PowerShell 7 (`pwsh`). Pe sta�
 | PostgreSQL dedicat Prism | Conexiunea configurată este disponibilă, iar Prism raportează `database: ready`. Refolosește baza și credentialul deja configurate pe stație. |
 | Prism | [Workspace HTTPS](https://localhost:5081) · [health](https://localhost:5081/api/v1/health). |
 | Penpot 2.20.0 | [Editor local](http://127.0.0.1:9001/) și răspuns `200` de la API-ul Penpot, fără token (comanda de mai jos). Primele migrări pot întârzia răspunsul API-ului față de încărcarea paginii. |
+| Penpot MCP | [Manifestul pluginului](http://localhost:4400/manifest.json) răspunde `200`; în **Design feature → Check Penpot destination** apare fișierul și pagina după conectarea pluginului. |
 | DishRating | [Preview](http://127.0.0.1:5181/) · [health](http://127.0.0.1:5181/api/health), dacă profilul **App preview** este configurat. |
 
 ## 1. Pornește Podman și Penpot
@@ -44,6 +45,8 @@ Invoke-WebRequest 'http://127.0.0.1:9001/api/rpc/command/get-profile' `
 4. În proiectul demo, salvează adresa completă a unui fișier din editorul Penpot, inclusiv ID-ul echipei, în **Connectivity → This project → Penpot** și apasă **Verifică fișierul**. Starea contului și accesul la fișier sunt verificate separat.
 
 După un restart obișnuit, verifică starea înainte să generezi alt token. Integrarea folosește API-ul Penpot pentru citire.
+
+Pentru citirea și scrierea pe canvas, pornește separat `./infra/penpot-mcp-local.ps1` și lasă-l în execuție. În editorul Penpot, în fișierul de demo, încarcă `http://localhost:4400/manifest.json` din **Plugins**, deschide pluginul și apasă **Connect MCP Server**. Lasă conectat doar tabul țintă, apoi verifică **Design feature → Check Penpot destination**. [Fluxul Penpot MCP](10-design-feature-mcp-propunere.md) descrie aprobarea scrierii și folosirea frame-ului la implementare.
 
 ## Oprire
 

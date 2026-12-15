@@ -54,10 +54,11 @@ internal sealed partial class DotNetReactBootstrap
 
     /// <summary>Returns a partial outcome when publication succeeds but GitHub has not added the issue to the board.</summary>
     internal async Task<DeliveryResult> Deliver(Guid projectId, Guid version, ProjectChatEndpoints.RepoCodeSelection approved,
-        string branch, string reviewedCommit, GitHubProjectRef board, McpSessionState.AccessToken? boardToken, CancellationToken ct,
+        string branch, string reviewedCommit, GitHubProjectRef? board, McpSessionState.AccessToken? boardToken, CancellationToken ct,
         OpenCodeModelProbe.PlanningProposal? feature = null, Guid? featureId = null, string? approvedBranch = null, bool setFeatureTodo = true,
         Func<string, CancellationToken, Task>? progress = null, string? expectedIssue = null, bool publishCodeOnly = false,
-        Func<DeliveryResult, CancellationToken, Task>? checkpoint = null)
+        Func<DeliveryResult, CancellationToken, Task>? checkpoint = null, bool reconcileOnly = false,
+        bool issueAttempted = false, Func<bool, CancellationToken, Task>? recordIssueAttempt = null)
     {
         if (Target(projectId, approved.Repository, feature is not null) is not { } target)
             return new("Unavailable", "The configured bootstrap repository is unavailable.");
@@ -100,12 +101,15 @@ internal sealed partial class DotNetReactBootstrap
                     return new("StaleBuild", "The files on the local branch differ from the verified starter.");
             }
 
-            var head = await Git(["ls-remote", remote, feature is null ? "HEAD" : "refs/heads/main"]);
-            if (feature is not null && head.Exit == 0 && GitHubRepoReader.ValidCommit(head.Output.Split('\t')[0])
-                && head.Output.Split('\t')[0] != approved.Commit)
-                return new("MainMoved", MainMoved);
-            if (head.Exit != 0 || head.Output.Split('\t')[0] != approved.Commit)
-                return new("StaleBase", "The default GitHub branch changed or could not be checked.");
+            if (!reconcileOnly)
+            {
+                var head = await Git(["ls-remote", remote, feature is null ? "HEAD" : "refs/heads/main"]);
+                var remoteBase = head.Output.Split('\t')[0];
+                if (feature is not null && head.Exit == 0 && GitHubRepoReader.ValidCommit(remoteBase) && remoteBase != approved.Commit)
+                    return new("MainMoved", MainMoved);
+                if (head.Exit != 0 || remoteBase != approved.Commit)
+                    return new("StaleBase", "The default GitHub branch changed or could not be checked.");
+            }
             if (progress is not null) await progress("PushingBranch", token);
             var existing = await Git(["ls-remote", remote, reference]);
             if (existing.Exit != 0) return new("Unavailable", "Could not check the destination branch.");
@@ -114,6 +118,7 @@ internal sealed partial class DotNetReactBootstrap
                 return new("BranchExists", "That GitHub branch already exists with a different commit. Choose a new branch name.");
             if (existing.Output.Length == 0)
             {
+                if (reconcileOnly) return new("BranchNotObserved", "The tested branch was not observed. No GitHub writes were attempted.");
                 // An empty lease means create only; even a concurrent branch creation must not be overwritten.
                 await Git(["push", "--porcelain", "--force-with-lease=" + reference + ":", remote, commit + ":" + reference]);
                 var verified = await Git(["ls-remote", remote, reference]);
@@ -132,13 +137,14 @@ internal sealed partial class DotNetReactBootstrap
             http.DefaultRequestHeaders.UserAgent.ParseAdd("DevPrism/1.0");
             http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
             if (progress is not null) await progress("ConfirmingIssue", token);
-            var issue = await EnsureFeatureIssue(http, target.Repository, target.Directory, secret, feature, featureId, branchUrl, commit, token, expectedIssue);
+            var issue = await EnsureFeatureIssue(http, target.Repository, target.Directory, secret, feature, featureId, branchUrl, commit, token, expectedIssue,
+                reconcileOnly: reconcileOnly || issueAttempted, recordAttempt: recordIssueAttempt);
             issueUrl = issue.Url;
             if (issueUrl is null || issue.Node is null) return new(issue.Status, issue.Message, branchUrl, issueUrl);
             if (checkpoint is not null) await checkpoint(new("IssueConfirmed", "GitHub confirmed the linked issue.", branchUrl, issueUrl), token);
             if (progress is not null) await progress("OpeningPullRequest", token);
             pull = feature is null ? null : await EnsurePullRequest(http, target.Repository, secret, branch, commit, approved.Commit, feature.Title, issue.Number, token,
-                reportFailure: featureId is not null && !setFeatureTodo);
+                reportFailure: featureId is not null && !setFeatureTodo, reconcileOnly: reconcileOnly);
             if (publishCodeOnly)
             {
                 if (pull is null) return new("PullUnconfirmed", "The branch and issue are confirmed. GitHub did not confirm a pull request.", branchUrl, issueUrl);
@@ -147,11 +153,11 @@ internal sealed partial class DotNetReactBootstrap
                 return confirmed;
             }
             if (progress is not null) await progress("SyncingBoard", token);
-            var boardResult = boardToken?.CanWriteProjects == true ? await SetBoardStatus(http, board, issue.Node, boardToken.Value,
+            var boardResult = board is not null && boardToken?.CanWriteProjects == true ? await SetBoardStatus(http, board, issue.Node, boardToken.Value,
                 feature is null ? null : setFeatureTodo ? "Todo" : pull is null ? null : "Done", token) : null;
             if (boardResult is { Confirmed: true })
-                return new("Delivered", "Branch and issue published.", branchUrl, issueUrl, board.Url, pull, boardResult.Column);
-            if (boardToken?.CanWriteProjects != true)
+                return new("Delivered", "Branch and issue published.", branchUrl, issueUrl, board!.Url, pull, boardResult.Column);
+            if (board is null || boardToken?.CanWriteProjects != true)
                 return new("BoardPermissionRequired", "The branch and issue are online. Authorize board writing in GitHub Connections, then retry board synchronization.", branchUrl, issueUrl, PullRequest: pull);
             return new("BoardUnconfirmed", "The branch and issue are online. " + boardResult?.Failure, branchUrl, issueUrl, PullRequest: pull);
         }
@@ -221,7 +227,7 @@ internal sealed partial class DotNetReactBootstrap
     /// <summary>Resolves one issue by its stable marker or recorded identity before attempting creation.</summary>
     private static async Task<IssueResult> EnsureFeatureIssue(HttpClient http, string repo, string directory, string secret,
         OpenCodeModelProbe.PlanningProposal? feature, Guid? featureId, string? branchUrl, string? commit, CancellationToken token, string? expectedIssue = null,
-        bool includeAssumptions = false, bool reconcileOnly = false)
+        bool includeAssumptions = false, bool reconcileOnly = false, Func<bool, CancellationToken, Task>? recordAttempt = null)
     {
             var endpoint = "https://api.github.com/repos/" + repo + "/issues";
             var key = FeatureIssueKey(featureId);
@@ -258,7 +264,7 @@ internal sealed partial class DotNetReactBootstrap
                     {
                         if (issue.TryGetProperty("pull_request", out _)) continue;
                         var marked = McpJson.Text(issue, "body")?.Contains(marker, StringComparison.Ordinal) == true;
-                        var manualMatch = known != "attempted" && !includeAssumptions && feature is not null
+                        var manualMatch = !reconcileOnly && known != "attempted" && !includeAssumptions && feature is not null
                             && McpJson.Text(issue, "title") == feature.Title && MatchesManualIssue(issue, feature);
                         if (!marked && !manualMatch) continue;
                         if (issueNumber > 0) return new("IssueUnconfirmed", "More than one GitHub issue matches this work item. Prism did not create another issue.");
@@ -273,6 +279,7 @@ internal sealed partial class DotNetReactBootstrap
                 if (issueNumber <= 0)
                 {
                     if (reconcileOnly || known == "attempted") return new("IssueUnconfirmed", "An earlier issue request was not confirmed; Prism did not create another issue.");
+                    if (recordAttempt is not null) await recordAttempt(true, token);
                     await File.WriteAllTextAsync(ledger, "attempted", token);
                     using var created = await Send(http, HttpMethod.Post, endpoint, secret, new
                     {
@@ -282,7 +289,11 @@ internal sealed partial class DotNetReactBootstrap
                     if (!created.IsSuccessStatusCode)
                     {
                         var rejected = (int)created.StatusCode is 400 or 401 or 403 or 404 or 410 or 422 or 429;
-                        if (rejected) File.Delete(ledger);
+                        if (rejected)
+                        {
+                            File.Delete(ledger);
+                            if (recordAttempt is not null) await recordAttempt(false, token);
+                        }
                         return new(rejected ? "IssueUnavailable" : "IssueUnconfirmed", $"GitHub issue creation was not confirmed (HTTP {(int)created.StatusCode}).");
                     }
                     using var issue = await ReadJson(created, token);

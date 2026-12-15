@@ -20,20 +20,23 @@ internal static partial class ProjectChatEndpoints
         {
             var text = input.Text?.Trim();
             if (text is not { Length: > 0 and <= 2200 } || text.Contains('\0')) return Invalid("text", "Introdu o întrebare de cel mult 2200 de caractere.");
-            var evidence = await CollectEvidence(projectId, text, db, repos, runner, github, logs, ct);
+            var focus = input.FocusFeatureId is Guid id
+                ? await db.Features.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId && row.Id == id, ct) : null;
+            if (input.FocusFeatureId.HasValue && focus is null) return Results.NotFound();
+            var evidence = await CollectEvidence(projectId, focus?.Name ?? text, db, repos, runner, github, logs, ct, focus);
             return Results.Ok(evidence.Sources);
         });
 
     /// <summary>Only server-resolved targets may be read. One failing external source does not hide the others.</summary>
     private static async Task<EvidenceSnapshot> CollectEvidence(Guid projectId, string topic, DevPrismDbContext db,
-        GitHubRepoReader repos, DotNetReactBootstrap runner, GitHubAuthorization github, ILoggerFactory logs, CancellationToken ct)
+        GitHubRepoReader repos, DotNetReactBootstrap runner, GitHubAuthorization github, ILoggerFactory logs, CancellationToken ct, FeatureRecord? focus = null)
     {
         var terms = EvidenceTerms(topic);
         var target = await Repository(projectId, db, ct);
         var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
         var facts = new List<PlanningFact>();
         var sources = new List<EvidenceSource>();
-        var work = await ReadEvidenceRegistry(projectId, terms, db, facts, sources, ct);
+        var work = await ReadEvidenceRegistry(projectId, terms, db, facts, sources, ct, focus);
         var repo = GitHubRepoRef.Parse(target);
         var useMain = repo is not null && runner.IsFeatureConfigured(projectId, repo);
         // Run independent network reads concurrently, without sharing a DbContext across concurrent queries.
@@ -43,7 +46,9 @@ internal static partial class ProjectChatEndpoints
             : Task.FromResult<(GitHubProjectsRemote.Observation? Observation, IResult? Error)>((null, null));
         await Task.WhenAll(gitRead, boardRead);
         var git = await gitRead;
-        var (boardResult, _) = await boardRead;
+        var (boardResult, boardError) = await boardRead;
+        if (boardResult is null && boardError is IStatusCodeHttpResult failure)
+            boardResult = new(failure.StatusCode == 409 ? "Busy" : failure.StatusCode == 503 ? "Unavailable" : "AccessUnconfirmed");
         if (git is not null && !string.Equals(target, await Repository(projectId, db, ct), StringComparison.OrdinalIgnoreCase)) git = new("Changed");
         if (tracker is not null && tracker != await ProjectTrackerEndpoints.LoadActive(projectId, db, ct)) boardResult = new("Changed");
         AddGitEvidence(repo, target, useMain, git, facts, sources);
@@ -66,11 +71,12 @@ internal static partial class ProjectChatEndpoints
 
     /// <summary>Samples matching records first, then fills with recent project records, not just keyword hits.</summary>
     private static async Task<RegistryEvidence[]> ReadEvidenceRegistry(Guid projectId, string[] terms, DevPrismDbContext db,
-        List<PlanningFact> facts, List<EvidenceSource> sources, CancellationToken ct)
+        List<PlanningFact> facts, List<EvidenceSource> sources, CancellationToken ct, FeatureRecord? focus)
     {
         var all = db.Features.AsNoTracking().Where(row => row.ProjectId == projectId);
         var needles = terms.Select(word => "%" + word + "%").ToArray();
-        var matches = needles.Length == 0 ? [] : await all.Where(row => needles.Any(term => EF.Functions.ILike(row.Key + " " + row.Name, term)))
+        if (focus is not null) all = all.Where(row => row.Id == focus.Id);
+        var matches = needles.Length == 0 ? [] : await all.Where(row => needles.Any(term => EF.Functions.ILike(row.Key + " " + row.Name + " " + row.Description, term)))
             .OrderByDescending(row => row.CreatedAt).ThenBy(row => row.Key).Take(EvidenceFeatureLimit).ToArrayAsync(ct);
         var matched = matches.Select(row => row.Id).ToArray();
         var recent = matches.Length == EvidenceFeatureLimit ? [] : await all.Where(row => !matched.Contains(row.Id))
@@ -93,7 +99,7 @@ internal static partial class ProjectChatEndpoints
         foreach (var row in selected)
         {
             var url = $"{registry}/{row.Id:D}";
-            var summary = $"{row.Kind}: {row.Name}.";
+            var summary = $"{row.Kind}: {row.Name}. {Brief(row.Description, 400)}";
             string? issue = null;
             if (delivery.TryGetValue(row.Id, out var record))
             {
@@ -214,8 +220,9 @@ internal static partial class ProjectChatEndpoints
         {
             var description = $"{Brief(entry.Card.Title, 160)} — stare: {Brief(entry.Card.Status ?? "necunoscută", 80)}."
                 + (entry.Key is not null ? $" Legătură verificată cu înregistrarea Prism {entry.Key}." : "");
-            facts.Add(new("board-card", entry.Card.Url ?? board.Url, null, description));
-            if (entry.Card.Url is { } url) sources.Add(new($"Board · {Brief(entry.Card.Title, 120)}", "read", description, url));
+            var url = EvidenceGitHubLink(entry.Card.Url, "issues") ?? EvidenceGitHubLink(entry.Card.Url, "pull") ?? board.Url;
+            facts.Add(new("board-card", url, null, description));
+            sources.Add(new($"Board · {Brief(entry.Card.Title, 120)}", "read", description, url));
         }
     }
 
@@ -233,7 +240,7 @@ internal static partial class ProjectChatEndpoints
         && GitHubRepoRef.Parse($"{owner}/{repo}") is not null && int.TryParse(id, out var number) && number > 0
         ? $"https://github.com/{owner}/{repo}/{type}/{number}" : null;
 
-    internal sealed record EvidenceQuery(string? Text);
+    internal sealed record EvidenceQuery(string? Text, Guid? FocusFeatureId = null);
     internal sealed record EvidenceSource(string Label, string Status, string Detail, string? Url = null, string? Revision = null);
     private sealed record EvidenceSnapshot(PlanningFact[] Facts, EvidenceSource[] Sources);
     private sealed record RegistryEvidence(Guid Id, string Key, string? Issue);
