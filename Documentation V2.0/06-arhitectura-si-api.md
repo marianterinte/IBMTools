@@ -40,6 +40,7 @@ Runtime: [OpenAPI v1](https://localhost:5081/api/openapi/v1.json). În tabel, `P
 | Zonă | Rute |
 |---|---|
 | Sistem și proiecte | `GET /api/v1/health`; `GET, POST /api/v1/projects`; `GET P`; `PUT P/delivery-settings` |
+| Code | `GET P/code/repository` (listă la SHA sau fișier la același SHA); `GET, PUT P/code/rules` (salvare cu revizie așteptată, doar manager) |
 | Registru și decizii | `GET, POST P/features`; `GET, DELETE F`; `GET, POST F/decisions`; `POST F/decisions/{versionId}/approve` |
 | Surse, tracker, asocieri | `GET, POST P/source-selections`; `DELETE P/source-selections/{selectionId}`; `GET, PUT P/tracker`; `POST P/tracker/{version}/board/read`; `GET P/tracker/{version}/board/revision`; `POST P/board-links`; `GET F/board-links`; `DELETE F/board-links/{linkId}` |
 | Istoric Sync | `GET P/sync-runs`; `GET P/sync-runs/{runId}` |

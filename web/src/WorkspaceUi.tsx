@@ -47,6 +47,7 @@ const WorkspaceHeading = createContext<HTMLDivElement | null>(null)
 
 const sections = [
   ['features', 'Features', 'layers'],
+  ['code', 'Code', 'code'],
   ['preview', 'App preview', 'play'],
   ['chat', 'Ask Prism', 'chat'],
   ['delivery', 'Delivery settings', 'boards'],

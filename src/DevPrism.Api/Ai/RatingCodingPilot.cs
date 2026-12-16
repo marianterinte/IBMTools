@@ -133,7 +133,8 @@ internal sealed partial class RatingCodingPilot(IConfiguration config)
     internal static async Task<CommandResult> Invoke(string executable, string[] args, string? input, CancellationToken ct)
         => await Run(executable, ["--connection", PodmanConnection, .. args], input, ct);
 
-    internal static async Task<CommandResult> Run(string executable, string[] args, string? input, CancellationToken ct, int outputLimit = 512, bool utf8 = false, bool nonInteractiveGit = false)
+    internal static async Task<CommandResult> Run(string executable, string[] args, string? input, CancellationToken ct, int outputLimit = 512,
+        bool utf8 = false, bool nonInteractiveGit = false, bool preserveOutput = false)
     {
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardInput = true,
             RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
@@ -142,6 +143,7 @@ internal sealed partial class RatingCodingPilot(IConfiguration config)
             || key.Contains("TOKEN", StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(key);
         if (utf8)
         {
+            start.StandardInputEncoding = new System.Text.UTF8Encoding(false, true);
             start.StandardOutputEncoding = System.Text.Encoding.UTF8;
             start.StandardErrorEncoding = System.Text.Encoding.UTF8;
         }
@@ -156,11 +158,21 @@ internal sealed partial class RatingCodingPilot(IConfiguration config)
         var stderr = Drain(process.StandardError, 512, ct);
         try
         {
-            if (input is not null) await process.StandardInput.WriteAsync(input.AsMemory(), ct);
-            process.StandardInput.Close();
+            if (input is not null)
+            {
+                try { await process.StandardInput.WriteAsync(input.AsMemory(), ct); await process.StandardInput.DisposeAsync(); }
+                catch (IOException) when (!ct.IsCancellationRequested)
+                {
+                    // A failed container launch can close stdin before consuming the workspace. Keep its exit/status.
+                    await process.WaitForExitAsync(ct);
+                    if (process.ExitCode == 0) throw;
+                }
+            }
+            else process.StandardInput.Close();
             await process.WaitForExitAsync(ct);
             await stderr;
-            return new(process.ExitCode, (await stdout).Trim());
+            var output = await stdout;
+            return new(process.ExitCode, preserveOutput ? output : output.Trim());
         }
         finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }
     }

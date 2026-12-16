@@ -181,7 +181,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
   const diagnostic = failedRun?.diagnostic
   const legacyInvalidEdit = failedRun?.message.includes('(InvalidDraft)')
   const canFix = failedRun?.status === 'ChecksFailed'
-  const canRetry = delivery.state === 'Blocked' && ['RunnerUnavailable', 'BaseUnavailable', 'RunnerFailed', 'NoImplementation', 'ChecksFailed', 'DiffUnavailable', 'BranchFailed', 'StaleBase'].includes(evidence?.run.status ?? '')
+  const canRetry = delivery.state === 'Blocked' && ['RunnerUnavailable', 'BaseUnavailable', 'RunnerFailed', 'NoImplementation', 'ChecksFailed', 'DiffUnavailable', 'BranchFailed', 'StaleBase', 'Unavailable'].includes(evidence?.run.status ?? '')
   const boardColumn = remotePull?.state === 'merged' ? 'Done' : remotePull?.state === 'open' ? 'In Review' : undefined
   const canSyncBoard = boardTarget && boardColumn && pull && publication?.issueUrl && ['Published', 'PublishPartial', 'PublishUnknown'].includes(delivery.state)
   const implementing = implementationStages.includes(delivery.state)
@@ -333,7 +333,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
          featureId={featureId} number={integration.number} head={integration.head} canStart={!active && !merge.isPending && remotePull?.state === 'open' && remotePull.head === integration.head} /> : null}
        {merge.error ? <p className="notice error" role="alert">{merge.error.message}</p> : null}
     </FeatureCodeReview> : null}
-    {canManage && (delivery.state === 'NeedsNewPlan' || failedRun?.status === 'ContextChanged') && !publication?.branchUrl && !pull
+    {canManage && (delivery.state === 'NeedsNewPlan' || delivery.state === 'Blocked' || delivery.state === 'Interrupted') && !publication?.branchUrl && !pull
       ? <p><Link className="text-link" to={`/projects/${projectId}/features/new?brief=${featureId}`}>Review a fresh plan for this feature</Link></p> : null}
     {mainAdvanced || (delivery.state === 'NeedsNewPlan' && (publication?.branchUrl || pull)) ? <p className="notice">Reconcile the existing branch and pull request before continuing. Prism will not create a replacement feature or PR from this delivery.</p> : null}
     <p className="secondary">{delivery.state === 'Legacy' ? 'Plan originally approved' : 'Last recorded'}: {new Date(delivery.updatedAt).toLocaleString()}</p>

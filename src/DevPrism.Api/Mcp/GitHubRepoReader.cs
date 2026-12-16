@@ -24,6 +24,10 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
     internal Task<Observation> ReadPinnedFiles(string repository, string expectedCommit, string[] paths, CancellationToken ct) =>
         Observe(repository, expectedCommit, null, paths, ct);
 
+    /// <summary>Lists bounded source paths or reads one member of the same verified default branch snapshot.</summary>
+    internal Task<Observation> Browse(string repository, string? commit, string? path, CancellationToken ct) =>
+        Observe(repository, commit, null, path is null ? null : [path], ct, browse: true);
+
     private const string MainRef = "refs/heads/main";
 
     /// <summary>Verifies the current main snapshot for a feature approval, independently of the remote default branch.</summary>
@@ -51,7 +55,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
 
     /// <summary>Verifies the advertised ref, fetches bounded blobs, and rejects a branch change during the read.</summary>
     private async Task<Observation> Observe(string repository, string? expected, string? topic, string[]? paths, CancellationToken ct,
-        string reference = "HEAD", bool investigate = false)
+        string reference = "HEAD", bool investigate = false, bool browse = false)
     {
         if (GitHubRepoRef.Parse(repository) is not { } target) return new("RepositoryRequired");
         var git = GitPath();
@@ -86,12 +90,21 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
             if (tree.Limited) return new("IncompleteTree", commit);
             if (tree.Exit != 0) return new("UnverifiedResponse");
             var files = tree.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(ParseEntry).OfType<Entry>().ToArray();
+            if (browse)
+            {
+                files = files.Where(file => !ExcludedDirectory(file.Path) && (IsSource(file.Path) || IsDocumentation(file.Path) ||
+                    Path.GetExtension(file.Path).ToLowerInvariant() is ".css" or ".html" or ".csproj")).ToArray();
+                const int maxBrowseFiles = 300;
+                if (paths is null) return new("Ready", commit, Files: files.Take(maxBrowseFiles).Select(file => new RepositoryFile(file.Path, file.Size)).ToArray(),
+                    Truncated: files.Length > maxBrowseFiles);
+                files = files.Take(maxBrowseFiles).ToArray();
+            }
             if (investigate) return await InspectSnapshot(git, directory, commit, topic!, files, cancel);
             Entry[] selected;
             if (paths is not null)
             {
                 selected = paths.Select(path => files.FirstOrDefault(file => file.Path == path && file.Mode == "100644")).OfType<Entry>().ToArray();
-                if (selected.Length != paths.Length) return new("FileUnavailable");
+                if (selected.Length != paths.Length) return new("FileUnavailable", commit);
             }
             else
             {
@@ -111,6 +124,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
                     if (paths is not null) return new("FileUnavailable");
                     continue;
                 }
+                if (browse && Ai.OpenCodeModelProbe.Sensitive(blob.Output, null)) return new("ContentHidden", commit);
                 excerpts.Add(new(file.Path, paths is not null ? blob.Output : blob.Output[..Math.Min(MaxExcerpt, blob.Output.Length)]));
             }
             return excerpts.Count > 0 ? new("Ready", commit, excerpts.ToArray()) : new("NoReadableFiles", commit);
@@ -274,8 +288,10 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
         return new(path, sha, count, parts[0]);
     }
 
-    private static bool IsSource(string path) => !path.Split('/').Any(part => part.Equals("vendor", StringComparison.OrdinalIgnoreCase)
-        || part.Equals("node_modules", StringComparison.OrdinalIgnoreCase) || part.Equals("secrets", StringComparison.OrdinalIgnoreCase))
+    private static bool ExcludedDirectory(string path) => path.Split('/').Any(part => part.Equals("vendor", StringComparison.OrdinalIgnoreCase)
+        || part.Equals("node_modules", StringComparison.OrdinalIgnoreCase) || part.Equals("secrets", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsSource(string path) => !ExcludedDirectory(path)
         && (Path.GetFileName(path).Equals("README", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(path).Equals("README.md", StringComparison.OrdinalIgnoreCase)
             || Path.GetExtension(path).ToLowerInvariant() is ".cs" or ".ts" or ".tsx" or ".js" or ".jsx" or ".mjs" or ".cjs" or ".py" or ".java" or ".go");
 
@@ -295,6 +311,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
     private sealed record Entry(string Path, string Sha, int Size, string Mode);
     internal sealed record Excerpt(string Path, string Text);
     internal sealed record RecentCommit(string Sha, string Subject);
+    internal sealed record RepositoryFile(string Path, int Size);
     internal sealed record Observation(string Status, string? Commit = null, Excerpt[]? Excerpts = null,
-        RecentCommit[]? RecentCommits = null, int CandidateFiles = 0);
+        RecentCommit[]? RecentCommits = null, int CandidateFiles = 0, RepositoryFile[]? Files = null, bool Truncated = false);
 }

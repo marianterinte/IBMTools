@@ -12,6 +12,10 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
     internal const string Profile = "dotnet-react-starter-v1";
     private const string DotNetImage = "mcr.microsoft.com/dotnet/sdk@sha256:3ed389b7f22a334614d41972da79e3c924721630f7ce1c61a6fd850506071c99";
     private const string ResourcePrefix = "DishRatingStarter/";
+    // Retain a finite process limit on rootless cgroups v1, where --pids-limit is ignored.
+    private static readonly string[] RunnerIsolation = ["--network=none", "--read-only", "--http-proxy=false", "--cap-drop=all",
+        "--security-opt=no-new-privileges", "--user=1000:1000", "--ipc=private", "--ulimit=nproc=256:256", "--ulimit=nofile=256:256",
+        "--tmpfs=/work:rw,nosuid,nodev,size=128m,mode=1777", "--tmpfs=/tmp:rw,nosuid,nodev,size=32m,mode=1777"];
     private const string ApiChecks = """
         cd /work
         export HOME=/work DOTNET_CLI_HOME=/work DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_PROCESSOR_COUNT=2
@@ -162,9 +166,7 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
         try
         {
             return await Run(podman, ["--connection", "podman-machine-default", "run", "--rm", "--pull=never", "--name", name,
-                "--network=none", "--read-only", "--http-proxy=false", "--cap-drop=all", "--security-opt=no-new-privileges", "--user=1000:1000",
-                "--ipc=private", "--ulimit=nproc=96:96", "--ulimit=nofile=256:256", "--timeout=45", "--tmpfs=/work:rw,nosuid,nodev,size=128m,mode=1777",
-                "--tmpfs=/tmp:rw,nosuid,nodev,size=32m,mode=1777",
+                .. RunnerIsolation, "--timeout=45",
                 "--entrypoint=sh", "-i", image, "-c", "cat > /work/prism-checks.sh && exec sh /work/prism-checks.sh"],
                 input.ToString().ReplaceLineEndings("\n"), ct, 8192, utf8: true);
         }
@@ -181,8 +183,14 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
         Dictionary<string, string> files, CancellationToken ct, string? featureTitle = null, string? approvedBranch = null)
     {
         Task<CommandResult> Git(string[] args, string? input = null, int limit = 512) => Run(git, ["-C", directory, "-c", "user.name=Prism",
-            "-c", "user.email=prism@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", .. args], input, ct, limit);
+            "-c", "user.email=prism@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", .. args], input, ct, limit, utf8: true);
         if (await BuildGitTree(basis, files, Git) is not { } tree) return null;
+        foreach (var (path, text) in files)
+        {
+            var blob = Encoding.UTF8.GetBytes($"blob {Encoding.UTF8.GetByteCount(text)}\0{text}");
+            var expected = Convert.ToHexStringLower(System.Security.Cryptography.SHA1.HashData(blob));
+            if (await Git(["rev-parse", $"{tree}:{path}"]) is not { Exit: 0, Output: var actual } || actual != expected) return null;
+        }
         var branch = approvedBranch ?? (featureTitle is null ? LocalBranch(version) : FeatureBranch(version, featureTitle));
         var reference = "refs/heads/" + branch;
         var prior = await Git(["rev-parse", "--verify", reference]);

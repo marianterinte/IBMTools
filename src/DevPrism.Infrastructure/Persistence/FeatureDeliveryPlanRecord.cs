@@ -11,6 +11,7 @@ public sealed class FeatureDeliveryPlanRecord
     public string? ApprovedPlan { get; set; }
     public required string State { get; set; }
     public string? Evidence { get; set; }
+    public string? Candidate { get; set; }
     public string? Publication { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }

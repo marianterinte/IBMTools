@@ -337,6 +337,13 @@ form { min-width: 0; }
 .design-provider[data-connected='false'] .connection-led { background: currentColor; box-shadow: none; }
 .feature-designer, .feature-design-fields { display: grid; gap: 14px; min-width: 0; }
 .feature-design-fields { border: 0; padding: 0; margin: 0; }
+.code-browser { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 3fr); gap: 16px; }
+.code-files { list-style: none; padding: 0; margin: 0; max-height: 440px; overflow: auto; }
+.code-files .button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.code-files button[aria-pressed="true"] { border-color: var(--text); }
+.code-file-preview { min-width: 0; }
+.code-file-preview h3 { overflow-wrap: anywhere; }
+@media (max-width: 760px) { .code-browser { grid-template-columns: minmax(0, 1fr); } }
 .button-generate-spec { background: #2563bb; border-color: #79adff; }
 .button-generate-spec:hover:not(:disabled):not(fieldset:disabled *) { background: #1d53a1; }
 .button-generate-spec:disabled, fieldset:disabled .button-generate-spec { background: #294262; border-color: #6380a7; color: #e1edff; opacity: 1; }

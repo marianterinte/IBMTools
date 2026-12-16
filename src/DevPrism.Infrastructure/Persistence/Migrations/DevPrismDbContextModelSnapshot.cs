@@ -282,6 +282,9 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                     b.Property<string>("ApprovedPlan")
                         .HasColumnType("jsonb");
 
+                    b.Property<string>("Candidate")
+                        .HasColumnType("jsonb");
+
                     b.Property<string>("Evidence")
                         .HasColumnType("jsonb");
 
@@ -525,6 +528,15 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)")
                         .HasColumnName("backend_stack");
+
+                    b.Property<string>("CodeRules")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("code_rules");
+
+                    b.Property<long?>("CodeRulesRevision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("code_rules_revision");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")

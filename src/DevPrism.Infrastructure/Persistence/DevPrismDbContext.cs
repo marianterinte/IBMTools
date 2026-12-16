@@ -59,6 +59,8 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         project.Property(row => row.BackendStack).HasColumnName("backend_stack").HasMaxLength(30);
         project.Property(row => row.FrontendStack).HasColumnName("frontend_stack").HasMaxLength(30);
         project.Property(row => row.GitHubRepository).HasColumnName("github_repository").HasMaxLength(140);
+        project.Property(row => row.CodeRules).HasColumnName("code_rules").HasColumnType("jsonb");
+        project.Property(row => row.CodeRulesRevision).HasColumnName("code_rules_revision").IsConcurrencyToken();
         project.HasIndex(row => new { row.OwnerId, row.Slug }).IsUnique();
 
         var connection = modelBuilder.Entity<ConnectionRecord>();
@@ -156,6 +158,7 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         plan.Property(row => row.Snapshot).HasColumnType("jsonb");
         plan.Property(row => row.ApprovedPlan).HasColumnType("jsonb");
         plan.Property(row => row.Evidence).HasColumnType("jsonb");
+        plan.Property(row => row.Candidate).HasColumnType("jsonb");
         plan.Property(row => row.Publication).HasColumnType("jsonb");
         plan.Property(row => row.State).HasMaxLength(24).IsConcurrencyToken();
         plan.HasOne<ProjectRecord>().WithMany().HasForeignKey(row => row.ProjectId).OnDelete(DeleteBehavior.Cascade);

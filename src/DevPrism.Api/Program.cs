@@ -61,6 +61,7 @@ var api = app.MapGroup("/api/v1").RequireAuthorization();
 api.MapWorkspaceAuth();
 api.MapWorkspaceAdmin();
 api.MapProjects();
+api.MapProjectCode();
 api.MapDemoReset();
 api.MapAppPreview();
 api.MapMonitoring();

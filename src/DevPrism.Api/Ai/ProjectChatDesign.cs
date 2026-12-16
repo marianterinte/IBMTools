@@ -77,7 +77,7 @@ internal static partial class ProjectChatEndpoints
                 || (target.Board.Length > 0 && !string.Equals(target.Board, boardUrl, StringComparison.OrdinalIgnoreCase)))
                 return Conflict("The saved feature points to a different repository or board.");
             var currentSources = target.Sources;
-            if (!await PlanningSourcesCurrent(projectId, currentSources, db, ct))
+            if (currentSources.Length == 0 || !await PlanningSourcesCurrent(projectId, currentSources, db, ct))
             {
                 var refreshed = await ReadPlanningContext(projectId, db, view.Proposal.Title, view.Proposal.Description, ct);
                 if (refreshed.Limited) return Conflict("Too many local decisions match this feature. Review its scope before preparing implementation.");
@@ -105,7 +105,8 @@ internal static partial class ProjectChatEndpoints
             var next = target with { Repo = repo, Board = boardUrl, TrackerVersion = boardUrl.Length > 0 ? tracker!.Version : Guid.Empty, ProjectVersion = project.Version,
                 Base = basis, Model = credential.ModelId, Proposal = view.Proposal, CanWriteBoard = github.Token?.CanWriteProjects == true,
                 TrackDuringExecution = false, BriefFeatureId = featureId, Branch = DotNetReactBootstrap.WizardFeatureBranch(id, view.Proposal.Title),
-                PreviousRevision = row.UpdatedAt, Files = null, PenpotContext = designContext, CheckProfile = checkProfile, Sources = currentSources };
+                PreviousRevision = row.UpdatedAt, Files = null, PenpotContext = designContext, CheckProfile = checkProfile, Sources = currentSources,
+                CodeRulesRevision = project.CodeRulesRevision, CodeRules = ProjectCode.Guidance(project) };
             var draft = new FeatureDeliveryPlanRecord { ProjectId = projectId, Id = id, Snapshot = JsonSerializer.Serialize(next), State = "Draft", UpdatedAt = clock.GetUtcNow() };
             db.FeatureDeliveryPlans.Add(draft);
             await db.SaveChangesAsync(ct);

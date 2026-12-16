@@ -83,7 +83,8 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
             await SaveWizardStage(db, job, "Implementing", clock, ct);
             WizardEvidence evidence;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(TimeSpan.FromMinutes(4));
+            // Two bounded model calls (only when the first edit is malformed) plus two isolated checks.
+            deadline.CancelAfter(TimeSpan.FromMinutes(5));
             try { evidence = await Implement(job, db, deadline.Token); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
             { evidence = new(new("RunnerFailed", "The local run reached its time limit. Review the last stage and retry the same feature. Nothing was published.")); }
@@ -104,19 +105,36 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
     private async Task<WizardEvidence> Implement(FeatureDeliveryPlanRecord job, DevPrismDbContext db, CancellationToken ct)
     {
         var target = ReadWizardSnapshot(job);
-        if (!await WizardTargetCurrent(job.ProjectId, target, db, ct) || profiles.Find(IbmProfiles.CodingAgents) is not { } profile)
+        if (!await WizardTargetCurrent(job.ProjectId, target, db, ct) || !await CodeRulesCurrent(job.ProjectId, target, db, ct)
+            || profiles.Find(IbmProfiles.CodingAgents) is not { } profile)
             return new(new("ContextChanged", "The project, design reference, decisions or model setup changed. Review a fresh plan."));
-        if (!await runner.IsFeatureRunnerReady(ct)) return new(new("RunnerUnavailable", DotNetReactBootstrap.StartRunner));
         var proposal = JsonSerializer.Deserialize<OpenCodeModelProbe.PlanningProposal>(job.ApprovedPlan!)!;
+        var candidate = job.Candidate is null ? null : JsonSerializer.Deserialize<DotNetReactBootstrap.CandidateEdit>(job.Candidate);
+        if (candidate?.Matches(target.Base) != true) candidate = null;
         var priorRun = job.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(job.Evidence)?.Run;
-        var failedCheck = priorRun is { Status: "ChecksFailed" } ? priorRun : null;
+        var failedCheck = candidate is not null && priorRun is { Status: "ChecksFailed" } ? priorRun : null;
+        var approvedDecisions = target.Sources.Where(source => source.Kind == "approved-decision").ToArray();
+        var decisionIds = approvedDecisions.Select(source => source.Id).ToArray();
+        var decisions = await db.Decisions.AsNoTracking().Where(row => row.ProjectId == job.ProjectId && decisionIds.Contains(row.Id)
+            && row.State == DecisionState.Approved).OrderBy(row => row.Key).Select(row => new { row.Id, row.Revision, row.Key, row.Statement }).ToArrayAsync(ct);
+        if (approvedDecisions.Any(source => !decisions.Any(decision => decision.Id == source.Id && decision.Revision == source.Revision)))
+            return new(new("ContextChanged", "An approved decision changed. Review a fresh plan."));
+        async Task SaveCandidate(DotNetReactBootstrap.CandidateEdit next, CancellationToken token)
+        {
+            job.Candidate = JsonSerializer.Serialize(next);
+            job.Evidence = null; // Diagnostics for the previous candidate must not be applied to this one on restart.
+            await db.SaveChangesAsync(token);
+        }
         // Implementation and recovery can read the pinned repo; only the separately approved publication can write to GitHub.
         var result = await runner.ImplementFeature(job.ProjectId, job.Id, new(target.Repo, target.Base), proposal, profile, target.Model, model, ct,
             approvedBranch: WizardBranch(job.Id, target), progress: (stage, token) => SaveWizardStage(db, job, stage, clock, token),
-            failedCheck: failedCheck, checkProfile: target.CheckProfile, designContext: target.PenpotContext?.Layout);
+            failedCheck: failedCheck, checkProfile: target.CheckProfile, designContext: target.PenpotContext?.Layout,
+            codeRules: target.CodeRules, decisions: decisions.Select(decision => $"{decision.Key} (revision {decision.Revision}): {decision.Statement}").ToArray(),
+            candidate: candidate, saveCandidate: SaveCandidate);
         if (result.Result is not { Status: "Passed", Commit: { } head }) return new(result.Result);
         var diff = await runner.ReadFeatureDiff(job.ProjectId, target.Repo, target.Base, head, ct);
-        return diff is null ? new(result.Result with { Status = "DiffUnavailable", Message = "The verified diff could not be loaded for approval." })
-            : new(result.Result, diff);
+        if (diff is null) return new(result.Result with { Status = "DiffUnavailable", Message = "The verified diff could not be loaded for approval." });
+        job.Candidate = null;
+        return new(result.Result, diff);
     }
 }

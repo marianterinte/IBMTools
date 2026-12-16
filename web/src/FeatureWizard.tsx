@@ -13,7 +13,7 @@ import './FeatureDelivery.css'
 
 type Draft = { kind: string; message: string; planId?: string; repository?: string; base?: string; board?: string; branch?: string; proposal?: FeatureProposal;
   expiresAt?: string; files?: string[]; sources?: { id: string; featureId: string; label: string; revision: number }[]; designId?: string; checkProfile?: string;
-  designContext?: { url: string; observedAt: string; layout: PenpotLayout; revision?: number | null } }
+  designContext?: { url: string; observedAt: string; layout: PenpotLayout; revision?: number | null }; codeRulesRevision?: number | null }
 type Setup = { repositoryStatus: string; commit?: string; boardStatus: string; hasBoardWriteGrant: boolean; columns: string[]; observedAt: string }
 type WizardFields = { request: string; answer: string; designId: string; checkProfile?: string; draft?: Draft; proposal?: FeatureProposal; attempt?: string }
 
@@ -266,7 +266,8 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
                  </dd></div> : briefId ? <div><dt>Design input</dt><dd>Specification only</dd></div> : null}
               </dl>
                <p className="secondary">Implementation runs locally. Issue, branch, PR and board updates require later approval.</p>
-               {(reviewing.target.files?.length || reviewing.target.sources?.length) ? <details className="form-divider"><summary>Context used for this plan</summary>
+                {reviewing.target.codeRulesRevision != null ? <p className="secondary">Project Code rules · revision {reviewing.target.codeRulesRevision}. <Link to={`/projects/${projectId}/code`}>View rules</Link></p> : null}
+                {(reviewing.target.files?.length || reviewing.target.sources?.length) ? <details className="form-divider"><summary>Context used for this plan</summary>
                  <ul className="compact-list">{reviewing.target.files?.map(file => <li key={file}><code>{file}</code></li>)}
                    {reviewing.target.sources?.map(source => <li key={source.id}><Link to={`${home}/${source.featureId}`}>{source.label}</Link> · revision {source.revision}</li>)}</ul>
                </details> : null}

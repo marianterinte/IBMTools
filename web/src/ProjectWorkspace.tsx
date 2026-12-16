@@ -15,6 +15,7 @@ import { projectReturn, rememberedProject, rememberProject } from './workspaceCo
 import { useWorkspaceSession } from './workspaceSessionContext'
 
 import { ProjectDelivery, type DeliveryProject } from './ProjectDelivery'
+import { ProjectCode } from './ProjectCode'
 
 type Project = DeliveryProject
 type ProjectList = { items: Project[] }
@@ -207,6 +208,7 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
   return (
     <WorkspaceFrame {...frame} project={project.data}>
       {current === 'features' ? <FeatureWorkspace projectId={project.data.id} featureId={featureId} canManage={project.data.canManage === true} /> : null}
+      {current === 'code' ? <ProjectCode key={project.data.id} projectId={project.data.id} canManage={project.data.canManage === true} /> : null}
       {designer ? <Suspense fallback={<p role="status">Opening Design feature…</p>}>
          <FeatureDesigner key={`${project.data.id}:${location.search}`} projectId={project.data.id} revise={new URLSearchParams(location.search).get('revise') ?? undefined} />
       </Suspense> : null}
@@ -219,7 +221,7 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
         <section className="panel" aria-labelledby="sync-attempts-title"><div className="panel-heading"><span className="icon-tile"><Icon name="history" /></span><div><h2 id="sync-attempts-title">Synchronization attempts</h2><p>Run status and timestamps, from the local database.</p></div></div><SyncHistory projectId={project.data.id} /></section>
       </> : null}
       {current === 'connections' ? session?.account.canManageWorkstation ? <ConnectivityPage project={project.data} scoped /> : <p>Ask a manager to configure connections.</p> : null}
-      {!['features', 'design-feature', 'preview', 'chat', 'delivery', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}
+      {!['features', 'code', 'design-feature', 'preview', 'monitoring', 'chat', 'delivery', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}
     </WorkspaceFrame>
   )
 }
