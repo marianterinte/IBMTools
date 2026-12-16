@@ -10,7 +10,7 @@ Prism este un workspace web local, deschis la `https://localhost:5081`. În juru
 |---|---|
 | Prezinți avantajele, diferențiatorii și direcția de produs | [Rezumat de produs (RO)](07-rezumat-produs-ro.md) · [Product Summary (EN)](07-product-summary-en.md) |
 | Pornești aplicația sau remediezi probleme de configurare | [Pornire și operare pe Windows](05-pornire-si-operare.md) |
-| Pornești demo-ul complet, inclusiv Penpot și DishRating | [Runbook demo local](08-demo-local.md) |
+| Pornești demo-ul complet, inclusiv Penpot, Grafana și DishRating | [Runbook demo local](08-demo-local.md) |
 | Configurezi conturile Manager/Developer sau repeți proba de conflict | [Demo de echipă și review integrări](09-demo-echipa.md) |
 | Creezi un proiect, folosești registrul sau asociezi un card | [Workspace, Features și decizii](01-workspace.md) |
 | Folosești Ask Prism sau verifici ce date ajung la IBM | [Ask Prism și AI settings](02-ask-prism.md) |

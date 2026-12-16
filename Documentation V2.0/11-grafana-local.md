@@ -1,6 +1,6 @@
 # Grafana local și MCP
 
-Grafana OSS `13.4.0` rulează la [http://127.0.0.1:3000/](http://127.0.0.1:3000/). Serverul oficial `mcp-grafana` `2.7.0` rulează separat la `http://127.0.0.1:8000/mcp` (Streamable HTTP). Ambele porturi sunt publicate numai pe loopback. Conturile, tokenurile și dashboardurile Grafana rămân în volumul Podman `prism-grafana-local-data` la oprire. Stiva este opțională și se pornește separat de demo.
+Grafana OSS `13.4.0` rulează la [http://127.0.0.1:3000/](http://127.0.0.1:3000/). Serverul oficial `mcp-grafana` `2.7.0` rulează separat la `http://127.0.0.1:8000/mcp` (Streamable HTTP). Ambele porturi sunt publicate numai pe loopback. Conturile, tokenurile și dashboardurile Grafana rămân în volumul Podman `prism-grafana-local-data` la oprire. Grafana, serverul MCP și Loki pentru Monitoring fac parte din [pornirea standard a demo-ului Prism](08-demo-local.md).
 
 ## Pornire și autentificare
 
