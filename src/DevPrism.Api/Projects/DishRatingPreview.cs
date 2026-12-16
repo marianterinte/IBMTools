@@ -4,6 +4,7 @@ namespace DevPrism.Api.Projects;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using DevPrism.Api.Ai;
 using DevPrism.Api.Mcp;
 
@@ -12,9 +13,9 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
 {
     private const string OwnerLabel = "devprism.app-preview";
     private const string RevisionLabel = "devprism.preview-main";
+    private const string FeatureLabel = "devprism.preview-feature";
     private const string MachineName = "podman-machine-default";
     private const string ConnectionUnavailable = "The rootless Podman connection is unavailable. Check podman-machine-default in Podman Desktop, then check status again.";
-    private const string AppUrl = "http://127.0.0.1:5181/";
     private static readonly HttpClient Readiness = new(new SocketsHttpHandler
     {
         UseProxy = false, UseCookies = false, AllowAutoRedirect = false,
@@ -30,6 +31,8 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
     private string? lastError;
     private string? lastMachineError;
     private string? pendingRestart;
+    private Status? branchTransition;
+    private (Guid Feature, string Message)? branchError;
 
     /// <summary>Limits main-based preview builds to the same project and repository as the configured delivery runner.</summary>
     internal bool CanRestartFromMain(Guid projectId, string? repository) => ProfileFor(projectId) is not null
@@ -71,8 +74,8 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
                 if (pod is null)
                     observed = error is null ? new("Stopped", "The local preview is stopped.", CanStart: true)
                         : new("Failed", error, CanStart: true);
-                else if (pod.State == "Running" && await IsReady(deadline.Token))
-                    observed = new("Ready", error ?? "The React frontend and .NET API are responding.", AppUrl, CanStop: true, Revision: pod.Revision,
+                else if (pod.State == "Running" && await IsReady(profile, deadline.Token))
+                    observed = new("Ready", error ?? "The React frontend and .NET API are responding.", profile.Url, CanStop: true, Revision: pod.Revision,
                         RefreshFailed: error is not null);
                 else
                     observed = new("Unavailable", error ?? "The preview exists but is not ready. Stop it, then start it again.", CanStop: true);
@@ -120,6 +123,79 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
             return new("Busy", "Another preview operation is still running.");
         }
     }
+
+    /// <summary>Observes the independent review pod without attributing another feature's runtime to this PR.</summary>
+    internal async Task<Status> ReadBranch(Guid projectId, Guid featureId, CancellationToken ct)
+    {
+        if (BranchProfile(projectId) is not { } profile) return NotConfigured();
+        lock (gate)
+        {
+            if (branchTransition is { } active) return active.FeatureId == featureId ? active : BranchBusy();
+        }
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            if (!await IsRootlessConnectionReady(profile, deadline.Token)) return new("Unavailable", ConnectionUnavailable);
+            var pod = await FindPod(profile, deadline.Token);
+            var ready = pod is { State: "Running", FeatureId: not null, Revision: not null } && await IsReady(profile, deadline.Token);
+            lock (gate)
+            {
+                if (branchTransition is { } active) return active.FeatureId == featureId ? active : BranchBusy();
+                var error = branchError?.Feature == featureId ? branchError.Value.Message : null;
+                if (pod is null) return new(error is null ? "Stopped" : "Failed", error ?? "The branch preview is stopped.", CanStart: true);
+                if (pod.FeatureId != featureId)
+                    return new("Occupied", error ?? "Another feature is using the branch preview slot. Starting this preview replaces it after the build.", CanStart: true);
+                return ready ? new("Ready", error ?? "The tested branch is running.", profile.Url, CanStart: true, CanStop: true,
+                    Revision: pod.Revision, RefreshFailed: error is not null, FeatureId: featureId)
+                    : new("Unavailable", error ?? "The branch preview did not become ready.", CanStart: true, CanStop: true, FeatureId: featureId);
+            }
+        }
+        catch (Exception ex) when (IsOperationFailure(ex) && !ct.IsCancellationRequested)
+        { return new("Unavailable", Explain(ex, "The branch preview could not be checked.")); }
+    }
+
+    /// <summary>Admits a tested-branch build or stops the preview currently owned by this feature.</summary>
+    internal Status RequestBranch(Guid projectId, Guid featureId, BranchSource? source)
+    {
+        if (BranchProfile(projectId) is not { } profile || source is not null && !CanRestartFromMain(projectId, source.Repository)) return NotConfigured();
+        lock (gate)
+        {
+            if (branchTransition is not null) return BranchBusy();
+            var receipt = new Status(source is null ? "Stopping" : "Starting",
+                source is null ? "Stopping this branch preview…" : "Building the exact tested commit in Podman…", FeatureId: featureId);
+            branchError = null;
+            branchTransition = receipt;
+            _ = Task.Run(() => ChangeBranch(profile, featureId, source));
+            return receipt;
+        }
+    }
+
+    /// <summary>Builds or stops the independent review runtime with a bounded lifetime.</summary>
+    private async Task ChangeBranch(Profile profile, Guid featureId, BranchSource? source)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
+        deadline.CancelAfter(source is null ? TimeSpan.FromSeconds(25) : TimeSpan.FromMinutes(3));
+        string? error = null;
+        try
+        {
+            if (!await IsRootlessConnectionReady(profile, deadline.Token)) throw new PreviewFailure(ConnectionUnavailable);
+            if (source is not null) await Start(profile, source.Repository, deadline.Token, source, featureId);
+            else if (await FindPod(profile, deadline.Token) is { } pod && pod.FeatureId == featureId) await Remove(profile, pod.Id, deadline.Token);
+        }
+        catch (Exception ex) when (IsOperationFailure(ex))
+        { error = Explain(ex, "The branch preview operation failed. Check Podman and try again."); }
+        finally
+        {
+            lock (gate)
+            {
+                branchError = error is null ? null : (featureId, error);
+                branchTransition = null;
+            }
+        }
+    }
+
+    private static Status BranchBusy() => new("Busy", "Another branch preview operation is still running.");
 
     /// <summary>Starts one lifecycle operation under the preview gate.</summary>
     private Status Begin(Profile profile, Operation operation, string? repository = null)
@@ -183,12 +259,12 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
     }
 
     /// <summary>Builds an offline source snapshot and starts its two services on an isolated network.</summary>
-    private async Task Start(Profile profile, string? repository, CancellationToken ct)
+    private async Task Start(Profile profile, string? repository, CancellationToken ct, BranchSource? branch = null, Guid? featureId = null)
     {
         var existing = await FindPod(profile, ct);
         if (repository is null && existing is not null)
         {
-            if (existing.State == "Running" && await IsReady(ct)) return;
+            if (existing.State == "Running" && await IsReady(profile, ct)) return;
             throw new PreviewFailure("Stop the existing preview before starting it again.");
         }
 
@@ -200,12 +276,13 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
             if (repository is null) StageCheckout(profile, context.FullName);
             else
             {
-                var snapshot = await reader.ReadMainFiles(repository, SourceFiles, ct);
+                var snapshot = branch is null ? await reader.ReadMainFiles(repository, SourceFiles, ct)
+                    : await reader.ReadTestedBranchFiles(repository, branch.Branch, branch.Head, SourceFiles, ct);
                 if (snapshot is not { Status: "Ready", Commit: { } commit, Excerpts: { } excerpts })
-                    throw new PreviewFailure($"Could not load GitHub main ({snapshot.Status}). Retry restarting the preview.");
+                    throw new PreviewFailure($"Could not load {(branch is null ? "GitHub main" : "the tested branch")} ({snapshot.Status}). Check the source and retry.");
                 var files = excerpts.ToDictionary(file => file.Path, file => file.Text);
                 if (!DotNetReactBootstrap.HasPreviewDependencies(files))
-                    throw new PreviewFailure("GitHub main changed the build dependencies. Update the offline preview profile before retrying.");
+                    throw new PreviewFailure("The source changed the build dependencies. Update the offline preview profile before retrying.");
                 foreach (var (path, text) in files)
                 {
                     var destination = Path.Combine(context.FullName, path);
@@ -214,6 +291,7 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
                 }
                 revision = commit;
             }
+            if (featureId is null && MonitoringDemo.Enabled(config, profile.ProjectId)) StageMonitoringDemo(context.FullName);
             WriteBuildFiles(profile, context.FullName);
             await Require(profile, ["build", "--pull=never", "--network=none", "--http-proxy=false", "--memory=640m",
                 "--target", "api", "--tag", profile.Name + "-api", context.FullName], "The DishRating .NET API build failed.", ct);
@@ -223,8 +301,9 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
             // Keep the working preview until both replacements have built successfully.
             if (existing is not null) await Remove(profile, existing.Id, ct);
             string[] revisionLabel = revision is null ? [] : ["--label", $"{RevisionLabel}={revision}"];
+            string[] featureLabel = featureId is null ? [] : ["--label", $"{FeatureLabel}={featureId:D}"];
             podId = await Require(profile, ["pod", "create", "--name", profile.Name, "--label", profile.Label,
-                .. revisionLabel, "--network", profile.Name, "--publish", "127.0.0.1:5181:8080"], "Could not create the isolated DishRating pod.", ct);
+                .. revisionLabel, .. featureLabel, "--network", profile.Name, "--publish", $"127.0.0.1:{profile.Port}:8080"], "Could not create the isolated DishRating pod.", ct);
             if (!IsId(podId)) throw new PreviewFailure("Podman did not return a valid preview pod ID.");
             await Require(profile, ["create", "--pod", podId, "--name", profile.Name + "-api", .. Restricted,
                 "--memory=300m", "--cpus=1", "--workdir=/tmp", "--env=ASPNETCORE_URLS=http://127.0.0.1:5080",
@@ -233,10 +312,10 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
                 "--memory=240m", "--cpus=1", "--workdir=/app", "--entrypoint=node", "localhost/" + profile.Name + "-web",
                 "/starter/node_modules/vite/bin/vite.js", "preview", "--config", "/app/preview.config.mjs", "--configLoader", "native", "--host", "0.0.0.0",
                 "--port", "8080", "--strictPort"], "Could not prepare the DishRating frontend container.", ct);
-            await Require(profile, ["pod", "start", podId], "Could not start DishRating. Check whether local port 5181 is in use.", ct);
+            await Require(profile, ["pod", "start", podId], $"Could not start DishRating. Check whether local port {profile.Port} is in use.", ct);
             for (var attempt = 0; attempt < 15; attempt++)
             {
-                if (await IsReady(ct)) return;
+                if (await IsReady(profile, ct)) return;
                 await Task.Delay(TimeSpan.FromSeconds(1), ct);
             }
             throw new PreviewFailure("The frontend and API did not both become ready. Start the preview again to retry.");
@@ -306,13 +385,13 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
     }
 
     /// <summary>Confirms the fixed loopback route serves HTML and returns DishRating's health shape through the frontend.</summary>
-    private static async Task<bool> IsReady(CancellationToken ct)
+    private static async Task<bool> IsReady(Profile profile, CancellationToken ct)
     {
         try
         {
-            using var frontend = await Readiness.GetAsync(AppUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var frontend = await Readiness.GetAsync(profile.Url, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!frontend.IsSuccessStatusCode || frontend.Content.Headers.ContentType?.MediaType != "text/html") return false;
-            using var backend = await Readiness.GetAsync(AppUrl + "api/health", ct);
+            using var backend = await Readiness.GetAsync(profile.Url + "api/health", ct);
             if (!backend.IsSuccessStatusCode || backend.Content.Headers.ContentType?.MediaType != "application/json") return false;
             using var body = JsonDocument.Parse(await backend.Content.ReadAsByteArrayAsync(ct));
             return body.RootElement.ValueKind == JsonValueKind.Object && body.RootElement.TryGetProperty("status", out var status)
@@ -376,7 +455,9 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
             || !entry.TryGetProperty("Labels", out var labels) || !Owns(labels, profile))
             throw new PreviewFailure("A different Podman workload uses the preview pod name.");
         var revision = labels.TryGetProperty(RevisionLabel, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-        return new(id!, entry.GetProperty("Status").GetString(), GitHubRepoReader.ValidCommit(revision) ? revision : null);
+        Guid? feature = labels.TryGetProperty(FeatureLabel, out var label) && label.ValueKind == JsonValueKind.String
+            && Guid.TryParse(label.GetString(), out var parsed) ? parsed : null;
+        return new(id!, entry.GetProperty("Status").GetString(), GitHubRepoReader.ValidCommit(revision) ? revision : null, feature);
     }
 
     /// <summary>Creates a dedicated internal network and verifies its owner and lack of an external route.</summary>
@@ -411,8 +492,50 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
         var node = config["AppPreview:NodeImage"];
         return podman is not null && Path.IsPathFullyQualified(podman) && File.Exists(podman)
             && checkout is not null && Path.IsPathFullyQualified(checkout) && Directory.Exists(checkout)
-            && IsId(dotnet) && IsId(node) ? new(podman, checkout, dotnet!, node!, "prism-dishrating-" + id.ToString("N")) : null;
+            && IsId(dotnet) && IsId(node) ? new(id, podman, checkout, dotnet!, node!, "prism-dishrating-" + id.ToString("N")) : null;
     }
+
+    /// <summary>Adds the workstation demo to the staged main preview only; repository files are not edited.</summary>
+    private static void StageMonitoringDemo(string destination)
+    {
+        var apiPath = Path.Combine(destination, "api", "Program.cs");
+        var api = File.ReadAllText(apiPath);
+        var marker = Regex.Matches(api, @"^app\.Run\(\);\r?$", RegexOptions.Multiline | RegexOptions.NonBacktracking);
+        var htmlPath = Path.Combine(destination, "web", "index.html");
+        var html = File.ReadAllText(htmlPath);
+        if (marker.Count != 1 || !html.Contains("</body>", StringComparison.OrdinalIgnoreCase))
+            throw new PreviewFailure("This DishRating source does not support the local monitoring demo overlay.");
+        File.WriteAllText(apiPath, api.Insert(marker[0].Index, ReadAsset("Failure.cs.txt") + "\n"));
+        File.WriteAllText(htmlPath, html.Replace("</body>", "<script type=\"module\" src=\"/src/monitoring-demo.js\"></script></body>", StringComparison.OrdinalIgnoreCase));
+        File.WriteAllText(Path.Combine(destination, "web", "src", "monitoring-demo.js"), ReadAsset("button.js"));
+
+        static string ReadAsset(string name)
+        {
+            using var stream = typeof(DishRatingPreview).Assembly.GetManifestResourceStream("MonitoringDemo/" + name)
+                ?? throw new PreviewFailure("A monitoring demo asset is missing from this Prism build.");
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+    }
+
+    /// <summary>Returns only timestamped log lines from the configured and label-verified main preview pod.</summary>
+    internal async Task<string?> ReadMonitoringLog(Guid projectId, CancellationToken ct)
+    {
+        if (ProfileFor(projectId) is not { } profile) return null;
+        try
+        {
+            if (await FindPod(profile, ct) is not { State: "Running" } pod) return null;
+            var identity = await Run(profile, ["container", "inspect", "--format", "{{.Id}}|{{.Pod}}", profile.Name + "-api"], ct);
+            var parts = identity.Output.Split('|');
+            if (identity.Exit != 0 || parts is not [var containerId, var podId] || !IsId(containerId) || podId != pod.Id) return null;
+            var result = await Run(profile, ["logs", "--timestamps", "--since", "2m", "--tail", "50", containerId], ct);
+            return result.Exit == 0 ? result.Output : null;
+        }
+        catch (Exception ex) when (IsOperationFailure(ex) && !ct.IsCancellationRequested) { return null; }
+    }
+
+    private Profile? BranchProfile(Guid id) => ProfileFor(id) is { } profile
+        ? profile with { Name = profile.Name + "-review", Port = 5182 } : null;
 
     /// <summary>Accepts only immutable SHA-256 IDs for resources and offline image inputs.</summary>
     private static bool IsId(string? id) => id is { Length: 64 } && id.All(char.IsAsciiHexDigitLower);
@@ -473,14 +596,16 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
 
     private enum Operation { Start, Stop, StartPodman }
 
-    private sealed record Profile(string Podman, string Checkout, string DotNetImage, string NodeImage, string Name)
+    private sealed record Profile(Guid ProjectId, string Podman, string Checkout, string DotNetImage, string NodeImage, string Name, int Port = 5181)
     {
         internal string Label => $"{OwnerLabel}={Name}";
+        internal string Url => $"http://127.0.0.1:{Port}/";
     }
-    private sealed record Pod(string Id, string? State, string? Revision);
+    private sealed record Pod(string Id, string? State, string? Revision, Guid? FeatureId);
     private sealed class PreviewFailure(string message) : Exception(message);
+    internal sealed record BranchSource(string Repository, string Branch, string Head);
 
     /// <summary>Safe preview state and available actions for the workspace; a URL is returned only when ready.</summary>
     internal sealed record Status(string State, string Message, string? Url = null, bool CanStart = false, bool CanStop = false,
-        bool CanRestartFromMain = false, string? Revision = null, bool RefreshFailed = false);
+        bool CanRestartFromMain = false, string? Revision = null, bool RefreshFailed = false, Guid? FeatureId = null);
 }

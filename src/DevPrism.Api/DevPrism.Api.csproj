@@ -25,6 +25,8 @@
   <ItemGroup>
     <Content Remove="Scaffold\DotNetReact\**\*" />
     <EmbeddedResource Include="Scaffold\DotNetReact\**\*" LogicalName="DishRatingStarter/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Content Remove="Scaffold\Monitoring\*" />
+    <EmbeddedResource Include="Scaffold\Monitoring\*" WithCulture="false" LogicalName="MonitoringDemo/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <Target Name="IncludeReactAssets" BeforeTargets="ComputeFilesToPublish">

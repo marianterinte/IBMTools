@@ -2,12 +2,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { deliveryPost, featureDeliveryRequest } from './featureDeliveryApi'
+import { deliveryPost, featureDeliveryRequest, useFeatureDelivery } from './featureDeliveryApi'
 import { useDesignProviders } from './mcpConnectionStatus'
 import { McpProviderIcon } from './McpProviderIcon'
 import { Badge, ContextCard, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
 import { useWorkspaceSession } from './workspaceSessionContext'
-import { PenpotLayoutPreview, type PenpotLayout } from './PenpotLayoutPreview'
+import { PenpotLayoutPreview, PenpotPreviewControls, type PenpotLayout } from './PenpotLayoutPreview'
 
 type DesignMode = 'none' | 'existing' | 'manual' | 'penpot-ai'
 type DesignProvider = 'Figma' | 'PenpotLocal'
@@ -16,6 +16,7 @@ type Specification = { title: string; description: string; criteria: string[] }
 type CreatedDesign = { designOperationId: string; url: string; frameId: string }
 type VisualDraft = { brief: Specification; layout: PenpotLayout; requestId: string }
 type Recovery = { visual: VisualDraft; url: string; label?: string; created?: CreatedDesign; saveId?: string }
+type Revision = { featureId: string; expectedRevision: string; brief: Specification; previousUrl: string }
 type Destination = { status: string; url?: string; fileName?: string; pageName?: string }
 
 const penpotInstructions: Record<string, string> = {
@@ -36,7 +37,28 @@ function recoverDesign(key: string): Recovery | undefined {
 }
 
 /** Keeps specification review, optional canvas approval and local save independent. */
-export function FeatureDesigner({ projectId }: { projectId: string }) {
+export function FeatureDesigner({ projectId, revise }: { projectId: string; revise?: string }) {
+  return revise ? <ReviseDesign projectId={projectId} featureId={revise} /> : <DesignForm projectId={projectId} />
+}
+
+/** Loads the current saved revision before allowing another canvas write. */
+function ReviseDesign({ projectId, featureId }: { projectId: string; featureId: string }) {
+  const delivery = useFeatureDelivery(projectId, featureId)
+  const reference = useQuery({ queryKey: ['project', projectId, 'design-link', featureId], retry: false,
+    queryFn: ({ signal }) => featureDeliveryRequest<{ canRecreate: boolean; url: string }>(
+      `/api/v1/projects/${projectId}/features/${encodeURIComponent(featureId)}/delivery/design`, { signal }) })
+  const account = useWorkspaceSession()
+  if (delivery.isPending || reference.isPending) return <p role="status">Loading the saved specification…</p>
+  const brief = delivery.data
+  if (!brief || !reference.data?.canRecreate || !account?.account.canManageWorkstation) return <p className="notice">
+    {delivery.error?.message ?? reference.error?.message ?? 'This design can only be recreated before publication or implementation.'}{' '}
+    <Link to={`/projects/${projectId}/features/${encodeURIComponent(featureId)}?tab=design`}>Back to design</Link>
+  </p>
+  return <DesignForm key={`${featureId}:${brief.updatedAt}`} projectId={projectId} revision={{ featureId, expectedRevision: brief.updatedAt,
+    brief: { title: brief.proposal.title, description: brief.proposal.description, criteria: brief.proposal.acceptanceCriteria }, previousUrl: reference.data.url }} />
+}
+
+function DesignForm({ projectId, revision }: { projectId: string; revision?: Revision }) {
   const base = `/projects/${projectId}`
   const page = `${base}/features`
   const api = `/api/v1${base}`
@@ -47,15 +69,15 @@ export function FeatureDesigner({ projectId }: { projectId: string }) {
   const providers = useDesignProviders(projectId)
   const connected = providers.filter(item => item.connected)
   const account = useWorkspaceSession()
-  const recoveryKey = `devprism.penpot.review.${account?.account.id ?? 'signed-out'}.${projectId}`
+  const recoveryKey = `devprism.penpot.review.${account?.account.id ?? 'signed-out'}.${projectId}${revision ? `.${revision.featureId}.${revision.expectedRevision}` : ''}`
   const [recovered] = useState(() => account?.account.canManageWorkstation ? recoverDesign(recoveryKey) : undefined)
-  const [mode, setMode] = useState<DesignMode>(recovered ? 'penpot-ai' : 'none')
+  const [mode, setMode] = useState<DesignMode>(recovered || revision ? 'penpot-ai' : 'none')
   const [provider, setProvider] = useState<DesignProvider>()
   const [attachment, setAttachment] = useState('paste')
   const [idea, setIdea] = useState('')
-  const [title, setTitle] = useState(recovered?.visual.brief.title ?? '')
-  const [description, setDescription] = useState(recovered?.visual.brief.description ?? '')
-  const [criteria, setCriteria] = useState(recovered?.visual.brief.criteria.join('\n') ?? '')
+  const [title, setTitle] = useState(recovered?.visual.brief.title ?? revision?.brief.title ?? '')
+  const [description, setDescription] = useState(recovered?.visual.brief.description ?? revision?.brief.description ?? '')
+  const [criteria, setCriteria] = useState((recovered?.visual.brief.criteria ?? revision?.brief.criteria)?.join('\n') ?? '')
   const [publish, setPublish] = useState(false)
   const [lockedUrl, setLockedUrl] = useState(recovered?.url ?? '')
   const [lockedLabel, setLockedLabel] = useState(recovered?.label)
@@ -92,7 +114,7 @@ export function FeatureDesigner({ projectId }: { projectId: string }) {
   })
   const createDesign = useMutation({
     mutationFn: ({ draft, url }: { draft: VisualDraft; url: string; label?: string }) => featureDeliveryRequest<CreatedDesign>(`${api}/feature-briefs/penpot`,
-      deliveryPost({ ...draft, approved: true, targetUrl: url })),
+      deliveryPost({ ...draft, approved: true, targetUrl: url, featureId: revision?.featureId, expectedRevision: revision?.expectedRevision })),
     onSuccess: (design, input) => {
       setCreated(design)
       const requestId = canvasSaveId ?? crypto.randomUUID()
@@ -104,10 +126,12 @@ export function FeatureDesigner({ projectId }: { projectId: string }) {
   })
   const save = useMutation({
     mutationFn: (body: Specification & { requestId: string; designOperationId?: string; designSelectionId?: string; designUrl?: string; designProvider?: DesignProvider }) =>
-      featureDeliveryRequest<{ featureId: string }>(`${api}/feature-briefs`, deliveryPost(body)),
+      featureDeliveryRequest<{ featureId: string }>(`${api}/feature-briefs`, deliveryPost({ ...body,
+        featureId: revision?.featureId, expectedRevision: revision?.expectedRevision })),
     onSuccess: ({ featureId }, body) => {
       try { sessionStorage.removeItem(recoveryKey) } catch { /* Optional browser storage. */ }
       void cache.invalidateQueries({ queryKey: ['project', projectId, 'features'] })
+      void cache.invalidateQueries({ queryKey: ['project', projectId, 'design-link', featureId] })
       void navigate(`${page}/${featureId}${body.designOperationId && !publish ? '?tab=design' : ''}`, { replace: true,
         state: { featureBriefSaved: true, reviewBriefPublication: publish } })
     },
@@ -167,8 +191,10 @@ export function FeatureDesigner({ projectId }: { projectId: string }) {
   }
 
   return <>
-    <PageIntro eyebrow="Project / Features" title="Design feature" description="Shape an idea, attach a design, and save it for implementation later."
-      action={<Link className="button button-secondary" to={{ pathname: page, search: back.toString() }}><Icon name="back" /> Features</Link>} />
+    <PageIntro eyebrow="Project / Features" title={revision ? 'Recreate design' : 'Design feature'} description={revision
+      ? 'Edit the specification and review a new frame. The previous frame stays in Penpot.' : 'Shape an idea, attach a design, and save it for implementation later.'}
+      action={revision ? <Link className="button button-secondary" to={`${page}/${revision.featureId}?tab=design`}>Back to design</Link>
+        : <Link className="button button-secondary" to={{ pathname: page, search: back.toString() }}><Icon name="back" /> Features</Link>} />
     <WorkspaceColumns context={<>
       <ContextCard title="Brainstorm" icon="chat"><ul className="compact-list"><li>Who needs this, and what gets in their way today?</li><li>What should change for them? What is out of scope?</li><li>Which outcomes would show that it works?</li></ul></ContextCard>
       <ContextCard title="What gets saved" icon="database"><p>The reviewed specification and any design link stay in this Prism project. GitHub publication and code implementation each have their own approval.</p></ContextCard>
@@ -197,12 +223,12 @@ export function FeatureDesigner({ projectId }: { projectId: string }) {
         <section className="panel" aria-labelledby="design-attachment-heading">
           <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="design-attachment-heading">Design</h2><p>Create a frame in Penpot or attach an existing design.</p></div><Badge tone="neutral">Optional</Badge></div>
           <fieldset className="feature-design-fields" disabled={busy}>
-            <div className="form-field"><label htmlFor="design-feature-mode">Design option</label>
+             {revision ? <p><a href={revision.previousUrl} target="_blank" rel="noreferrer">Open previous frame in Penpot</a></p> : <div className="form-field"><label htmlFor="design-feature-mode">Design option</label>
               <select id="design-feature-mode" value={mode} onChange={event => { setMode(event.target.value as DesignMode); setProvider(undefined); setAttachment('paste') }}>
                  <option value="none">Without visual design</option>
                  {account?.account.canManageWorkstation ? <option value="penpot-ai">Create design in Penpot with AI</option> : null}
                  <option value="existing">Attach existing design</option><option value="manual">Create or edit in provider (manual)</option>
-               </select></div>
+               </select></div>}
             {mode !== 'penpot-ai' && dispatched ? <p className="notice">Saving with this option does not attach the Penpot frame. Any existing canvas changes remain in Penpot.</p> : null}
             {mode === 'manual' ? <>
               <p className="notice">Create or edit the design in the provider, then paste its link below.</p>
@@ -252,19 +278,21 @@ export function FeatureDesigner({ projectId }: { projectId: string }) {
               </div>
                {!dispatched ? <button type="button" className="button button-generate-spec" disabled={!readyBrief || busy}
                  onClick={() => generation.mutate({ brief })}>
-                 {generation.isPending && generation.variables && 'brief' in generation.variables ? 'Generating visual draft…' : 'Generate visual draft with IBM'}</button> : null}
+                  {generation.isPending && generation.variables && 'brief' in generation.variables ? 'Generating visual draft…'
+                    : visual || revision ? 'Recreate design with IBM' : 'Generate visual draft with IBM'}</button> : null}
                {generation.error && generation.variables && 'brief' in generation.variables ? <p className="notice error" role="alert">{generation.error.message}</p> : null}
               {!dispatched && !readyBrief ? <small>Generate a specification or fill in the feature name and specification above first.</small> : null}
                {currentVisual ? <>
                  <div role="status"><Badge tone={created ? 'good' : 'neutral'}>{created ? 'Created in Penpot' : dispatched ? 'Penpot write not yet confirmed' : 'Draft only · not saved in Penpot'}</Badge></div>
-                 <PenpotLayoutPreview layout={currentVisual.layout} label="Proposed Penpot frame" />
+                  <PenpotLayoutPreview layout={currentVisual.layout} label="Proposed Penpot frame" />
+                  <div className="button-row"><PenpotPreviewControls layout={currentVisual.layout} title="Penpot design preview" url={created?.url} /></div>
                  {created ? <p><a href={created.url} target="_blank" rel="noreferrer">Open the frame in Penpot</a>. {save.error ? 'The feature was not confirmed saved. Use Save designed feature to retry attaching this frame.' : null}</p>
                    : <><p>{dispatched ? 'Keep the reviewed page connected. Retry checks the same operation so an existing frame is not duplicated.'
                      : 'Approval creates one editable frame on the page above and saves the feature with the confirmed link.'}</p>
                     <button type="button" className="button button-primary" disabled={busy || target.isFetching || !destination}
                       onClick={() => createFrame(currentVisual)}>{dispatched ? 'Retry / check Penpot frame' : 'Create in Penpot and save feature'}</button></>}
                </> : visual ? <p>The specification changed. Generate a fresh visual draft before creating a frame.</p> : null}
-               {!created ? <button type="button" className="button button-secondary" onClick={() => setMode('none')}>Continue without a visual design</button> : null}
+               {!created && !revision ? <button type="button" className="button button-secondary" onClick={() => setMode('none')}>Continue without a visual design</button> : null}
               {createDesign.error ? <p className="notice error" role="alert">{createDesign.error.message}</p> : null}
               {dispatched ? <button type="button" className="button button-secondary" onClick={() => {
                 if (!window.confirm('Start another design review? Any frame already written will stay in Penpot.')) return

@@ -215,7 +215,7 @@ function FeatureDetail({ projectId, featureId, page, api, prismOnly, canManage }
             {!isBrief ? <Link className={`button ${deliveryTab ? 'button-primary' : 'button-secondary'}`} aria-current={deliveryTab ? 'page' : undefined} to={`${page}/${featureId}?tab=delivery`}>Delivery</Link> : null}
             {delivery.data.hasDesign ? <Link className={`button ${designTab ? 'button-primary' : 'button-secondary'}`} aria-current={designTab ? 'page' : undefined} to={`${page}/${featureId}?tab=design`}>Design</Link> : null}
           </nav> : null}
-          {deliveryTab && delivery.data ? <FeatureDeliveryView key={featureId} projectId={projectId} featureId={featureId} delivery={delivery.data} canManage={canManage} /> : designTab ? <FeatureDesign key={featureId} projectId={projectId} featureId={featureId} /> : <>
+          {deliveryTab && delivery.data ? <FeatureDeliveryView key={featureId} projectId={projectId} featureId={featureId} delivery={delivery.data} canManage={canManage} /> : designTab ? <FeatureDesign key={featureId} projectId={projectId} featureId={featureId} canManage={canManage} /> : <>
             <section className="panel" aria-labelledby="feature-overview-title">
               <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="feature-overview-title">{isBrief ? 'Feature brief' : 'Feature overview'}</h2><p>Stored in this workspace.</p></div><Badge tone="accent">{isBrief ? 'Saved brief' : 'Local record'}</Badge></div>
               {isBrief && state?.featureBriefSaved ? <p className="notice" role="status">Brief saved in Prism. No implementation was started.</p> : null}

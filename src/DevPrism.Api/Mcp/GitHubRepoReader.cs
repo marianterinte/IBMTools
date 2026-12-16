@@ -40,6 +40,11 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
     internal Task<Observation> ReadMainFiles(string repository, string[] paths, CancellationToken ct) =>
         Observe(repository, null, null, paths, ct, MainRef);
 
+    /// <summary>Reads only the already tested head of a Prism delivery branch; never falls back to main.</summary>
+    internal Task<Observation> ReadTestedBranchFiles(string repository, string branch, string head, string[] paths, CancellationToken ct) =>
+        Ai.DotNetReactBootstrap.ValidPublishBranch(branch) && ValidCommit(head)
+            ? Observe(repository, head, null, paths, ct, $"refs/heads/{branch}") : Task.FromResult(new Observation("TargetUnconfirmed"));
+
     /// <summary>Samples committed code and first-parent history from one verified GitHub snapshot.</summary>
     internal Task<Observation> Investigate(string repository, string topic, bool useMain, CancellationToken ct) =>
         Observe(repository, null, topic, null, ct, useMain ? MainRef : "HEAD", investigate: true);

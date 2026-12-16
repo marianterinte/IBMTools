@@ -15,6 +15,7 @@ Prism este un workspace web local, deschis la `https://localhost:5081`. În juru
 | Creezi un proiect, folosești registrul sau asociezi un card | [Workspace, Features și decizii](01-workspace.md) |
 | Folosești Ask Prism sau verifici ce date ajung la IBM | [Ask Prism și AI settings](02-ask-prism.md) |
 | Configurezi un board ori verifici accesul la un work item sau design | [Conectivitate și surse](03-conectivitate.md) |
+| Pornești Grafana local și verifici un token prin MCP | [Grafana local și MCP](11-grafana-local.md) |
 | Salvezi un brief, implementezi, publici sau verifici demo-ul | [Design feature, Delivery și App preview](04-design-si-livrare.md) |
 | Generezi o specificație și creezi un frame editabil | [Design feature și Penpot MCP](10-design-feature-mcp-propunere.md) |
 | Cureți demo-ul și, opțional, readuci homepage-ul la starter | [Demo reset](05-pornire-si-operare.md#demo-reset) |

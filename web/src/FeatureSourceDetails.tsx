@@ -5,13 +5,17 @@ import { Link } from 'react-router'
 import { Badge } from './WorkspaceUi'
 import { featureDeliveryRequest, useLiveGitHubArtifact, type useLivePull } from './featureDeliveryApi'
 import { useGitHubStatus } from './githubProjectsApi'
+import { PenpotLayoutPreview, PenpotPreviewControls, type PenpotLayout } from './PenpotLayoutPreview'
+import { useWorkspaceSession } from './workspaceSessionContext'
 
-type Design = { status: string; provider?: string; url: string; observedAt?: string; layers?: string[]; png?: string; retryAfterSeconds?: number }
+type Design = { status: string; provider?: string; url: string; observedAt?: string; layers?: string[]; png?: string;
+  retryAfterSeconds?: number; layout?: PenpotLayout; canRecreate?: boolean }
 type Issue = { status: string; issue?: { number: number; title: string; state: string; description: string; truncated: boolean; observedAt: string } }
 type Board = { status: string; url: string; observedAt: string; column?: string }
 
 /** Reads frame metadata through the configured remote MCP connection when the operator requests it. */
-export function FeatureDesign({ projectId, featureId }: { projectId: string; featureId: string }) {
+export function FeatureDesign({ projectId, featureId, canManage }: { projectId: string; featureId: string; canManage: boolean }) {
+  const account = useWorkspaceSession()
   const path = `/api/v1/projects/${projectId}/features/${featureId}/delivery/design`
   const reference = useQuery({ queryKey: ['project', projectId, 'design-link', featureId], retry: false, gcTime: 0,
     queryFn: ({ signal }) => featureDeliveryRequest<Design>(path, { signal }) })
@@ -45,7 +49,14 @@ export function FeatureDesign({ projectId, featureId }: { projectId: string; fea
     return <section className="panel" aria-label="Feature design">
       <div className="panel-heading"><div><h2>Design</h2><p>Open the saved reference in {provider} to review or edit it.</p></div>
         <Badge tone="neutral">{provider} · {reference.data.status === 'FrameLinked' ? 'Confirmed frame' : 'Link only'}</Badge></div>
-      <a className="button button-secondary" href={reference.data.url} target="_blank" rel="noreferrer">Open in {provider}</a>
+      {reference.data.layout ? <PenpotLayoutPreview layout={reference.data.layout} label="Saved Penpot design" /> : null}
+      <div className="button-row">
+        <a className="button button-secondary" href={reference.data.url} target="_blank" rel="noreferrer">
+          {reference.data.status === 'FrameLinked' ? 'Open frame in Penpot' : `Open in ${provider}`}</a>
+        {reference.data.layout ? <PenpotPreviewControls layout={reference.data.layout} title="Saved Penpot design" url={reference.data.url} /> : null}
+        {reference.data.canRecreate && canManage && account?.account.canManageWorkstation ? <Link className="button button-secondary"
+          to={`/projects/${projectId}/features/design?revise=${featureId}`}>Recreate design</Link> : null}
+      </div>
     </section>
   }
   return <section className="panel" aria-label="Feature design">

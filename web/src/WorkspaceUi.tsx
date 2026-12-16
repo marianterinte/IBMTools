@@ -8,6 +8,7 @@ import { ThemeToggle } from './ThemeToggle'
 import { useWorkspaceSession } from './workspaceSessionContext'
 
 const icons = {
+  monitoring: 'M3 3v18h18M6 15l4-5 4 3 6-7',
   prism: 'M12 2 3 7v10l9 5 9-5V7L12 2Z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5v10',
   grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   layers: 'm12 3 9 5-9 5-9-5 9-5Z M3 12l9 5 9-5 M3 16l9 5 9-5',
@@ -99,8 +100,9 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
                 ? <ConnectedProviders to={connectivity} projectId={globalConnectivity ? undefined : project?.id}
                   figmaProjectId={project?.id ?? (globalConnectivity ? projects[0]?.id : undefined)} /> : null}
             </div>
-            <NavLink to={project ? `/admin?project=${encodeURIComponent(project.id)}` : '/admin'} end><Icon name="grid" /> Admin dashboard</NavLink>
-          </> : null}
+           </> : null}
+           {project ? <NavLink to={`/projects/${project.id}/monitoring`} end><Icon name="monitoring" /> Monitoring</NavLink> : null}
+           {session?.account.canManageWorkstation ? <NavLink to={project ? `/admin?project=${encodeURIComponent(project.id)}` : '/admin'} end><Icon name="grid" /> Admin dashboard</NavLink> : null}
         </nav>
         <div className="sidebar-footer"><span className="marker" aria-hidden="true" /> <span>{session?.account.name ?? 'Local workspace'}<small>{session ? session.account.canManageWorkstation ? 'Manager' : 'Developer' : 'Local access'}</small></span></div>
       </aside>

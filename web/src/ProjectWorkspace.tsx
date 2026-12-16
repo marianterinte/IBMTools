@@ -5,6 +5,7 @@ import { Link, Navigate, Route, Routes, useLocation, useMatch, useNavigate, useP
 import { AiSettings } from './AiSettings'
 import { AdminDashboard } from './AdminDashboard'
 import { AppPreview } from './AppPreview'
+import { ProjectMonitoring } from './ProjectMonitoring'
 import { ProjectChat, ProjectChatLauncher } from './ProjectChat'
 import { SyncHistory } from './SyncHistory'
 import { FeatureWorkspace } from './FeatureWorkspace'
@@ -207,10 +208,11 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
     <WorkspaceFrame {...frame} project={project.data}>
       {current === 'features' ? <FeatureWorkspace projectId={project.data.id} featureId={featureId} canManage={project.data.canManage === true} /> : null}
       {designer ? <Suspense fallback={<p role="status">Opening Design feature…</p>}>
-        <FeatureDesigner key={project.data.id} projectId={project.data.id} />
+         <FeatureDesigner key={`${project.data.id}:${location.search}`} projectId={project.data.id} revise={new URLSearchParams(location.search).get('revise') ?? undefined} />
       </Suspense> : null}
       {current === 'chat' ? <ProjectChat key={project.data.id} projectId={project.data.id} /> : null}
-      {current === 'preview' ? <AppPreview key={project.data.id} projectId={project.data.id} canManage={project.data.canManage === true} /> : null}
+       {current === 'preview' ? <AppPreview key={project.data.id} projectId={project.data.id} canManage={project.data.canManage === true} /> : null}
+       {current === 'monitoring' ? <ProjectMonitoring key={project.data.id} projectId={project.data.id} /> : null}
       {current === 'delivery' ? <ProjectDelivery key={project.data.id} project={project.data} /> : null}
       {current === 'sync' ? <>
         <PageIntro eyebrow="Project / Activity" title="Sync" accent="history" />

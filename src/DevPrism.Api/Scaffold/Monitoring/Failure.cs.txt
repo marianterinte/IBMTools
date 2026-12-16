@@ -1,0 +1,16 @@
+// The workstation preview injects this opt-in demo route; deployed DishRating builds do not include it.
+app.MapPost("/api/demo/monitoring-failure", (HttpContext context) =>
+{
+    if (context.Request.Headers["X-DishRating-Demo"] != "monitoring") return Results.NotFound();
+    var eventId = Guid.NewGuid();
+    try
+    {
+        throw new InvalidOperationException("Intentional DishRating monitoring demo failure.");
+    }
+    catch (InvalidOperationException error)
+    {
+        app.Logger.LogError(error, "Intentional DishRating monitoring failure for event {EventId}", eventId);
+        Console.WriteLine($"DISH_RATING_MONITORING_FAILURE {eventId:N}");
+        return Results.Json(new { eventId, message = error.Message }, statusCode: 500);
+    }
+});

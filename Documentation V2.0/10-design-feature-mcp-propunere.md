@@ -10,6 +10,8 @@
 4. **Create in Penpot and save feature.** Cât timp schița este **Draft only · not saved in Penpot**, nu există un frame sau un link rezultat. După aprobare, Prism creează un frame editabil, îl recitește și salvează automat feature-ul cu linkul confirmat. Dacă frame-ul a fost confirmat, dar salvarea feature-ului eșuează, **Save designed feature** reia atașarea fără a crea alt frame. Același buton salvează un brief fără scriere pe canvas. **Publish to GitHub board**, debifat implicit, deschide review-ul de issue și board după salvare.
 5. **Implement feature.** Mai târziu, de pe același feature, poți folosi doar brief-ul sau bifa **Use the reviewed Penpot design in code**. Opțiunea cere un frame creat și confirmat prin MCP și pagina lui conectată. Prism recitește frame-ul și afișează în review layout-ul folosit, momentul citirii și revizia, când este disponibilă. Layout-ul se trimite la IBM la implementarea aprobată.
 
+**Revizuiești designul:** **View full screen** arată schița înainte de creare sau snapshotul salvat din tabul **Design**. **Open frame in Penpot** deschide frame-ul exact și include editările ulterioare din editor. Pentru un brief care nu a fost publicat și a cărui implementare nu a început, **Recreate design** redeschide specificația. Editează textul, generează o altă schiță și aprobă separat crearea; Prism atașează noul frame la același feature, iar cel anterior rămâne în Penpot.
+
 ## Provideri și proba necesară
 
 - **Penpot:** [MCP-ul oficial](https://help.penpot.app/mcp/) lucrează în sesiunea autentificată din editor; PAT-ul poate confirma echipa dacă pluginul nu furnizează ID-ul ei. Scrierea adaugă un frame și straturile lui; modelul furnizează doar date de layout validate (texte și dreptunghiuri, maximum 28 de straturi). Nu există fallback de scriere prin API. Un link atașat manual sau rămas din pilotul API poate fi deschis ca referință, dar nu activează folosirea frame-ului la implementare.
@@ -28,6 +30,8 @@
 **Verificare live a legăturii:** o instanță Prism cu PostgreSQL izolat a detectat pagina prin MCP, a respins o pagină diferită și scrierea ca Developer, apoi a creat și recitit frame-ul prin MCP. La reîncercare a returnat același frame și același feature. Endpointul feature-ului a returnat linkul exact către frame. Fără plugin conectat, verificarea a raportat `PluginNotConnected`. În Chrome, cu un răspuns IBM sintetic, acțiunea din formular a trecut de la **Draft only** la feature-ul salvat, cu linkul către frame în tabul **Design**.
 
 **Verificări locale și fixture:** build .NET Release, lint/build React, validare de layout, țintă greșită, recitire de frame redenumit și text modificat. Serverul oficial a refuzat sesiunea neconectată. Pe copia Prism la `5083` și PostgreSQL izolat au trecut: `401` fără sesiune, `403` ca Developer, `400` fără acord IBM sau aprobare pentru canvas, salvare și replay ale brief-ului, `404` pentru design necunoscut și POST de implementare cu și fără corp JSON. Generarea IBM și publicarea GitHub nu fac parte din proba live a canvasului.
+
+**Verificare a recreării, cu fixture în Chrome:** modalul ocupă fereastra, iar linkul indică frame-ul exact. Formularul preia specificația existentă; după editare, generarea rămâne o schiță până la aprobare, iar salvarea revine la același feature. Proba a simulat răspunsurile de generare și de canvas; nu a scris în Penpot.
 
 ## Code review
 

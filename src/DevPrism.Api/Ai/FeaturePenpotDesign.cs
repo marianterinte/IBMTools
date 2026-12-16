@@ -38,7 +38,8 @@ internal static partial class ProjectChatEndpoints
             if (row is not null)
             {
                 if (row.State is not ("DesignWriteStarted" or "DesignConfirmed") || ReadWizardSnapshot(row).PenpotAttempt is not { } previous
-                    || previous.Actor != actor || previous.TargetUrl != target.Url || !SameApproval(row.ApprovedPlan, approved)
+                    || previous.Actor != actor || previous.TargetUrl != target.Url || previous.RevisionFeatureId != input.FeatureId
+                    || previous.RevisionAt != input.ExpectedRevision || !SameApproval(row.ApprovedPlan, approved)
                     || JsonSerializer.Serialize(previous.Layout) != JsonSerializer.Serialize(layout))
                     return Conflict("This operation ID belongs to a different review.");
                 if (previous.FrameId is Guid frame) return Results.Ok(new PenpotCreated(row.Id, target.FrameUrl(frame), frame));
@@ -48,6 +49,8 @@ internal static partial class ProjectChatEndpoints
             {
                 // Recheck the displayed destination before recording a write attempt.
                 if (input.SelectionId is not null) return Conflict("Choose the destination through the Penpot MCP plugin, then start a new review.");
+                if (input.FeatureId is Guid featureId && await EditableDesignBrief(projectId, featureId, input.ExpectedRevision, db, ct) is null)
+                    return Conflict("The brief changed or delivery has begun. Open the current feature before creating another frame.");
                 var destination = await PenpotCanvas.Discover(penpot, ct);
                 if (destination.Status != "Ready") return PenpotDesignProblem(destination.Status);
                 if (!string.Equals(destination.Url, target.Url, StringComparison.Ordinal)) return PenpotDesignProblem("DifferentTarget");
@@ -55,7 +58,7 @@ internal static partial class ProjectChatEndpoints
                 if (checkedTarget.Status != "FrameMissing") return PenpotDesignProblem(checkedTarget.Status);
                 var version = await db.Projects.Where(item => item.Id == projectId).Select(item => item.Version).SingleAsync(ct);
                 var snapshot = new WizardSnapshot(proposal.Description, "", "", Guid.Empty, "", version, "", [], false, proposal,
-                    PenpotAttempt: new(actor.Value, target.Url, layout));
+                    PenpotAttempt: new(actor.Value, target.Url, layout, RevisionFeatureId: input.FeatureId, RevisionAt: input.ExpectedRevision));
                 row = new FeatureDeliveryPlanRecord { ProjectId = projectId, Id = input.RequestId, State = "DesignWriteStarted",
                     Snapshot = JsonSerializer.Serialize(snapshot), ApprovedPlan = approved, UpdatedAt = DatabaseTime(clock) };
                 db.FeatureDeliveryPlans.Add(row);
@@ -69,7 +72,7 @@ internal static partial class ProjectChatEndpoints
             if (result is not { Status: "Confirmed", FrameId: { } confirmed })
                 return Conflict($"Penpot creation was not confirmed ({result.Status}). Keep the same destination and retry to check for the existing frame. Prism will not create a second frame for this operation.");
             var saved = ReadWizardSnapshot(row);
-            row.Snapshot = JsonSerializer.Serialize(saved with { PenpotAttempt = saved.PenpotAttempt! with { FrameId = confirmed } });
+            row.Snapshot = JsonSerializer.Serialize(saved with { PenpotAttempt = saved.PenpotAttempt! with { FrameId = confirmed, ConfirmedLayout = result.Layout } });
             using var saveDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             await SaveWizardStage(db, row, "DesignConfirmed", clock, saveDeadline.Token);
             return Results.Ok(new PenpotCreated(row.Id, target.FrameUrl(confirmed), confirmed));
@@ -91,8 +94,10 @@ internal static partial class ProjectChatEndpoints
         _ => Results.Problem(statusCode: 503, title: $"Penpot MCP could not verify the selected session ({status}). Start the local MCP server and connect the plugin in the destination tab."),
     };
 
-    internal sealed record PenpotCreateInput(Guid RequestId, bool Approved, FeatureSpecification? Brief, CanvasLayout? Layout, string? TargetUrl, Guid? SelectionId = null);
+    internal sealed record PenpotCreateInput(Guid RequestId, bool Approved, FeatureSpecification? Brief, CanvasLayout? Layout, string? TargetUrl,
+        Guid? SelectionId = null, Guid? FeatureId = null, DateTimeOffset? ExpectedRevision = null);
     internal sealed record PenpotCreated(Guid DesignOperationId, string Url, Guid FrameId);
-    internal sealed record PenpotAttempt(Guid Actor, string TargetUrl, CanvasLayout Layout, Guid? FrameId = null, Guid? SavedFeatureId = null, bool Direct = false);
+    internal sealed record PenpotAttempt(Guid Actor, string TargetUrl, CanvasLayout Layout, Guid? FrameId = null, Guid? SavedFeatureId = null,
+        bool Direct = false, Guid? RevisionFeatureId = null, DateTimeOffset? RevisionAt = null, CanvasLayout? ConfirmedLayout = null);
     internal sealed record ReviewedPenpotContext(string Url, CanvasLayout Layout, DateTimeOffset ObservedAt, long? Revision = null);
 }

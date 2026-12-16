@@ -78,7 +78,7 @@ internal static partial class ProjectChatEndpoints
     /// <summary>Records one exchange. AI sends require explicit approval for this message and support replay of completed results.</summary>
     private static Task<IResult> SaveTurn(Guid projectId, Guid sessionId, PostTurn input, HttpContext context, DevPrismDbContext db, IConfiguration configuration,
         IbmProfiles profiles, OpenCodeModelProbe probe, TimeProvider clock, GitHubRepoReader repos, DotNetReactBootstrap runner,
-        GitHubAuthorization github, ILoggerFactory logs, CancellationToken ct) =>
+        GitHubAuthorization github, GrafanaLocalSession grafana, ILoggerFactory logs, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
             if (!await VisibleSessions(db, projectId, context.CanManageProject()).AnyAsync(row => row.Id == sessionId, ct)) return Results.NotFound();
@@ -87,6 +87,23 @@ internal static partial class ProjectChatEndpoints
             if (text is not { Length: > 0 and <= 2200 } || text.Contains('\0')) return Invalid("text", "Enter a message of at most 2200 characters.");
             if (input.Intent is PlanIntent or IbmDraftIntent or "draft-feature") return UseFeatureWizard(projectId);
             if (input.Sources is not null) return Invalid("sources", "Folosește modul de verificare; sursele se aleg doar din proiectul curent.");
+            if (input.Intent == "grafana-errors")
+            {
+                if (!MonitoringDemo.Enabled(configuration, projectId)) return Results.NotFound();
+                if (input.AllowIbm == true || input.VerifySources || input.FocusFeatureId.HasValue)
+                    return Invalid("intent", "Citirea erorilor Grafana este o verificare locală la nivel de proiect.");
+                IbmProfiles.ProbeCredential? localCredential = null;
+                profiles.Find(IbmProfiles.CodingAgents)?.PrepareTest(out localCredential);
+                if (Sensitive(text, localCredential?.ApiKey) || (grafana.Token is { } token && text.Contains(token, StringComparison.Ordinal)))
+                    return DraftProblem(TestState.SensitiveInput);
+                if (await Replay(projectId, sessionId, input, text, db, ct) is { } prior) return prior;
+                var monitoringCount = await VisibleSessions(db, projectId, context.CanManageProject()).Where(row => row.Id == sessionId)
+                    .Select(row => (int?)row.TurnCount).SingleOrDefaultAsync(ct);
+                if (monitoringCount is null) return Results.NotFound();
+                if (monitoringCount >= MaxTurns) return SessionFull();
+                var observation = await MonitoringEndpoints.Observe(projectId, grafana, clock, ct);
+                return await PersistTurn(projectId, sessionId, input, text, db, clock, MonitoringReply(observation), ct, monitoringCount.Value);
+            }
             if (input.VerifySources && input.Intent is not (ConversationIntent or "feature-facts")) return Invalid("verifySources", "Verificarea este disponibilă numai în conversație.");
             if (input.Intent is ConversationIntent or "feature-facts")
             {

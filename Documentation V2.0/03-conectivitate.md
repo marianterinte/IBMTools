@@ -9,6 +9,7 @@
 | **Figma Remote MCP** | Profil pentru `https://mcp.figma.com/mcp`. **Check source** folosește linkul unui frame cu `node-id`; în tabul **Design** al unui feature cu frame atașat din wizard, citirea structurii și încărcarea imaginii sunt operații distincte. | Descoperirea tool-urilor nu confirmă accesul la frame. Nu scrie pe canvas și nu folosește REST automat dacă MCP eșuează. |
 | **Figma REST (PAT)** | Citire manuală a unui node dintr-un link salvat, prin API-ul REST; cale separată de OAuth/MCP. | O citire REST nu verifică Remote MCP. Un link fără node nu verifică un frame. |
 | **Figma Desktop** | Verifică serverul MCP pe `http://127.0.0.1:3845/mcp` și disponibilitatea tool-ului de design. | Nu invocă tool-ul, nu citește un frame și nu creează o sesiune provider. |
+| **Grafana MCP** | Managerul configurează un Service Account Token pentru [Grafana local](11-grafana-local.md). O căutare de dashboarduri prin MCP verifică accesul. | Nu importă dashboarduri, nu modifică resurse și nu execută interogări către surse. |
 | **Penpot local** | PAT comun pe PC, validat prin API-ul Penpot de pe portul `9001`. Proiectul salvează linkuri și poate verifica numele, revizia și statisticile fișierului. Pentru canvas există un [pilot MCP separat](10-design-feature-mcp-propunere.md). | Conectarea prin PAT nu confirmă sesiunea MCP sau permisiunea de scriere. O citire API parțială poate confirma metadatele fără statistici complete. |
 
 ## Configurează și verifică

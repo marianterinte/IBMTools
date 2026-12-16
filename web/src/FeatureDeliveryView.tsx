@@ -6,9 +6,11 @@ import { Badge, CreateDialog, Icon } from './WorkspaceUi'
 import { FeatureCodeReview, type TestedChange } from './FeatureCodeReview'
 import { FeatureBoardStatus, FeatureIssue, FeaturePull } from './FeatureSourceDetails'
 import { FeatureActivity } from './FeatureActivity'
+import { FeatureBranchPreview } from './FeatureBranchPreview'
 import { MergedFeaturePreview } from './AppPreview'
 import { appPreviewKey } from './appPreviewApi'
 import { useTrackerSettings } from './projectTrackerApi'
+import { useWorkspaceSession } from './workspaceSessionContext'
 import { deliveryCheckProfiles, deliveryPost, featureDeliveryRequest, implementationStages, publicationStages, useLivePull, type Delivery } from './featureDeliveryApi'
 
 const status: Record<string, string> = {
@@ -85,6 +87,7 @@ function CriteriaCoverage({ delivery, head }: { delivery: Delivery; head?: strin
 
 /** Keeps the reviewed diff and exact publication target together on the feature. */
 export function FeatureDeliveryView({ projectId, featureId, delivery, canManage }: { projectId: string; featureId: string; delivery: Delivery; canManage: boolean }) {
+  const account = useWorkspaceSession()
   const [confirmBoard, setConfirmBoard] = useState<{ column: 'In Review' | 'Done'; url: string }>()
   const [codeReview, setCodeReview] = useState<TestedChange & { mode: 'publish' | 'inspect' }>()
   const [integration, setIntegration] = useState<ReturnType<typeof mergeTarget>>(null)
@@ -243,6 +246,8 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
       <button type="button" className="button button-primary" aria-haspopup="dialog" disabled={active || review.isPending || merge.isPending || Boolean(mergeBlocked)}
         onClick={() => openIntegration(target)}>Review and merge <Icon name="arrow" /></button>
     </div> : null}
+    {canManage && account?.account.canManageWorkstation && pull && tested && !integration ? <FeatureBranchPreview projectId={projectId}
+      featureId={featureId} number={pull.number} head={tested.head} canStart={!active && !merged && remotePull?.state === 'open' && remotePull.head === tested.head} /> : null}
     <div className="delivery-artifacts">
       <article className="delivery-artifact"><strong>Code</strong><p>{evidence?.run.branch ? <code>{evidence.run.branch}</code> : 'Branch not created yet'}</p>
         {evidence?.run.commit ? <p>Tested SHA: <code>{evidence.run.commit.slice(0, 12)}</code></p> : null}
@@ -324,7 +329,9 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
          {evidence?.review?.head === integration.head ? <details><summary>Prism review notes</summary><p className="record-text">{evidence.review.notes}</p></details> : null}</>}>
       {integrationChanged ? <p className="notice error" role="alert">The delivery changed. Close this dialog and review the current pull request.</p> : null}
       {!integrationChanged && mergeBlocked ? <p className="notice" role="status">{mergeBlocked}</p> : null}
-      {merge.error ? <p className="notice error" role="alert">{merge.error.message}</p> : null}
+       {!integrationChanged && canManage && account?.account.canManageWorkstation ? <FeatureBranchPreview projectId={projectId}
+         featureId={featureId} number={integration.number} head={integration.head} canStart={!active && !merge.isPending && remotePull?.state === 'open' && remotePull.head === integration.head} /> : null}
+       {merge.error ? <p className="notice error" role="alert">{merge.error.message}</p> : null}
     </FeatureCodeReview> : null}
     {canManage && (delivery.state === 'NeedsNewPlan' || failedRun?.status === 'ContextChanged') && !publication?.branchUrl && !pull
       ? <p><Link className="text-link" to={`/projects/${projectId}/features/new?brief=${featureId}`}>Review a fresh plan for this feature</Link></p> : null}

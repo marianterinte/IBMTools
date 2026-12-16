@@ -66,6 +66,9 @@
 .delivery-diff { margin: 10px 0; padding: 12px; max-height: 420px; overflow: auto; background: var(--surface-low); border: 1px solid var(--line); border-radius: 8px; }
 .feature-review-dialog { inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; color: var(--text); background: var(--bg); overflow: hidden; }
 .feature-review-dialog::backdrop { background: var(--bg); }
+.penpot-preview-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.penpot-preview-dialog .feature-review-header { flex-wrap: wrap; }
+.penpot-preview-canvas { min-height: 0; padding: clamp(8px, 3vw, 36px); overflow: hidden; }
 .feature-review-frame { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
 .feature-review-header, .feature-review-footer { display: flex; align-items: center; justify-content: space-between; padding: clamp(10px, 1.55vw, 20px) var(--delivery-gap); gap: 12px; }
 .feature-review-header { border-bottom: 1px solid var(--line); background: var(--surface-low); }

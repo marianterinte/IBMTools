@@ -51,6 +51,7 @@ internal static partial class ProjectChatEndpoints
         project.MapPost("/features/{featureId:guid}/delivery/reconcile", ReconcileWizardDelivery).Produces<WizardDelivery>().Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapPost("/features/{featureId:guid}/delivery/merge", MergeWizardDelivery).Produces<WizardDelivery>()
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        MapFeatureBranchPreview(project);
     }
 
     /// <summary>Explains the saved prerequisites without contacting GitHub, IBM, or Figma.</summary>
@@ -329,8 +330,21 @@ internal static partial class ProjectChatEndpoints
         if (row is null) return Results.NotFound();
         var target = ReadWizardSnapshot(row);
         if (target.BriefDesign is { } link && TryBriefDesign(link.Provider, link.ScopeKey, out var design))
+        {
+            CanvasLayout? layout = null;
+            if (link is { Direct: false, OperationId: Guid operation, FrameId: Guid frameId })
+            {
+                var receipt = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId
+                    && item.Id == operation && item.State == "DesignConfirmed", ct);
+                if (receipt is not null && ReadWizardSnapshot(receipt).PenpotAttempt is { } attempt
+                    && attempt.FrameId == frameId && attempt.SavedFeatureId == featureId
+                    && (attempt.ConfirmedLayout ?? attempt.Layout) is { } savedLayout && ValidCanvas(savedLayout)) layout = savedLayout;
+            }
             return Results.Ok(new WizardDesign(link.FrameId is null ? "LinkOnly" : "FrameLinked",
-                link.FrameId is Guid frame ? design.SourceUrl + $"&board-id={frame:D}" : design.SourceUrl, null, Provider: design.Provider));
+                link.FrameId is Guid frame ? design.SourceUrl + $"&board-id={frame:D}" : design.SourceUrl, null, Provider: design.Provider,
+                Layout: layout, CanRecreate: row.State == "BriefSaved" && row.Publication is null && target.ManualBrief
+                    && link.FrameId is not null && link.OperationId is not null));
+        }
         return target.DesignId is { } id && await LoadWizardFrame(projectId, id, db, ct) is { } source
             ? Results.Ok(new WizardDesign("NotChecked", source.SourceUrl, null)) : Results.NotFound();
     });
@@ -703,6 +717,6 @@ internal static partial class ProjectChatEndpoints
         Guid? FeatureId = null, string? CheckProfile = null, bool ManualBrief = false, bool HasPenpotFrame = false,
         CriterionEvidence[]? CriteriaCoverage = null);
     internal sealed record WizardDesign(string Status, string Url, DateTimeOffset? ObservedAt, string[]? Layers = null, byte[]? Png = null,
-        long? RetryAfterSeconds = null, string Provider = SourceSelection.Figma);
+        long? RetryAfterSeconds = null, string Provider = SourceSelection.Figma, CanvasLayout? Layout = null, bool CanRecreate = false);
     internal sealed record WizardBoardObservation(string Status, string Url, DateTimeOffset ObservedAt, string? Column = null);
 }

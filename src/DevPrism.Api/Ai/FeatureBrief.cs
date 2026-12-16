@@ -77,8 +77,29 @@ internal static partial class ProjectChatEndpoints
                 && savedBrief.BriefDesign == link && SameApproval(prior.ApprovedPlan, approved)
                 ? Results.Ok(new WizardAccepted(existing)) : Conflict("This save request already belongs to a different brief.");
         // A browser can lose its save request ID on reload. The confirmed canvas operation still points to exactly one feature.
-        if (designSnapshot?.PenpotAttempt?.SavedFeatureId is Guid savedFeature)
-            return Results.Ok(new WizardAccepted(savedFeature));
+        if (designSnapshot?.PenpotAttempt is { SavedFeatureId: Guid savedFeature } completed)
+            return completed.RevisionFeatureId == input.FeatureId && completed.RevisionAt == input.ExpectedRevision
+                ? Results.Ok(new WizardAccepted(savedFeature)) : Conflict("This frame already belongs to another feature.");
+        if (input.FeatureId is Guid revisionFeature)
+        {
+            if (designReceipt is null || designSnapshot?.PenpotAttempt is not { } revision
+                || revision.RevisionFeatureId != revisionFeature || revision.RevisionAt != input.ExpectedRevision)
+                return Conflict("Create a new Penpot frame for this exact feature revision before saving.");
+            var current = await EditableDesignBrief(projectId, revisionFeature, input.ExpectedRevision, db, ct);
+            if (current is null) return Conflict("The brief changed or delivery has begun. Open the current feature before revising it.");
+            var featureEntry = db.Entry(await db.Features.SingleAsync(item => item.ProjectId == projectId && item.Id == revisionFeature, ct));
+            featureEntry.Property(item => item.Name).CurrentValue = title;
+            featureEntry.Property(item => item.Description).CurrentValue = description;
+            featureEntry.Entity.Version++;
+            current.ApprovedPlan = approved;
+            current.Snapshot = JsonSerializer.Serialize(ReadWizardSnapshot(current) with { Request = description, Proposal = proposal, BriefDesign = link });
+            current.UpdatedAt = DatabaseTime(clock);
+            designReceipt.Snapshot = JsonSerializer.Serialize(designSnapshot with { PenpotAttempt = revision with { SavedFeatureId = revisionFeature } });
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            return Results.Ok(new WizardAccepted(revisionFeature));
+        }
+        if (designSnapshot?.PenpotAttempt?.RevisionFeatureId is not null) return Conflict("This frame was reviewed for an existing feature.");
         var slug = FeatureKey(title);
         slug = (slug.Length == 0 ? "feature" : slug[..Math.Min(slug.Length, 40)].TrimEnd('-')) + "-" + input.RequestId.ToString("N");
         if (FeatureEndpoints.Validate(projectId, new(slug, title, description), clock, out var feature) is { } error) return error;
@@ -208,8 +229,19 @@ internal static partial class ProjectChatEndpoints
     private static async Task<bool> LockBriefProject(Guid projectId, DevPrismDbContext db, CancellationToken ct) =>
         await db.Database.SqlQuery<Guid>($"SELECT id FROM projects WHERE id = {projectId} FOR UPDATE").ToArrayAsync(ct) is [_];
 
+    /// <summary>Allows replacement only while the original brief has no GitHub issue or approved implementation.</summary>
+    private static async Task<FeatureDeliveryPlanRecord?> EditableDesignBrief(Guid projectId, Guid featureId, DateTimeOffset? expected,
+        DevPrismDbContext db, CancellationToken ct)
+    {
+        var row = await db.FeatureDeliveryPlans.SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
+        return row is { State: "BriefSaved", Publication: null } && row.UpdatedAt == expected
+            && ReadWizardSnapshot(row) is { ManualBrief: true, BriefDesign: { Provider: SourceSelection.Penpot, FrameId: not null, OperationId: not null } }
+            ? row : null;
+    }
+
     internal sealed record FeatureBriefInput(Guid RequestId, string? Title, string? Description, string?[]? Criteria,
-        Guid? DesignSelectionId = null, string? DesignProvider = null, string? DesignUrl = null, Guid? DesignOperationId = null);
+        Guid? DesignSelectionId = null, string? DesignProvider = null, string? DesignUrl = null, Guid? DesignOperationId = null,
+        Guid? FeatureId = null, DateTimeOffset? ExpectedRevision = null);
     // Keep the route flag on any frame from the short-lived API pilot; those links are still valid references.
     internal sealed record BriefDesignReference(string Provider, string ScopeKey, Guid? FrameId = null, Guid? OperationId = null, bool Direct = false);
     internal sealed record BriefPublicationReview(string? Reason, BriefApproval? Approval = null);

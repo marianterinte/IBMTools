@@ -11,6 +11,9 @@ import { PenpotLocalPanel } from './PenpotLocalPanel'
 import { penpotCardStatus, usePenpotStatus } from './penpotLocalApi'
 import { Badge, Icon, type ProjectOption } from './WorkspaceUi'
 import { credentialInputType } from './credentialInput'
+import { GrafanaLocalPanel } from './GrafanaLocalPanel'
+import { grafanaCardStatus, useGrafanaStatus } from './grafanaLocalApi'
+import { useWorkspaceSession } from './workspaceSessionContext'
 
 import { desktopCheckKey, figmaFrameEvidenceKey, isMcpConnected, mcpRequest as read, profilesPath as base, useFigmaDesktopCheckState,
   useFigmaFrameEvidence, useMcpProfiles, type DesktopObservation, type McpProfile as Profile, type McpProvider } from './mcpConnectionStatus'
@@ -65,6 +68,7 @@ const providerCards = [
   { id: 'Figma', title: 'Figma', description: 'Design · Remote and desktop' },
   { id: 'GitHubProjects', title: 'GitHub Projects', description: 'Boards · GitHub' },
   { id: 'PenpotLocal', title: 'Penpot', description: 'Design · API local' },
+  { id: 'GrafanaLocal', title: 'Grafana MCP', description: 'Dashboards · Local' },
 ] as const satisfies ReadonlyArray<{ id: McpCardId; title: string; description: string }>
 
 type CardStatus = { label: string; tone: 'good' | 'neutral' | 'warning' }
@@ -108,6 +112,8 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
   const figmaRest = useFigmaRestToken()
   const github = useGitHubStatus()
   const penpot = usePenpotStatus()
+  const grafana = useGrafanaStatus()
+  const workstationManager = useWorkspaceSession()?.account.canManageWorkstation === true
   const id = useId()
   const [params] = useSearchParams()
   const callbackKey = params.get('mcpAuth') ?? ''
@@ -117,7 +123,7 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
   const provider = params.get('provider')
   const [expanded, setExpanded] = useState<McpCardId | null>(() => githubCallback || provider === 'github'
     ? 'GitHubProjects' : callback || provider === 'figma' || provider === 'figma-rest' || provider === 'figma-mcp' || provider === 'figma-desktop' ? 'Figma'
-      : provider === 'azure' ? 'AzureDevOpsBoards' : provider === 'penpot' ? 'PenpotLocal' : null)
+      : provider === 'azure' ? 'AzureDevOpsBoards' : provider === 'penpot' ? 'PenpotLocal' : provider === 'grafana' ? 'GrafanaLocal' : null)
   const [figmaTab, setFigmaTab] = useState<FigmaTab>(provider === 'figma-desktop' ? 'desktop' : 'remote')
   const figmaTabButtons = useRef<Partial<Record<FigmaTab, HTMLButtonElement>>>({})
   const [figmaMethod, setFigmaMethod] = useState<'pat' | 'mcp'>(() => callback || provider === 'figma-mcp' ? 'mcp' : 'pat')
@@ -147,12 +153,13 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
     : figmaRest.isError || figmaRest.data?.unreadable ? { label: 'Token storage unavailable', tone: 'warning' }
       : !figmaRest.data?.configured ? { label: 'PAT required', tone: 'warning' }
         : figmaVerified ? { label: 'Connected', tone: 'good' } : { label: 'Token saved', tone: 'neutral' }
-  const cards = providerCards.map((card) => {
+  const cards = providerCards.filter(card => card.id !== 'GrafanaLocal' || workstationManager).map((card) => {
     const profile = profiles.data?.find((entry) => entry.provider === card.id)
     const mcpStatus = remoteCardStatus(profiles.isError ? undefined : profile, profiles.isPending)
     const status: CardStatus = card.id === 'GitHubProjects' ? githubCardStatus(github)
       : card.id === 'PenpotLocal' ? penpotCardStatus(penpot)
-        : card.id !== 'Figma' ? mcpStatus
+        : card.id === 'GrafanaLocal' ? grafanaCardStatus(grafana)
+          : card.id !== 'Figma' ? mcpStatus
         : figmaTab === 'desktop' ? desktopCardStatus(desktop) : figmaMethod === 'pat' ? figmaPatStatus : mcpStatus
     return { ...card, profile, status, detailId: `${id}-${card.id}` }
   })
@@ -186,6 +193,7 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
           projects={projects} projectsLoading={projectsLoading} expanded={expanded === card.id} />
         : card.id === 'PenpotLocal' ? <PenpotLocalPanel status={penpot} projectId={projectId}
           projects={projects} projectsLoading={projectsLoading} expanded={expanded === card.id} />
+        : card.id === 'GrafanaLocal' ? expanded === card.id ? <GrafanaLocalPanel status={grafana} /> : null
         : card.id === 'Figma' ? <>
           <div className="provider-tabs" role="tablist" aria-label="Figma connection type">
             {figmaTabs.map((tab) => <button key={tab} ref={(button) => { if (button) figmaTabButtons.current[tab] = button }}
