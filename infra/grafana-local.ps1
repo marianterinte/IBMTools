@@ -190,7 +190,7 @@ providers:
         if ($changed) { Invoke-Podman @('restart', $grafana) | Out-Null }
     if (Test-OwnedResource 'container' $mcp) {
         $current = Invoke-Podman @('inspect', '--format', '{{json .Config.Labels}}', $mcp) | ConvertFrom-Json
-        if ($current.'devprism.monitoring' -ne $project -or $current.'devprism.monitoring-config' -ne '1') {
+        if ($current.'devprism.monitoring' -ne $project -or $current.'devprism.monitoring-config' -ne '2') {
             Invoke-Podman @('rm', '--force', $mcp) | Out-Null
         }
     }
@@ -201,11 +201,11 @@ if (Test-OwnedResource 'container' $mcp) {
     $toolOptions = @('--enabled-tools', 'search,dashboard', '--disable-query')
     $labels = @()
     if ($monitoring) {
-        $labels = @('--label', "devprism.monitoring=$project", '--label', 'devprism.monitoring-config=1')
-        # Keep read-only tools; enforce the exact project at the MCP server too.
+        $labels = @('--label', "devprism.monitoring=$project", '--label', 'devprism.monitoring-config=2')
+        # LogQL raw strings avoid Windows native argument handling of embedded double quotes.
         $toolOptions = @('--enabled-tools', 'search,dashboard,loki', '--disable-api', '--max-loki-log-limit', '10',
             '--loki-guardrail-max-range', '1h', '--loki-guardrail-mode', 'enforce', '--loki-guardrail-max-bytes', '5242880',
-            '--loki-enforced-matchers', ('project=\"'+$project+'\",app=\"dishrating\"'))
+            '--loki-enforced-matchers', ('project=`'+$project+'`,app=`dishrating`'))
     }
     Invoke-Podman (@('run', '--detach', '--pull=never', '--http-proxy=false', '--label', $label, '--name', $mcp) + $labels + @(
         '--network', $prefix, '--publish', '127.0.0.1:8000:8000', '--env', 'GRAFANA_URL=http://grafana:3000', $mcpImage,

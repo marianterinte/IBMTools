@@ -2,7 +2,7 @@
 
 Comenzile se rulează în PowerShell din rădăcina repo-ului `IBMTools`. Versiunile fixate sunt **.NET SDK 10.0.404**, **Node.js 24.22.3** și **dotnet-ef 10.0.15**. Pentru workspace-ul de bază ai nevoie de PostgreSQL și de certificatul HTTPS local; Git, Podman și conturile externe sunt necesare doar pentru fluxurile care le folosesc.
 
-Pentru pornirea zilnică a demo-ului cu **Prism, Penpot și DishRating**, urmează [runbook-ul demo local](08-demo-local.md).
+Pentru pornirea zilnică a demo-ului cu **Prism (BE + FE), Penpot, Grafana și DishRating**, urmează [runbook-ul demo local](08-demo-local.md), care include verificarea Figma Desktop când este cerută.
 
 ## 1. Construiește pachetul
 
@@ -18,7 +18,7 @@ dotnet build DevPrism.slnx -c Release --no-restore
 dotnet publish src/DevPrism.Api/DevPrism.Api.csproj -c Release --no-restore -o .local/publish
 ```
 
-`npm run build` verifică TypeScript și generează `web/dist`. `dotnet publish` copiază aceste fișiere în `wwwroot`; nu rulează el buildul frontend.
+`npm run build` verifică TypeScript și generează `web/dist`. `dotnet publish` copiază aceste fișiere în `wwwroot`; nu rulează el buildul frontend. Verifică `dotnet --version` și `node --version` dacă PATH-ul poate conține versiuni mai vechi. Poți folosi executabilele portabile în sesiunea curentă fără să schimbi versiunile fixate în repo. Nu dezactiva verificarea TLS pentru descărcarea dependențelor.
 
 ## 2. Configurează baza și schema
 
@@ -35,7 +35,9 @@ dotnet tool restore
 dotnet tool run dotnet-ef database update --project src/DevPrism.Infrastructure --startup-project src/DevPrism.Api
 ```
 
-**Upgrade la pornire, opțional:** pentru o bază dedicată deja inițializată cu EF, configurează `Database__ApplyMigrationsOnStartup=true` și setează `Database__ExpectedHost`, `Database__ExpectedPort` și `Database__ExpectedName` la valorile exacte ale țintei aprobate. Serverul verifică ținta, ownerul neprivilegiat și istoricul EF sub lock; aplică doar migrările aditive acceptate, înainte de HTTPS și workeri. Dacă verificarea sau upgrade-ul eșuează, pornirea se oprește. Nu inițializează o bază nouă și nu face reset, downgrade sau migrări distructive. Fă backup înainte de upgrade și nu rula simultan migrările manuale.
+**Upgrade la pornire, opțional:** pentru o bază dedicată deja inițializată cu EF, configurează `Database__ApplyMigrationsOnStartup=true` și setează `Database__ExpectedHost`, `Database__ExpectedPort` și `Database__ExpectedName` la valorile exacte ale țintei aprobate. Serverul verifică ținta, ownerul neprivilegiat și istoricul EF sub lock; aplică doar migrările aditive acceptate, înainte de HTTPS și workeri. Dacă verificarea sau upgrade-ul eșuează, pornirea se oprește. Nu inițializează o bază nouă și nu face reset, downgrade sau migrări distructive. Fă backup înainte de upgrade și nu rula simultan migrările manuale. Pentru un backup cu `pg_dump`, folosește un client cu versiunea majoră cel puțin egală cu cea a serverului (verifică versiunea instanței Neon, nu o deduce din Compose), păstrează verificarea certificatului și validează arhiva cu `pg_restore --list`.
+
+Buildurile care includ **Code** și recuperarea candidatului de livrare necesită migrarea [`20261216081310_ProjectCodeAndCandidates`](../src/DevPrism.Infrastructure/Persistence/Migrations/20261216081310_ProjectCodeAndCandidates.cs), care adaugă trei coloane nullable. Fără aplicare, procesul poate asculta pe HTTPS, dar readiness rămâne `migrationRequired`.
 
 ## 3. Pornește și verifică
 
@@ -46,7 +48,7 @@ Push-Location .local/publish
 try { dotnet DevPrism.Api.dll } finally { Pop-Location }
 ```
 
-Din alt terminal, `Invoke-RestMethod 'https://localhost:5081/api/v1/health'` ar trebui să returneze `database: ready`. Deschide [https://localhost:5081](https://localhost:5081). Opțional, în `web`, `npm.cmd run dev` deschide Vite la `http://127.0.0.1:5173`; acesta proxiază doar readiness. Pe Windows, `NODE_USE_SYSTEM_CA=1` permite Node să folosească certificatul de dezvoltare de încredere. Pentru workspace complet folosește pachetul HTTPS.
+Din alt terminal, `Invoke-RestMethod 'https://localhost:5081/api/v1/health'` ar trebui să returneze `database: ready`. Deschide [https://localhost:5081](https://localhost:5081). Pentru o probă CLI a paginii React, folosește `Invoke-WebRequest 'https://localhost:5081/' -Headers @{ Accept = 'text/html' }`; fără `Accept: text/html`, ruta SPA poate răspunde `404` chiar dacă API-ul este sănătos. Opțional, în `web`, `npm.cmd run dev` deschide Vite la `http://127.0.0.1:5173`; acesta proxiază doar readiness. Pe Windows, `NODE_USE_SYSTEM_CA=1` permite Node să folosească certificatul de dezvoltare de încredere. Pentru workspace complet folosește pachetul HTTPS.
 
 | Rezultat | Ce verifici |
 |---|---|

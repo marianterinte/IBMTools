@@ -4,7 +4,7 @@ Prism este un workspace web local, centrat pe feature-uri: registru și decizii 
 
 - [Documentation V2.0 — comportamentul actual](Documentation%20V2.0/README.md)
 - [Pornire și operare pe Windows](Documentation%20V2.0/05-pornire-si-operare.md) — build, PostgreSQL, migrări și adresa `https://localhost:5081`
-- [Demo local complet](Documentation%20V2.0/08-demo-local.md) — Prism, Penpot și preview-ul DishRating
+- [Demo local complet](Documentation%20V2.0/08-demo-local.md) — Prism BE + FE, Penpot, Figma Desktop, Grafana/Loki și preview-ul DishRating
 - [Demo de echipă](Documentation%20V2.0/09-demo-echipa.md) — seed, comentarii, verificare de reguli și dovezi de integrare
 - [Wizard, Delivery și App preview](Documentation%20V2.0/04-design-si-livrare.md) · [Design feature și Penpot MCP](Documentation%20V2.0/10-design-feature-mcp-propunere.md)
 - [Resetul demo-ului DishRating](Documentation%20V2.0/05-pornire-si-operare.md#demo-reset) — curățare Prism și GitHub, cu revenire opțională la starter

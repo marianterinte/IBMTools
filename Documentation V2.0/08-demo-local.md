@@ -1,13 +1,14 @@
-# Pornire manuală — demo local Prism, Penpot, Grafana și DishRating
+# Pornire manuală — demo local Prism, Penpot, Figma, Grafana și DishRating
 
 Rulează comenzile din rădăcina `IBMTools`, în PowerShell 7 (`pwsh`). Pe stația unde PowerShell 7 este portabil, îl poți lansa din Windows PowerShell cu `& .\.tools\powershell-7.7.1\pwsh.exe`. Podman trebuie instalat, iar mașina `podman-machine-default` trebuie să existe deja.
 
 | Serviciu | Cum confirmi că este gata |
 |---|---|
 | PostgreSQL dedicat Prism | Conexiunea configurată este disponibilă, iar Prism raportează `database: ready`. Refolosește baza și credentialul deja configurate pe stație. |
-| Prism | [Workspace HTTPS](https://localhost:5081) · [health](https://localhost:5081/api/v1/health). |
+| Prism (BE + FE) | [Workspace HTTPS](https://localhost:5081) servește frontendul React compilat și API-ul .NET; [health](https://localhost:5081/api/v1/health) trebuie să raporteze `database: ready`. Nu este necesar Vite. |
 | Penpot 2.20.0 | [Editor local](http://127.0.0.1:9001/) și răspuns `200` de la API-ul Penpot, fără token (comanda de mai jos). Primele migrări pot întârzia răspunsul API-ului față de încărcarea paginii. |
-| Penpot MCP | [Manifestul pluginului](http://localhost:4400/manifest.json) răspunde `200`; în **Design feature → Check Penpot destination** apare fișierul și pagina după conectarea pluginului. |
+| Penpot MCP | [Manifestul pluginului](http://localhost:4400/manifest.json) răspunde `200`; separat, **Design feature → Check Penpot destination** confirmă fișierul și pagina doar după conectarea pluginului în editor. |
+| Figma Desktop MCP (când este cerut) | **Connectivity → Global → Figma → Check Desktop connection** confirmă că endpointul local de pe portul `3845` anunță tool-ul `get_design_context`. Nu confirmă accesul la un frame. |
 | Grafana | [Interfață locală](http://127.0.0.1:3000/) · [health](http://127.0.0.1:3000/api/health), cu `database: ok`. |
 | Grafana MCP și Loki | [MCP health](http://127.0.0.1:8000/healthz) și [Loki readiness](http://127.0.0.1:3100/ready) răspund `200`. În **Monitoring → Check recent errors**, o citire reușită poate returna și zero erori. |
 | DishRating | [Preview](http://127.0.0.1:5181/) · [health](http://127.0.0.1:5181/api/health), dacă profilul **App preview** este configurat. |
@@ -29,19 +30,20 @@ Invoke-WebRequest 'http://127.0.0.1:9001/api/rpc/command/get-profile' `
 
 `info` trebuie să întoarcă `true`. La prima pornire, scriptul descarcă imaginile Penpot (frontend, backend, exporter), PostgreSQL 15 și Valkey. La următoarele porniri reutilizează imaginile, containerele și volumele. Numai interfața Penpot se publică pe `127.0.0.1:9001`; baza Penpot este separată de baza Prism. Păstrează fișierul privat `.local/penpot/.env` împreună cu volumele din Podman. Dacă portul e ocupat de altă aplicație, identifică întâi procesul; nu schimba portul Penpot fără să actualizezi integrarea Prism.
 
-**Grafana, Grafana MCP și Loki fac parte din pornirea standard.** Dacă toate cele trei servicii sunt sănătoase, lasă-le pornite. Altfel, pornește stiva cu ID-ul proiectului setat în `Monitoring:ProjectId` (același ca `AppPreview:ProjectId`). Exemplul de mai jos folosește ID-ul proiectului demo DishRating de pe această stație:
+**Grafana, Grafana MCP și Loki fac parte din pornirea standard.** Dacă toate cele trei servicii sunt sănătoase, lasă-le pornite. Altfel, folosește ID-ul proiectului demo din configurația locală (`Monitoring:ProjectId`, același ca `AppPreview:ProjectId`), nu un GUID copiat de pe altă stație:
 
 ```powershell
-.\infra\grafana-local.ps1 -Action Start -MonitoringProjectId c4aa5afa-b8b2-417d-920b-c3d7179c0c72
+$monitoringProjectId = [guid](Read-Host 'ID-ul proiectului demo din configuratia locala')
+.\infra\grafana-local.ps1 -Action Start -MonitoringProjectId $monitoringProjectId
 ```
 
 Pe o stație fără profil Monitoring, pornește Grafana și MCP cu `-Action Start` și verifică-le separat. Consultă [Grafana local și MCP](11-grafana-local.md) pentru configurarea inițială a contului și tokenului. La repornire, Prism refolosește tokenul deja salvat.
 
 ## 2. Pornește Prism
 
-1. Dacă `/api/v1/health` răspunde `ready` și pachetul este cel dorit, refolosește procesul.
-2. Altfel, verifică PostgreSQL și pornește pachetul cu lansatorul privat al stației. Cu PostgreSQL nativ, setează `$env:DOTNET_ENVIRONMENT = 'Production'` și rulează `& .\.local\start-bootstrap-preview.ps1 -Publish '<numele-directorului-din-.local>'`, dacă lansatorul există. La actualizarea pachetului, păstrează setările private de stație, inclusiv `AppPreview`, `Monitoring` și `DemoReset` dacă sunt configurate. Dacă după rebuild nu vezi acțiunile noi, verifică directorul servit de procesul Prism: `Ctrl+F5` nu înlocuiește un pachet vechi. Pentru Neon, folosește lansatorul dedicat al stației, dacă este provisionat. Pentru build și configurare de la zero, vezi [Pornire și operare](05-pornire-si-operare.md#1-construiește-pachetul).
-3. Confirmă `Invoke-RestMethod 'https://localhost:5081/api/v1/health'`. Pe buildul cu autentificare, [provisionează conturile](09-demo-echipa.md#1-provisionarea-conturilor) la prima instalare, apoi intră ca manager și deschide proiectul DishRating.
+1. Dacă `/api/v1/health` răspunde `ready` și pachetul este cel dorit, refolosește procesul. Pentru o revizie nouă, construiește frontendul și publică backendul în același pachet; `Ctrl+F5` nu înlocuiește un build deja servit. Vezi [build, publicare și migrări](05-pornire-si-operare.md).
+2. Verifică baza dedicată definită de profilul stației. Cu PostgreSQL nativ, folosește lansatorul privat existent (de exemplu `& .\.local\start-bootstrap-preview.ps1 -Publish '<numele-directorului-din-.local>'` în mediul `Production`, dacă este provisionat). Pentru Neon, folosește [lansatorul dedicat, dacă există](../Documentation%20V1.0/run-prism-local-windows.md#1-pornește-sau-repornește-pachetul-deja-construit). La actualizarea pachetului, păstrează o copie a pachetului anterior și setările private de stație, inclusiv `Bootstrap`, `AppPreview`, `Monitoring` și `DemoReset`, dacă sunt configurate. Migrarea pentru **Code** și candidații de livrare trebuie aplicată pe baza dedicată înainte ca noul build să fie `ready`.
+3. Confirmă `Invoke-RestMethod 'https://localhost:5081/api/v1/health'` și deschide workspace-ul HTTPS. La prima instalare, [provisionează conturile](09-demo-echipa.md#1-provisionarea-conturilor) după ce schema este la zi. Apoi intră ca Manager și deschide proiectul DishRating.
 
 ## 3. Pornește preview-ul DishRating
 
@@ -57,6 +59,18 @@ Pe o stație fără profil Monitoring, pornește Grafana și MCP cu `-Action Sta
 După un restart obișnuit, verifică starea înainte să generezi alt token. Integrarea folosește API-ul Penpot pentru citire.
 
 Pentru citirea și scrierea pe canvas, pornește separat `./infra/penpot-mcp-local.ps1` și lasă-l în execuție. În fișierul de demo, deschide **Plugins (Ctrl+Alt+P)** și instalează `http://localhost:4400/manifest.json`. La **Penpot MCP Plugin**, alege **Open → Connect MCP Server**. Lasă conectat doar tabul țintă și revino în **Design feature** ca să vezi destinația detectată. Un PAT salvat nu conectează editorul la MCP. [Fluxul Penpot MCP](10-design-feature-mcp-propunere.md) descrie aprobarea scrierii și folosirea frame-ului la implementare.
+
+## 5. Pornește și verifică Figma Desktop — când este cerut
+
+1. Deschide aplicația **Figma Desktop** și un fișier Figma Design la care ai acces. În **Dev Mode**, verifică dacă serverul Desktop MCP este deja activ; dacă nu, activează-l din secțiunea MCP din panoul de inspecție. Lasă editorul deschis.
+2. În Prism, deschide **Connectivity → Global → Figma** și apasă **Check Desktop connection**. `Connected` confirmă descoperirea tool-ului local, fără a-l invoca. O cerere HTTP GET simplă către portul `3845` nu este o probă MCP; verificarea folosește inițializarea și listarea tool-urilor.
+3. Pentru citirea unui frame, verifică separat un link cu `node-id` prin [Figma Remote MCP sau Figma REST](03-conectivitate.md#configurează-și-verifică). Figma Remote MCP este un serviciu găzduit de Figma, nu un proces pornit împreună cu Prism. Nu reconecta conturi, nu genera tokenuri și nu efectua citiri de frame doar pentru a confirma pornirea.
+
+## Verificare locală — 16 decembrie 2026
+
+- **Prism, build `b3502ad`:** build .NET Release, lint și build React cu versiunile fixate. După backup-ul bazei Neon, upgrade-ul la pornire a aplicat două migrări, ultima fiind `20261216081310_ProjectCodeAndCandidates`. `/api/v1/health` a răspuns `200` cu `database: ready`, iar Chrome a afișat formularul de autentificare din frontendul publicat.
+- **Penpot și Figma:** API-ul Penpot și manifestul pluginului MCP au răspuns `200`. Figma Desktop MCP a răspuns la inițializare și la listarea tool-urilor, inclusiv `get_design_context`. Nu au fost testate destinația canvas Penpot, accesul la un frame Figma, Figma Remote MCP sau Figma REST.
+- **Grafana și DishRating:** health pentru Grafana, Grafana MCP și Loki a răspuns `200`. Preview-ul DishRating existent a fost repornit fără rebuild; pagina și `/api/health` au răspuns `200`. Proba nu a declanșat o eroare demo, nu a verificat citirea autentificată a logurilor și nu a modificat designuri sau repo-ul GitHub.
 
 ## Reset între demonstrații
 

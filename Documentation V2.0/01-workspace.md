@@ -4,7 +4,7 @@
 
 1. Deschide Prism la [https://localhost:5081](https://localhost:5081). Când baza este `ready`, autentifică-te cu unul dintre [conturile provisionate](09-demo-echipa.md). Vezi numai proiectele atribuite contului.
 2. În **Projects**, alege un proiect sau creează unul cu **New project** (nume și slug unic). Crearea nu contactează furnizori.
-3. **Features** este ecranul de lucru. **Connectivity/Connections** configurează conturile, profilurile și sursele; **Delivery settings** salvează stack-ul și repo-ul țintă; **App preview** arată runtime-ul demo. **Sync** afișează jurnalul local de încercări, fără să declanșeze o sincronizare. **Ask Prism** folosește proiectul activ, inclusiv când este deschis din Settings.
+3. **Features** este ecranul de lucru. **Code** permite navigarea în repo-ul configurat și administrarea [regulilor de cod](04-design-si-livrare.md#code-repo-și-reguli-de-proiect) de către Manager. **Connectivity/Connections** configurează conturile, profilurile și sursele; **Delivery settings** salvează stack-ul și repo-ul țintă; **App preview** arată runtime-ul demo. **Monitoring** afișează starea și citirile Grafana pentru [proiectul demo configurat](11-grafana-local.md#demo-monitoring--dishrating). **Sync** afișează jurnalul local de încercări, fără să declanșeze o sincronizare. **Ask Prism** folosește proiectul activ, inclusiv când este deschis din Settings.
 
 ## Registru și tracker
 

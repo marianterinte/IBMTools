@@ -27,11 +27,9 @@ Conexiunea de bază este pentru citirea dashboardurilor. Endpointurile Prism pen
 
 ## Demo Monitoring · DishRating
 
-Pornește stiva pentru ID-ul proiectului de preview și setează `Monitoring__ProjectId` la același GUID ca `AppPreview__ProjectId` în procesul Prism (sau `Monitoring:ProjectId` în configurația locală). Scriptul pornește Loki, adaugă sursa și dashboardul local, și limitează interogările Loki MCP la proiectul ales. Continuă să folosească tokenul salvat în Prism.
+Pornește stiva cu ID-ul real al proiectului din [configurația locală](08-demo-local.md#1-pornește-podman-penpot-și-grafana). În procesul Prism, `Monitoring__ProjectId` trebuie să corespundă cu `AppPreview__ProjectId`; poți seta aceleași valori în configurația privată (`Monitoring:ProjectId` și `AppPreview:ProjectId`). Scriptul pornește Loki, adaugă sursa și dashboardul local și limitează interogările Loki MCP la proiectul ales. Prism refolosește tokenul deja salvat dacă există; readiness-ul Grafana/MCP/Loki nu confirmă acel token sau o citire de loguri.
 
-```powershell
-powershell.exe -NoProfile -File .\infra\grafana-local.ps1 -Action Start -MonitoringProjectId c4aa5afa-b8b2-417d-920b-c3d7179c0c72
-```
+Dacă Grafana și Loki răspund dar serverul MCP se oprește cu `invalid --loki-enforced-matchers`, rulează din nou `-Action Start` cu scriptul actualizat și același proiect. Scriptul recreează containerul MCP cu formatul corect al argumentului LogQL, păstrând filtrul pe proiect și volumele Grafana și Loki. Nu elimina filtrul pentru a obține un health verde.
 
 În **App preview**, folosește **Restart from main** pentru aplicarea demonstrației la buildul local. În preview apasă **Trigger demo error**. Vei vedea răspunsul `HTTP 500` și ID-ul evenimentului; restul aplicației rămâne disponibil. În **Monitoring**, deschide dashboardul proiectului sau verifică ultimele erori. **Ask Prism → Verifică erorile Grafana** adaugă în chat rezultatele citite prin MCP și un link **Interogare Grafana Explore** cu LogQL și intervalul exact folosit. Nu este necesar IBM. La prima deschidere a chatului, creează o sesiune dacă nu există.
 

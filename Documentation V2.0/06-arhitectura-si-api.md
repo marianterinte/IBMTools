@@ -20,11 +20,11 @@ ASP.NET Core Minimal API (.NET 10) + fișiere statice SPA
 
 | Tabele | Rol |
 |---|---|
-| `projects`, `connections`, `mcp_profiles`, `project_trackers` | Proiecte și setări de livrare, selecții de surse, profiluri globale/override Figma și Azure, cel mult un tracker activ per proiect. `connections` păstrează selecții și metadate, nu secrete brute. |
+| `projects`, `connections`, `mcp_profiles`, `project_trackers` | Proiecte, setări de livrare, reguli Code și revizia lor, selecții de surse, profiluri globale/override Figma și Azure, cel mult un tracker activ per proiect. `connections` păstrează selecții și metadate, nu secrete brute. |
 | `features`, `feature_board_links` | Registru Feature/User Story cu cheie unică în proiect; identitatea unui card este unică în sursa salvată. Asocierea e o observație, nu o copie a boardului. |
 | `decision_versions` | Conținut versionat, cu cel mult un draft și cel mult o versiune aprobată pentru aceeași cheie pe proiect. Aprobarea actualizează starea versiunii anterioare, nu textul ei. |
 | `project_chat_sessions`, `project_chat_turns`, `chat_plan_receipts` | Transcriptul salvat și compatibilitate cu aprobările istorice. Prezența unui receipt vechi nu reactivează rutele de execuție din chat. |
-| `feature_delivery_plans` | Drafturi și cel mult o livrare asociată per feature; snapshot, plan aprobat, dovezi și confirmări ale publicării (`jsonb`). Briefurile manuale folosesc același tabel; la replanificare rezultatul precedent poate fi păstrat ca `Superseded`. |
+| `feature_delivery_plans` | Drafturi și cel mult o livrare asociată per feature; snapshot, plan aprobat, candidat local pentru retestare, dovezi și confirmări ale publicării (`jsonb`). Candidatul se elimină după salvarea rezultatului verificat. Briefurile manuale folosesc același tabel; la replanificare rezultatul precedent poate fi păstrat ca `Superseded`. |
 | `sync_runs` | Jurnal local și recuperarea încercărilor întrerupte. |
 
 Referințele compuse din schema EF păstrează legăturile în același proiect. Reviziile sunt reverificate înainte de operațiile care depind de o setare, sursă sau aprobare. Vezi [DevPrismDbContext.cs](../src/DevPrism.Infrastructure/Persistence/DevPrismDbContext.cs) și [migrările EF](../src/DevPrism.Infrastructure/Persistence/Migrations).
