@@ -24,9 +24,9 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
     internal Task<Observation> ReadPinnedFiles(string repository, string expectedCommit, string[] paths, CancellationToken ct) =>
         Observe(repository, expectedCommit, null, paths, ct);
 
-    /// <summary>Lists bounded source paths or reads one member of the same verified default branch snapshot.</summary>
-    internal Task<Observation> Browse(string repository, string? commit, string? path, CancellationToken ct) =>
-        Observe(repository, commit, null, path is null ? null : [path], ct, browse: true);
+    /// <summary>Lists paths or reads one file from the verified head of the selected branch.</summary>
+    internal Task<Observation> Browse(string repository, string? branch, string? commit, string? path, CancellationToken ct) =>
+        Observe(repository, commit, null, path is null ? null : [path], ct, branch is null ? "HEAD" : $"refs/heads/{branch}", browse: true);
 
     private const string MainRef = "refs/heads/main";
 
@@ -53,9 +53,50 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
     internal Task<Observation> Investigate(string repository, string topic, bool useMain, CancellationToken ct) =>
         Observe(repository, null, topic, null, ct, useMain ? MainRef : "HEAD", investigate: true);
 
+    /// <summary>Checks for collisions with the new folder or any of its parent paths against the complete reviewed tree.</summary>
+    internal Task<Observation> CheckNewFolder(string repository, string branch, string commit, string path, CancellationToken ct) =>
+        Observe(repository, commit, null, null, ct, $"refs/heads/{branch}", newFolder: path);
+
+    /// <summary>Reads named heads and the symbolic default branch from the fixed GitHub repository.</summary>
+    internal async Task<BranchList> ListBranches(string repository, CancellationToken ct)
+    {
+        if (GitHubRepoRef.Parse(repository) is not { } target) return new("RepositoryRequired", null, []);
+        if (GitPath() is not { } git) return new("GitRequired", null, []);
+        if (!slot.Wait(0, ct)) return new("Busy", null, []);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        var directory = Path.Combine(Path.GetTempPath(), "devprism-refs-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var result = await Run(git, directory, ["ls-remote", "--symref", $"https://github.com/{target}.git", "HEAD", "refs/heads/*"], 128_000, deadline.Token);
+            if (result.Exit != 0) return new(Failure(result), null, []);
+            var lines = result.Output.Split('\n');
+            const string heads = "refs/heads/";
+            var symbolic = lines.Select(line => line.TrimEnd('\r').Split('\t')).FirstOrDefault(parts =>
+                parts is [var reference, "HEAD"] && reference.StartsWith("ref: " + heads, StringComparison.Ordinal));
+            var defaultBranch = symbolic?[0][("ref: " + heads).Length..];
+            if (!ValidBranch(defaultBranch)) defaultBranch = null;
+            var branches = lines.Select(line => line.TrimEnd('\r').Split('\t')).Where(parts =>
+                    parts is [var hash, var reference] && ValidCommit(hash) && reference.StartsWith(heads, StringComparison.Ordinal))
+                .Select(parts => parts[1][heads.Length..]).Where(ValidBranch).Distinct(StringComparer.Ordinal)
+                .OrderBy(name => name == defaultBranch ? 0 : 1).ThenBy(name => name, StringComparer.Ordinal).ToArray();
+            return new(branches.Length == 0 ? "EmptyRepository" : "Ready", defaultBranch, branches.Take(200).ToArray(), result.Limited || branches.Length > 200);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new("TimedOut", null, []); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException or DecoderFallbackException)
+        { return new("Unavailable", null, []); }
+        finally
+        {
+            try { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            slot.Release();
+        }
+    }
+
     /// <summary>Verifies the advertised ref, fetches bounded blobs, and rejects a branch change during the read.</summary>
     private async Task<Observation> Observe(string repository, string? expected, string? topic, string[]? paths, CancellationToken ct,
-        string reference = "HEAD", bool investigate = false, bool browse = false)
+        string reference = "HEAD", bool investigate = false, bool browse = false, string? newFolder = null)
     {
         if (GitHubRepoRef.Parse(repository) is not { } target) return new("RepositoryRequired");
         var git = GitPath();
@@ -71,9 +112,13 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
             Directory.CreateDirectory(directory);
             var advertised = await Run(git, directory, ["ls-remote", remote, reference], 4096, cancel);
             if (advertised.Exit != 0) return new(Failure(advertised));
-            if (advertised.Output.Length == 0) return new(reference == MainRef ? "MainMissing" : "EmptyRepository");
-            var commit = advertised.Output.Split('\t')[0];
-            if (!ValidCommit(commit)) return new("UnverifiedResponse");
+            if (advertised.Limited) return new("UnverifiedResponse");
+            // ls-remote patterns can also match a ref's suffix. Use only the exact reviewed ref.
+            var exact = advertised.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.TrimEnd('\r').Split('\t'))
+                .Where(fields => fields.Length == 2 && fields[1] == reference).ToArray();
+            if (exact.Length == 0) return new(reference == MainRef ? "MainMissing" : reference == "HEAD" ? "EmptyRepository" : "BranchMissing");
+            if (exact.Length != 1 || !ValidCommit(exact[0][0])) return new("UnverifiedResponse");
+            var commit = exact[0][0];
             if (expected is not null && !expected.Equals(commit, StringComparison.OrdinalIgnoreCase)) return new("Changed");
 
             var init = await Run(git, directory, ["init", "--bare", "--quiet", "--template="], 4096, cancel);
@@ -89,21 +134,36 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
             var tree = await Run(git, directory, ["ls-tree", "-rlz", commit], 1_000_000, cancel);
             if (tree.Limited) return new("IncompleteTree", commit);
             if (tree.Exit != 0) return new("UnverifiedResponse");
-            var files = tree.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(ParseEntry).OfType<Entry>().ToArray();
+            var rows = tree.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+            if (newFolder is not null)
+            {
+                var segments = newFolder.Split('/');
+                var parents = Enumerable.Range(1, segments.Length - 1).Select(length => string.Join('/', segments.Take(length)) + "/").ToArray();
+                foreach (var row in rows)
+                {
+                    var separator = row.IndexOf('\t');
+                    if (separator < 0) return new("IncompleteTree", commit);
+                    var existing = row[(separator + 1)..];
+                    if (existing.Equals(newFolder, StringComparison.OrdinalIgnoreCase) || existing.StartsWith(newFolder + "/", StringComparison.OrdinalIgnoreCase)
+                        || newFolder.StartsWith(existing + "/", StringComparison.OrdinalIgnoreCase)
+                        || parents.Any(parent => existing.StartsWith(parent, StringComparison.OrdinalIgnoreCase)
+                            && !existing.StartsWith(parent, StringComparison.Ordinal))) return new("FolderExists", commit);
+                }
+                return new("Ready", commit);
+            }
+            var files = rows.Select(row => ParseEntry(row, browse)).OfType<Entry>().ToArray();
             if (browse)
             {
-                files = files.Where(file => !ExcludedDirectory(file.Path) && (IsSource(file.Path) || IsDocumentation(file.Path) ||
-                    Path.GetExtension(file.Path).ToLowerInvariant() is ".css" or ".html" or ".csproj")).ToArray();
-                const int maxBrowseFiles = 300;
-                if (paths is null) return new("Ready", commit, Files: files.Take(maxBrowseFiles).Select(file => new RepositoryFile(file.Path, file.Size)).ToArray(),
+                const int maxBrowseFiles = 1500;
+                if (paths is null) return new("Ready", commit, Files: files.Take(maxBrowseFiles).Select(file => new RepositoryFile(file.Path, file.Size, CanPreview(file))).ToArray(),
                     Truncated: files.Length > maxBrowseFiles);
-                files = files.Take(maxBrowseFiles).ToArray();
+                files = files.Take(maxBrowseFiles).Where(CanPreview).ToArray();
             }
             if (investigate) return await InspectSnapshot(git, directory, commit, topic!, files, cancel);
             Entry[] selected;
             if (paths is not null)
             {
-                selected = paths.Select(path => files.FirstOrDefault(file => file.Path == path && file.Mode == "100644")).OfType<Entry>().ToArray();
+                selected = paths.Select(path => files.FirstOrDefault(file => file.Path == path && (browse || file.Mode == "100644"))).OfType<Entry>().ToArray();
                 if (selected.Length != paths.Length) return new("FileUnavailable", commit);
             }
             else
@@ -276,15 +336,17 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
           || command.Error.Contains("authentication failed", StringComparison.OrdinalIgnoreCase)
           || command.Error.Contains("403", StringComparison.Ordinal) ? "AccessRequired" : "Unavailable";
 
-    private static Entry? ParseEntry(string line)
+    private static Entry? ParseEntry(string line, bool browse = false)
     {
         var tab = line.IndexOf('\t');
         if (tab < 0) return null;
         var path = line[(tab + 1)..];
         var parts = line[..tab].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (path.Length > 240 || !SafePath().IsMatch(path) || path.Split('/').Any(part => part.Length == 0 || part.StartsWith('.'))
+        if (path.Length > 240 || !SafePath().IsMatch(path) || path.Split('/').Any(part => part.Length == 0
+                || part.StartsWith('.') && (!browse || part is not (".gitkeep" or ".gitignore" or ".gitattributes")))
             || parts is not ["100644" or "100755", "blob", var sha, var size] || !ValidCommit(sha)
-            || !int.TryParse(size, NumberStyles.None, CultureInfo.InvariantCulture, out var count) || count is <= 0 or > MaxFileBytes) return null;
+            || !long.TryParse(size, NumberStyles.None, CultureInfo.InvariantCulture, out var count) || (!browse && count is <= 0 or > MaxFileBytes)
+            || (browse && ExcludedDirectory(path))) return null;
         return new(path, sha, count, parts[0]);
     }
 
@@ -293,7 +355,15 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
 
     private static bool IsSource(string path) => !ExcludedDirectory(path)
         && (Path.GetFileName(path).Equals("README", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(path).Equals("README.md", StringComparison.OrdinalIgnoreCase)
-            || Path.GetExtension(path).ToLowerInvariant() is ".cs" or ".ts" or ".tsx" or ".js" or ".jsx" or ".mjs" or ".cjs" or ".py" or ".java" or ".go");
+             || Path.GetExtension(path).ToLowerInvariant() is ".cs" or ".ts" or ".tsx" or ".js" or ".jsx" or ".mjs" or ".cjs" or ".py" or ".java" or ".go");
+
+    private static bool CanPreview(Entry file) => file.Size <= MaxFileBytes && (IsSource(file.Path) || IsDocumentation(file.Path)
+        || Path.GetFileName(file.Path) is ".gitkeep" or ".gitignore" or ".gitattributes" or "Dockerfile"
+        || Path.GetExtension(file.Path).ToLowerInvariant() is ".css" or ".html" or ".csproj" or ".json" or ".xml" or ".txt" or ".yaml" or ".yml" or ".sql");
+
+    internal static bool ValidBranch(string? name) => name is { Length: > 0 and <= 150 } && BranchName().IsMatch(name)
+        && !name.StartsWith("refs/", StringComparison.Ordinal) && !name.Contains("..", StringComparison.Ordinal) && name.Split('/').All(part => part.Length > 0
+            && !part.StartsWith('.') && !part.EndsWith('.') && !part.EndsWith(".lock", StringComparison.Ordinal));
 
     private static int Score(string path, string[] terms) => terms.Count(term => path.Contains(term, StringComparison.OrdinalIgnoreCase)) * 10
         + (path.StartsWith("README", StringComparison.OrdinalIgnoreCase) ? 2 : 0);
@@ -304,14 +374,17 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
     private static partial Regex Sha();
     [GeneratedRegex(@"\A[A-Za-z0-9_./ -]+\z", RegexOptions.NonBacktracking)]
     private static partial Regex SafePath();
+    [GeneratedRegex(@"\A[A-Za-z0-9_-][A-Za-z0-9_./-]*\z", RegexOptions.NonBacktracking)]
+    private static partial Regex BranchName();
     [GeneratedRegex(@"[\p{L}\p{Nd}]{4,32}", RegexOptions.NonBacktracking)]
     private static partial Regex Words();
 
     private sealed record Command(int Exit, string Output, string Error, bool Limited);
-    private sealed record Entry(string Path, string Sha, int Size, string Mode);
+    private sealed record Entry(string Path, string Sha, long Size, string Mode);
     internal sealed record Excerpt(string Path, string Text);
     internal sealed record RecentCommit(string Sha, string Subject);
-    internal sealed record RepositoryFile(string Path, int Size);
+    internal sealed record RepositoryFile(string Path, long Size, bool Previewable);
+    internal sealed record BranchList(string Status, string? DefaultBranch, string[] Items, bool Truncated = false);
     internal sealed record Observation(string Status, string? Commit = null, Excerpt[]? Excerpts = null,
         RecentCommit[]? RecentCommits = null, int CandidateFiles = 0, RepositoryFile[]? Files = null, bool Truncated = false);
 }

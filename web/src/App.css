@@ -338,11 +338,20 @@ form { min-width: 0; }
 .feature-designer, .feature-design-fields { display: grid; gap: 14px; min-width: 0; }
 .feature-design-fields { border: 0; padding: 0; margin: 0; }
 .code-browser { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 3fr); gap: 16px; }
+.code-toolbar, .code-breadcrumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-block: 12px; }
+.code-toolbar select { max-width: min(100%, 38rem); }
+.code-breadcrumbs { gap: 4px; overflow-wrap: anywhere; }
 .code-files { list-style: none; padding: 0; margin: 0; max-height: 440px; overflow: auto; }
-.code-files .button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
-.code-files button[aria-pressed="true"] { border-color: var(--text); }
+.code-files button, .code-breadcrumbs button { border: 0; background: transparent; color: inherit; cursor: pointer; }
+.code-files button { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 7px 8px; border-radius: 6px; overflow-wrap: anywhere; text-align: left; }
+.code-files button:hover, .code-files button[aria-pressed="true"] { background: var(--surface-low); }
+.code-files svg { width: 16px; height: 16px; flex: none; align-self: center; }
+.code-breadcrumbs button { text-decoration: underline; }
 .code-file-preview { min-width: 0; }
 .code-file-preview h3 { overflow-wrap: anywhere; }
+.code-lines { padding: 12px; max-height: 65vh; overflow: auto; background: var(--surface-low); border: 1px solid var(--line); border-radius: 8px; }
+.code-lines span { display: inline-block; min-width: 100%; }
+.code-lines span::before { content: attr(data-line); display: inline-block; width: 4ch; margin-inline-end: 2ch; text-align: right; opacity: .65; user-select: none; }
 @media (max-width: 760px) { .code-browser { grid-template-columns: minmax(0, 1fr); } }
 .button-generate-spec { background: #2563bb; border-color: #79adff; }
 .button-generate-spec:hover:not(:disabled):not(fieldset:disabled *) { background: #1d53a1; }

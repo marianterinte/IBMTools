@@ -1,4 +1,4 @@
-// Spec: Documentation V2.0/04-design-si-livrare.md. Read-only repository browsing and project coding preferences.
+// Spec: Documentation V2.0/04-design-si-livrare.md. Repository browsing and project coding preferences.
 namespace DevPrism.Api.Projects;
 
 using System.Text.Json;
@@ -8,7 +8,7 @@ using DevPrism.Api.Mcp;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
-internal static class ProjectCode
+internal static partial class ProjectCode
 {
     private static readonly Preset[] Presets =
     [
@@ -24,6 +24,9 @@ internal static class ProjectCode
         code.MapGet("/rules", ReadRules).Produces<RulesView>().Produces(404);
         code.MapPut("/rules", SaveRules).Produces<RulesView>().Produces(404).ProducesValidationProblem().ProducesProblem(409);
         code.MapGet("/repository", Browse).Produces<RepositoryView>().Produces(404).ProducesValidationProblem().ProducesProblem(409);
+        code.MapGet("/repository/branches", ReadBranches).Produces<GitHubRepoReader.BranchList>().Produces(404);
+        code.MapPost("/repository/folders", CreateFolder).WorkstationOnly().Produces<FolderCommit>().Produces(403).Produces(404)
+            .ProducesValidationProblem().ProducesProblem(409).ProducesProblem(503);
     }
 
     private static async Task<IResult> ReadRules(Guid projectId, DevPrismDbContext db, CancellationToken ct) =>
@@ -54,17 +57,30 @@ internal static class ProjectCode
 
     private static IResult StaleRules() => Results.Problem(statusCode: 409, title: "Project settings changed. Reload the rules before saving again.");
 
-    private static async Task<IResult> Browse(Guid projectId, string? commit, string? path, DevPrismDbContext db, GitHubRepoReader reader, CancellationToken ct)
+    private static async Task<IResult> Browse(Guid projectId, string? branch, string? commit, string? path, DevPrismDbContext db,
+        GitHubRepoReader reader, DotNetReactBootstrap runner, CancellationToken ct)
     {
-        if ((commit is not null && !GitHubRepoReader.ValidCommit(commit)) || path?.Length > 240 || (path is not null && commit is null))
+        if ((branch is not null && !GitHubRepoReader.ValidBranch(branch)) || (commit is not null && !GitHubRepoReader.ValidCommit(commit))
+            || path?.Length > 240 || (path is not null && commit is null))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["selection"] = ["Open a file from a verified repository snapshot."] });
         var project = await WorkspaceAccess.Visible(db).AsNoTracking().SingleOrDefaultAsync(row => row.Id == projectId, ct);
         if (project is null) return Results.NotFound();
         if (GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo) return Results.Ok(new RepositoryView(null, new("RepositoryRequired")));
-        var result = await reader.Browse(repo, commit, path, ct);
+        var result = await reader.Browse(repo, branch, commit, path, ct);
         if (!await WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == projectId && row.GitHubRepository == project.GitHubRepository, ct))
             return Results.Problem(statusCode: 409, title: "The configured repository changed. Refresh the repository view.");
-        return Results.Ok(new RepositoryView(repo, result));
+        return Results.Ok(new RepositoryView(repo, result, runner.IsFeatureConfigured(projectId, repo)));
+    }
+
+    /// <summary>Uses the same project-approved repository as the source browser.</summary>
+    private static async Task<IResult> ReadBranches(Guid projectId, DevPrismDbContext db, GitHubRepoReader reader, CancellationToken ct)
+    {
+        var project = await WorkspaceAccess.Visible(db).AsNoTracking().SingleOrDefaultAsync(row => row.Id == projectId, ct);
+        if (project is null) return Results.NotFound();
+        if (GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo) return Results.Ok(new GitHubRepoReader.BranchList("RepositoryRequired", null, []));
+        var result = await reader.ListBranches(repo, ct);
+        return await WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == projectId && row.GitHubRepository == project.GitHubRepository, ct)
+            ? Results.Ok(result) : FolderConflict("The configured repository changed. Refresh the repository view.");
     }
 
     private static RulesView View(ProjectRecord project)
@@ -87,5 +103,5 @@ internal static class ProjectCode
     internal sealed record RulesInput(long Revision, string[]? Presets, string? Instructions);
     internal sealed record Preset(string Id, string Label, string Instruction);
     internal sealed record RulesView(long Revision, string[] Presets, string Instructions, Preset[] Options);
-    internal sealed record RepositoryView(string? Repository, GitHubRepoReader.Observation Snapshot);
+    internal sealed record RepositoryView(string? Repository, GitHubRepoReader.Observation Snapshot, bool FolderWritesConfigured = false);
 }

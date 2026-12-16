@@ -32,6 +32,7 @@ const icons = {
   close: 'm6 6 12 12M18 6 6 18',
   code: 'm8 6-6 6 6 6m8-12 6 6-6 6m-3-16-2 20',
   file: 'M6 3h8l4 4v14H6Zm8 0v5h4M9 13h6m-6 4h6',
+  folder: 'M3 7V5h7l2 2h9v13H3Z',
   branch: 'M6 9v6m0-6a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm0 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm12-9a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm0 0a7 7 0 0 1-7 7H8',
 } as const
 

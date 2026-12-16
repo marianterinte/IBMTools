@@ -1,73 +1,185 @@
 // Spec: Documentation V2.0/04-design-si-livrare.md. Browse verified source and edit project coding rules.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Link } from 'react-router'
-import { Icon, PageIntro } from './WorkspaceUi'
-import { featureDeliveryRequest } from './featureDeliveryApi'
+import { Link, useSearchParams } from 'react-router'
+import { CreateDialog, Icon, PageIntro } from './WorkspaceUi'
+import { deliveryPost, featureDeliveryRequest } from './featureDeliveryApi'
+import { useWorkspaceSession } from './workspaceSessionContext'
 
-type Repository = { repository?: string; snapshot: { status: string; commit?: string; truncated: boolean
-  files?: { path: string; size: number }[]; excerpts?: { path: string; text: string }[] } }
+type Repository = { repository?: string; folderWritesConfigured?: boolean; snapshot: { status: string; commit?: string; truncated: boolean
+  files?: { path: string; size: number; previewable: boolean }[]; excerpts?: { path: string; text: string }[] } }
+type Branches = { status: string; defaultBranch?: string; items: string[]; truncated: boolean }
+type FolderTarget = { repository: string; branch: string; commit: string; parent: string }
+type FolderCommit = { path: string; commit: string; url: string }
 type Rules = { revision: number; presets: string[]; instructions: string
   options: { id: string; label: string; instruction: string }[] }
 
 const messages: Record<string, string> = {
-  RepositoryRequired: 'Configure a GitHub repository in Delivery settings.', Changed: 'The default branch advanced. Refresh to browse the new commit.',
+  RepositoryRequired: 'Configure a GitHub repository in Delivery settings.', Changed: 'The branch advanced. Refresh to browse the new commit.',
+  BranchMissing: 'This branch no longer exists. Refresh the branch list.', EmptyRepository: 'This repository has no commits yet.',
   AccessRequired: 'The configured Git credential cannot read this repository.', Busy: 'Another repository read is running. Try again shortly.',
   ContentHidden: 'This file may contain credentials and cannot be displayed.', FileUnavailable: 'This file is unavailable or is not supported by the text preview.',
 }
 
-/** Offers source browsing and coding preferences without editing the GitHub repository. */
+class RepositoryBusy extends Error {
+  constructor() { super(messages.Busy) }
+}
+
+/** Browsing can overlap an abandoned file read. Retry contention, but never retry a write. */
+async function readRepository<T>(url: string, signal: AbortSignal, statusOf: (value: T) => string) {
+  const value = await featureDeliveryRequest<T>(url, { signal })
+  if (statusOf(value) === 'Busy') throw new RepositoryBusy()
+  return value
+}
+
+const readRetry = (failures: number, error: Error) => error instanceof RepositoryBusy && failures < 3
+
+/** Separates repository navigation from the project's agent preferences. */
 export function ProjectCode({ projectId, canManage }: { projectId: string; canManage: boolean }) {
   const base = `/projects/${projectId}`
   const api = `/api/v1${base}/code`
+  const [params] = useSearchParams()
+  const settings = params.get('tab') === 'agents'
   return <>
     <PageIntro eyebrow="Project / Code" title="Code" description="Browse the configured GitHub repository and set rules for planning, implementation, and review." />
-    <RepositoryBrowser api={api} settings={`${base}/delivery`} canManage={canManage} />
-    <CodeRules api={api} canManage={canManage} />
+    <nav className="connectivity-tabs" aria-label="Code tabs">
+      <Link to={`${base}/code`} aria-current={settings ? undefined : 'page'}>Code</Link>
+      <Link to={`${base}/code?tab=agents`} aria-current={settings ? 'page' : undefined}>Code Agents Settings</Link>
+    </nav>
+    {settings ? <CodeRules api={api} canManage={canManage} /> : <RepositoryBrowser api={api} settings={`${base}/delivery`} canManage={canManage} />}
   </>
 }
 
 function RepositoryBrowser({ api, settings, canManage }: { api: string; settings: string; canManage: boolean }) {
-  const [selected, setSelected] = useState<{ path: string; commit: string }>()
+  const account = useWorkspaceSession()
+  const [branchChoice, setBranchChoice] = useState<string>()
+  const [directory, setDirectory] = useState('')
+  const [selected, setSelected] = useState<NonNullable<Repository['snapshot']['files']>[number]>()
   const [filter, setFilter] = useState('')
-  const repo = useQuery({ queryKey: [api, 'tree'], retry: false, refetchOnWindowFocus: false, gcTime: 0,
-    queryFn: ({ signal }) => featureDeliveryRequest<Repository>(`${api}/repository`, { signal }) })
-  const file = useQuery({ queryKey: [api, 'file', selected?.commit, selected?.path], enabled: Boolean(selected), retry: false, refetchOnWindowFocus: false, gcTime: 0,
-    queryFn: ({ signal }) => featureDeliveryRequest<Repository>(`${api}/repository?${new URLSearchParams(selected!)}`, { signal }) })
+  const [folderTarget, setFolderTarget] = useState<FolderTarget>()
+  const [created, setCreated] = useState<FolderCommit>()
+  const branches = useQuery({ queryKey: [api, 'branches'], retry: readRetry, refetchOnWindowFocus: false, gcTime: 0,
+    queryFn: ({ signal }) => readRepository<Branches>(`${api}/repository/branches`, signal, value => value.status) })
+  const branchItems = branches.data?.items ?? []
+  const defaultBranch = branches.data?.defaultBranch
+  const branch = branchChoice ?? (defaultBranch && branchItems.includes(defaultBranch) ? defaultBranch : branchItems[0])
+  const repo = useQuery({ queryKey: [api, 'tree', branch], enabled: branches.isSuccess && branches.data.status === 'Ready',
+    retry: readRetry, refetchOnWindowFocus: false, gcTime: 0,
+    queryFn: ({ signal }) => readRepository<Repository>(`${api}/repository?${new URLSearchParams(branch ? { branch } : {})}`, signal, value => value.snapshot.status) })
   const snapshot = repo.data?.snapshot
+  const commit = snapshot?.commit
+  const file = useQuery({ queryKey: [api, 'file', branch, commit, selected?.path], enabled: Boolean(selected?.previewable && commit),
+    retry: readRetry, refetchOnWindowFocus: false, gcTime: 0,
+    queryFn: ({ signal }) => readRepository<Repository>(`${api}/repository?${new URLSearchParams({
+      ...(branch ? { branch } : {}), commit: commit!, path: selected!.path,
+    })}`, signal, value => value.snapshot.status) })
   const excerpt = file.data?.snapshot.excerpts?.[0]
   const github = repo.data?.repository ? `https://github.com/${repo.data.repository}` : undefined
-  const available = snapshot?.files?.filter(item => item.path.toLowerCase().includes(filter.trim().toLowerCase())) ?? []
+  const prefix = directory ? `${directory}/` : ''
+  const files = snapshot?.files ?? []
+  const folders = [...new Set(files.flatMap(item => {
+    if (!item.path.startsWith(prefix)) return []
+    const relative = item.path.slice(prefix.length)
+    return relative.includes('/') ? [relative.split('/')[0]] : []
+  }))].sort((left, right) => left.localeCompare(right))
+  const search = filter.trim().toLowerCase()
+  const available = files.filter(item => search ? item.path.toLowerCase().includes(search)
+    : item.path.startsWith(prefix) && !item.path.slice(prefix.length).includes('/'))
+  const crumbs = directory ? directory.split('/') : []
+  const openDirectory = (path: string) => { setDirectory(path); setSelected(undefined); setFilter('') }
+  const refresh = async () => {
+    const refreshed = await branches.refetch()
+    if (refreshed.data?.status === 'Ready' && branch) await repo.refetch()
+  }
+  const branchStatus = branches.data?.status
+  const gitHubPath = selected?.path ?? directory
+  const canCommit = canManage && account?.account.canManageWorkstation && repo.data?.folderWritesConfigured
   return <section className="panel" aria-label="GitHub repository">
-    <div className="panel-heading"><div><h2>GitHub repository</h2><p>{repo.data?.repository ?? 'Configured repository'}{snapshot?.commit ? <> · default branch at <code>{snapshot.commit.slice(0, 12)}</code></> : null}</p></div>
-      <button type="button" className="button button-secondary" disabled={repo.isFetching} onClick={() => { setSelected(undefined); void repo.refetch() }}><Icon name="refresh" /> Refresh repository</button>
+    <div className="panel-heading"><div><h2>GitHub repository</h2><p>{repo.data?.repository ?? 'Configured repository'}{commit ? <> · <code>{commit.slice(0, 12)}</code></> : null}</p></div>
+      <div className="button-row">
+        <button type="button" className="button button-secondary" disabled={branches.isFetching || repo.isFetching || file.isFetching} onClick={() => { setSelected(undefined); void refresh() }}><Icon name="refresh" /> Refresh repository</button>
+        {canCommit && branch && commit && snapshot?.status === 'Ready' && repo.data?.repository ? <button type="button" className="button button-primary"
+          disabled={branches.isFetching || repo.isFetching || file.isFetching} onClick={() => { setCreated(undefined); setFolderTarget({ repository: repo.data!.repository!, branch, commit, parent: directory }) }}>
+          <Icon name="plus" /> New folder</button> : null}
+      </div>
     </div>
-    {repo.isPending ? <p role="status">Checking the default branch…</p> : null}
-    {repo.error ? <p className="notice error" role="alert">{repo.error.message}</p> : null}
+    {branches.isPending || repo.isFetching && !snapshot ? <p role="status">Reading the repository…</p> : null}
+    {branches.error || repo.error ? <p className="notice error" role="alert">{(branches.error ?? repo.error)?.message}</p> : null}
+    {branchStatus && branchStatus !== 'Ready' ? <p className="notice" role="status">{messages[branchStatus] ?? `Branches unavailable (${branchStatus}).`}
+      {branchStatus === 'RepositoryRequired' && canManage ? <> <Link to={settings}>Delivery settings</Link></> : null}</p> : null}
+    {branchStatus === 'Ready' ? <div className="code-toolbar">
+      <div className="form-field"><label htmlFor="code-branch">Branch</label><select id="code-branch" value={branch ?? ''} disabled={repo.isFetching || file.isFetching}
+        onChange={event => { setBranchChoice(event.target.value); openDirectory(''); setCreated(undefined) }}>
+        {branch && !branchItems.includes(branch) ? <option value={branch} disabled>{branch} (not listed)</option> : null}
+        {branchItems.map(item => <option key={item} value={item}>{item}{item === defaultBranch ? ' (default)' : ''}</option>)}
+      </select></div>
+      {github && commit ? <a href={`${github}/${selected ? 'blob' : 'tree'}/${commit}${gitHubPath ? `/${gitHubPath.split('/').map(encodeURIComponent).join('/')}` : ''}`}
+        target="_blank" rel="noreferrer">{selected ? 'Open file in GitHub' : 'Open in GitHub'}</a> : null}
+      {branches.data?.truncated ? <small>Showing up to 200 branches.</small> : null}
+    </div> : null}
     {snapshot && snapshot.status !== 'Ready' ? <p className="notice" role="status">{messages[snapshot.status] ?? `Repository unavailable (${snapshot.status}).`}
       {snapshot.status === 'RepositoryRequired' && canManage ? <> <Link to={settings}>Delivery settings</Link></> : null}</p> : null}
-    {snapshot?.status === 'Ready' && snapshot.commit ? <>
-      <p>{github ? <a href={`${github}/tree/${snapshot.commit}`} target="_blank" rel="noreferrer">Open this commit in GitHub</a> : null}
-        {snapshot.truncated ? ' · Showing only the first 300 supported files.' : null}</p>
+    {created ? <p className="notice" role="status">Created <strong>{created.path}</strong> · <a href={created.url} target="_blank" rel="noreferrer">View commit {created.commit.slice(0, 12)}</a></p> : null}
+    {snapshot?.status === 'Ready' && commit ? <>
+      {snapshot.truncated ? <p className="secondary">Showing up to 1,500 files from this branch.</p> : null}
+      <nav className="code-breadcrumbs" aria-label="Repository path">
+        <button type="button" onClick={() => openDirectory('')}>{repo.data?.repository?.split('/').at(-1) ?? 'Repository'}</button>
+        {crumbs.map((part, index) => <span key={crumbs.slice(0, index + 1).join('/')}>/ <button type="button"
+          onClick={() => openDirectory(crumbs.slice(0, index + 1).join('/'))}>{part}</button></span>)}
+        {selected ? <span>/ {selected.path.split('/').at(-1)}</span> : null}
+      </nav>
       <div className="code-browser">
         <div className="form-field"><label htmlFor="code-file-filter">Filter files</label>
-          <input id="code-file-filter" type="search" value={filter} onChange={event => setFilter(event.target.value)} />
-          {available.length ? <ul className="code-files" aria-label="Repository files">{available.map(item => <li key={item.path}>
-            <button type="button" className="button button-secondary" aria-pressed={selected?.path === item.path}
-              onClick={() => setSelected({ path: item.path, commit: snapshot.commit! })}>{item.path}</button>
-          </li>)}</ul> : <p>No supported files match.</p>}</div>
+          <input id="code-file-filter" type="search" value={filter} placeholder="Find a file in this branch" onChange={event => setFilter(event.target.value)} />
+          <ul className="code-files" aria-label="Repository files">
+            {!search && directory ? <li><button type="button" onClick={() => openDirectory(crumbs.slice(0, -1).join('/'))} aria-label="Parent folder"><Icon name="back" /> ..</button></li> : null}
+            {!search ? folders.map(folder => <li key={folder}><button type="button" onClick={() => openDirectory(prefix + folder)}><Icon name="folder" /> {folder}</button></li>) : null}
+            {available.map(item => <li key={item.path}><button type="button" aria-pressed={selected?.path === item.path} disabled={file.isFetching && selected?.path !== item.path} onClick={() => {
+              setDirectory(item.path.split('/').slice(0, -1).join('/')); setSelected(item)
+            }}><Icon name="file" /> {search ? item.path : item.path.slice(prefix.length)}</button></li>)}
+          </ul>
+          {search && !available.length ? <p>No files match.</p> : null}
+          {!search && !available.length && !folders.length ? <p>No files are listed in this folder.</p> : null}
+        </div>
         <div className="code-file-preview">
           {selected ? <h3>{selected.path}</h3> : <p>Select a file to preview it.</p>}
-          {selected && file.isPending ? <p role="status">Reading file…</p> : null}
+          {selected?.previewable && file.isPending ? <p role="status">Reading file…</p> : null}
+          {selected && !selected.previewable ? <p>Preview unavailable for this file. Open it in GitHub.</p> : null}
           {file.error ? <p className="notice error" role="alert">{file.error.message}</p> : null}
           {file.data?.snapshot.status && file.data.snapshot.status !== 'Ready' ? <p className="notice" role="status">
             {messages[file.data.snapshot.status] ?? `File unavailable (${file.data.snapshot.status}).`}</p> : null}
-          {excerpt && github && selected ? <><a href={`${github}/blob/${selected.commit}/${selected.path.split('/').map(encodeURIComponent).join('/')}`}
-            target="_blank" rel="noreferrer">Open file in GitHub</a><pre className="delivery-diff" tabIndex={0}><code>{excerpt.text}</code></pre></> : null}
+          {excerpt ? <pre className="code-lines" tabIndex={0}><code>{excerpt.text.trim().length === 0 ? '(Empty file)' : excerpt.text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n').map((line, index) =>
+            <span key={index} data-line={index + 1}>{line || ' '}{'\n'}</span>)}</code></pre> : null}
         </div>
       </div>
     </> : null}
+    {folderTarget ? <NewFolder api={api} target={folderTarget} onDismiss={() => setFolderTarget(undefined)} onCreated={result => {
+      setFolderTarget(undefined); setCreated(result); openDirectory(result.path); void repo.refetch()
+    }} /> : null}
   </section>
+}
+
+/** Captures the displayed branch and head so a pending commit cannot follow navigation. */
+function NewFolder({ api, target, onDismiss, onCreated }: { api: string; target: FolderTarget; onDismiss: () => void; onCreated: (result: FolderCommit) => void }) {
+  const [name, setName] = useState('')
+  const path = [target.parent, name.trim()].filter(Boolean).join('/')
+  const save = useMutation({ mutationFn: () => featureDeliveryRequest<FolderCommit>(`${api}/repository/folders`, deliveryPost({
+    repository: target.repository, branch: target.branch, commit: target.commit, path, approved: true,
+  })), onSuccess: onCreated })
+  const valid = Boolean(name.trim()) && path.length <= 200 && path.split('/').every(segment =>
+    /^[A-Za-z0-9_-][A-Za-z0-9_. -]{0,79}$/.test(segment) && !/[. ]$/.test(segment)
+    && !/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(segment.split('.')[0].trimEnd())
+    && !/^(?:secrets|node_modules|vendor)$/i.test(segment))
+  return <CreateDialog title="New folder" description="Git tracks files. Prism commits a .gitkeep file to keep the folder in the repository."
+    submitLabel="Commit folder" pendingLabel="Committing…" pending={save.isPending} error={save.error} submitDisabled={!valid || save.isError} onDismiss={onDismiss}
+    onSubmit={event => { event.preventDefault(); if (valid && !save.isError) save.mutate() }}>
+    <p><strong>{target.repository}</strong> · <code>{target.branch}</code> @ <code>{target.commit.slice(0, 12)}</code></p>
+    <div className="form-field"><label htmlFor="code-folder-name">Folder name</label>
+      <input id="code-folder-name" value={name} maxLength={80} required disabled={save.isPending} onChange={event => setName(event.target.value)} />
+      <small>Use letters, numbers, hyphens, underscores, or spaces and dots inside the name.</small></div>
+    {valid ? <p>File to commit: <code>{path}/.gitkeep</code></p> : null}
+    {save.isError ? <p>Close this dialog and refresh the branch before trying again.</p> : null}
+  </CreateDialog>
 }
 
 function CodeRules({ api, canManage }: { api: string; canManage: boolean }) {

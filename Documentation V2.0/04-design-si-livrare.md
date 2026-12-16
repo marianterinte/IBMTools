@@ -2,9 +2,11 @@
 
 ## Code: repo și reguli de proiect
 
-**Code**, lângă **Features**, afișează fișierele text suportate din repo-ul GitHub configurat în **Delivery settings**. Lista și conținutul sunt legate de SHA-ul ramurii implicite; dacă aceasta avansează, **Refresh repository** deschide noua revizie. Ecranul nu modifică repo-ul și nu trimite fișierele afișate la model.
+**Code**, lângă **Features**, are două taburi: **Code** și **Code Agents Settings**. În **Code**, alegi un branch din repo-ul configurat în **Delivery settings**, navighezi pe foldere sau cauți după calea unui fișier. Preview-ul text afișează numere de linie, iar linkurile GitHub indică exact SHA-ul afișat. Dacă branch-ul avansează, folosește **Refresh repository**. Navigarea nu trimite cod la model.
 
-În **Agent rules**, managerul poate combina preseturi de clean code, arhitectură pe straturi, compatibilitate și review axat pe regresii, plus instrucțiuni proprii. Planul și implementarea fixează revizia regulilor înainte de aprobare; dacă regulile se schimbă, pregătește un plan nou. Review-ul AI consultativ folosește regulile salvate curent. Un refactoring cerut prin **New feature** urmează aceleași reguli și limite ale runnerului DishRating.
+**New folder** este disponibil pentru Manager în repo-ul demo configurat în `Bootstrap`. Deschide folderul părinte, introdu numele și verifică repo-ul, branch-ul, SHA-ul și calea înainte de **Commit folder**. Git nu stochează directoare goale, așa că Prism adaugă un fișier `.gitkeep`. Commitul este condiționat de SHA-ul revizuit și respectă regulile GitHub ale branch-ului. Dacă răspunsul nu confirmă commitul, reîncarcă branch-ul înainte de reîncercare.
+
+În **Code Agents Settings**, managerul poate combina preseturi de clean code, arhitectură pe straturi, compatibilitate și review axat pe regresii, plus instrucțiuni proprii. Planul și implementarea fixează revizia regulilor înainte de aprobare; dacă regulile se schimbă, pregătește un plan nou. Review-ul AI consultativ folosește regulile salvate curent. Un refactoring cerut prin **New feature** urmează aceleași reguli și limite ale runnerului DishRating.
 
 ## Design feature: specificație și design opțional
 
