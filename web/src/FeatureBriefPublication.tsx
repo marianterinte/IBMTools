@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { deliveryPost, featureDeliveryRequest, type Delivery } from './featureDeliveryApi'
+import { deliveryPost, featureDeliveryKey, featureDeliveryRequest, type Delivery } from './featureDeliveryApi'
 import { Badge, CreateDialog } from './WorkspaceUi'
 
 type Approval = {
@@ -17,20 +17,22 @@ export function FeatureBriefPublication({ projectId, featureId, delivery, openRe
   const [onlyClose, setOnlyClose] = useState(false)
   const path = `/api/v1/projects/${projectId}/features/${featureId}/brief-publication`
   const cache = useQueryClient()
+  const deliveryKey = featureDeliveryKey(projectId, featureId)
   const review = useQuery({ queryKey: ['project', projectId, 'brief-publication', featureId], enabled: open && !onlyClose,
     gcTime: 0, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
     queryFn: ({ signal }) => featureDeliveryRequest<Review>(path, { signal }) })
   const approval = review.isSuccess && !review.isFetching && !onlyClose ? review.data.approval : undefined
   const publish = useMutation({
     mutationFn: (value: Approval) => featureDeliveryRequest<Delivery>(path, deliveryPost({ approved: true, review: value })),
-    onSuccess: result => {
-      cache.setQueryData(['project', projectId, 'features', 'delivery', featureId], result)
+    onSuccess: async result => {
+      await cache.cancelQueries({ queryKey: deliveryKey, exact: true })
+      cache.setQueryData(deliveryKey, result)
       void cache.invalidateQueries({ queryKey: ['project', projectId, 'board'] })
       setOpen(false)
     },
     onError: () => {
       setOnlyClose(true)
-      void cache.invalidateQueries({ queryKey: ['project', projectId, 'features', 'delivery', featureId] })
+      void cache.invalidateQueries({ queryKey: deliveryKey, exact: true })
     },
   })
   const published = delivery.state === 'BriefPublished'

@@ -4,6 +4,7 @@ namespace DevPrism.Api.Ai;
 using System.Text.Json;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using static FeatureDeliveryRecords;
 
 internal static partial class ProjectChatEndpoints
 {

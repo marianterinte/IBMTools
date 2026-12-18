@@ -5,6 +5,7 @@ import { Link, useSearchParams } from 'react-router'
 import { ChatAssistantMessage, ChatReplyText, ChatUserMessage, ChatWaiting } from './ChatPresentation'
 import { Badge, Icon, PageIntro, WorkspaceColumns, type ProjectOption } from './WorkspaceUi'
 import { kindLabel, registryParams, type FeatureKind, type RegistryFilter, type RegistryPage } from './featureRegistry'
+import { featureListKey } from './featureRegistryApi'
 import { type Delivery } from './featureDeliveryApi'
 import { AskPrismSearch } from './AskPrismSearch'
 import { useMonitoringProfile } from './monitoringApi'
@@ -467,7 +468,7 @@ function ChatMatches({ projectId, reply }: { projectId: string; reply: Reply }) 
   const [after, setAfter] = useState<string | null>(null)
   const base = `/projects/${projectId}/features`
   const query = useQuery({
-    queryKey: ['project', projectId, 'features', 'list', filter?.search ?? '', filter?.kind ?? null, after],
+    queryKey: featureListKey(projectId, filter ?? { search: '' }, after),
     enabled: live && !!filter, retry: false,
     queryFn: ({ signal }) => chatRequest<RegistryPage>(`/api/v1${base}?${registryParams(filter ?? { search: '' }, after)}`, { signal }),
   })

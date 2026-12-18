@@ -12,6 +12,10 @@ ASP.NET Core Minimal API (.NET 10) + fișiere statice SPA
       └─ worker Delivery și preview → Git + Podman rootless (profil dedicat)
 ```
 
+În fluxul de feature-uri, `FeatureWorkspace` alege ecranul, iar `FeatureListView`, `FeatureDetail` și `FeatureOverview` compun interfața. Citirile registrului și cheile cache-ului sunt în `featureRegistryApi.ts`; comenzile de livrare își actualizează datele prin `useFeatureDeliveryActions.ts`. Confirmările din interfață rămân legate de revizia examinată; API-ul validează în continuare operația.
+
+În backend, `FeatureWizard.cs` înregistrează rutele și pregătește planurile. Aprobarea execuției, citirea dovezilor, citirea designului și publicarea sunt în fișierele `FeatureWizardExecution.cs`, `FeatureDeliveryRead.cs`, `FeatureDeliveryDesign.cs` și `FeatureDeliveryPublication.cs`. `FeatureDeliveryRecords.cs` centralizează proiecția și etapele de livrare folosite de endpointuri, worker și lifecycle; formatul înregistrărilor rămâne același.
+
 [`web/src`](../web/src) conține rutele, componentele, starea server prin TanStack Query și cereri HTTP directe sau în modulele `*Api.ts`. Preferințele de navigare și draftul wizardului pot sta în browser; datele durabile și credențialele furnizorilor nu sunt păstrate acolo ca sursă de adevăr. [`DevPrism.Api`](../src/DevPrism.Api) compune endpointurile, validarea, integrările și operațiile de livrare; [`DevPrism.Infrastructure/Persistence`](../src/DevPrism.Infrastructure/Persistence) deține modelul EF și migrările. Nu există servicii separate Domain/Application, coadă externă, SignalR sau motor de graf.
 
 `FeatureWizardWorker` deservește un singur profil configurat și procesează câte un job aprobat; stările și dovezile sunt durabile. `SyncRunRecovery` marchează încercările de sync rămase `Queued`/`Running` ca `Interrupted` la pornire. Nu există worker de import generic; pagina Sync citește jurnalul. Interfața recitește starea prin HTTP, iar citirile GitHub periodice sunt legate de ecranele active.

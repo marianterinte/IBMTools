@@ -1,20 +1,14 @@
 // ADR-40. Generate and approve a new visual iteration from a saved feature.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { deliveryPost, featureDeliveryRequest } from './featureDeliveryApi'
+import { featureDeliveryPath, featureDeliveryRequest } from './featureDeliveryApi'
+import { useFeatureVisual, useFeatureVisualActions, type VisualProvider, type VisualReview, type VisualRevision } from './featureVisualApi'
 import { PenpotLayoutPreview, PenpotPreviewControls, type PenpotLayout } from './PenpotLayoutPreview'
-import { CreateDialog } from './WorkspaceUi'
+import { VisualFrameReview } from './VisualFrameReview'
 import { isMcpConnected, useMcpProfiles } from './mcpConnectionStatus'
 import { penpotCardStatus, usePenpotStatus } from './penpotLocalApi'
 import { useWorkspaceSession } from './workspaceSessionContext'
-
-type Provider = 'PenpotLocal' | 'Figma'
-type Frame = { provider: Provider; url: string }
-type Visual = { version: number; lifecycleRevision: number; operation?: string; frame?: Frame; layout?: PenpotLayout }
-type Destination = { status: string; url?: string; pageId?: string; name?: string; fileName?: string }
-type Review = { operation: string; provider: Provider; url: string; pageId?: string; layout: PenpotLayout
-  version: number; lifecycleRevision: number; previousOperation?: string }
 
 const reasons: Record<string, string> = {
   SignInRequired: 'Connect Figma Remote MCP. A saved REST token or Desktop MCP connection does not grant canvas access.',
@@ -36,39 +30,32 @@ export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacy
   const penpot = usePenpotStatus(canEdit)
   const figmaConnected = profiles.isSuccess && isMcpConnected(profiles.data.find(profile => profile.provider === 'Figma'))
   const penpotConnected = canEdit && penpotCardStatus(penpot).tone === 'good'
-  const cache = useQueryClient()
-  const key = ['project', projectId, 'feature-visual', featureId] as const
-  const path = `/api/v1/projects/${projectId}/features/${featureId}/visual-design`
-  const recoveryKey = `${path}:${account?.account.id ?? 'signed-out'}`
-  const [review, setReview] = useState<Review | undefined>(() => {
-    if (!canManage || !account?.account.canManageWorkstation) return undefined
+  const source = useFeatureVisual(projectId, featureId)
+  const visual = source.query
+  const recoveryKey = `${source.path}:${account?.account.id ?? 'signed-out'}`
+  const [review, setReview] = useState<VisualReview | undefined>(() => {
+    if (!canEdit) return undefined
     try { return JSON.parse(sessionStorage.getItem(recoveryKey) ?? 'null') ?? undefined }
     catch { return undefined }
   })
   const [dialog, setDialog] = useState(false)
-  const [chosen, setChosen] = useState<Provider>()
+  const [chosen, setChosen] = useState<VisualProvider>()
   const [figmaUrl, setFigmaUrl] = useState<string>()
   const [notes, setNotes] = useState('')
-  const visual = useQuery({ queryKey: key, retry: false,
-    queryFn: ({ signal }) => featureDeliveryRequest<Visual>(path, { signal }) })
   const earlier = useQuery({ queryKey: ['project', projectId, 'design-link', featureId], enabled: canEdit && hasLegacyDesign, retry: false,
-    queryFn: ({ signal }) => featureDeliveryRequest<{ url: string }>(`/api/v1/projects/${projectId}/features/${featureId}/delivery/design`, { signal }) })
+    queryFn: ({ signal }) => featureDeliveryRequest<{ url: string }>(`${featureDeliveryPath(projectId, featureId)}/design`, { signal }) })
   const previousUrl = earlier.data?.url
   const provider = chosen ?? (figmaConnected && (!penpotConnected || visual.data?.frame?.provider === 'Figma'
     || previousUrl?.startsWith('https://www.figma.com/')) ? 'Figma' : 'PenpotLocal')
   const url = figmaUrl ?? (visual.data?.frame?.provider === 'Figma' ? visual.data.frame.url
     : previousUrl?.startsWith('https://www.figma.com/') ? previousUrl : '')
-  const check = useMutation({ mutationFn: (target: { provider: Provider; url: string }) =>
-    featureDeliveryRequest<Destination>(`${path}/destination`, deliveryPost(target)) })
-  const generate = useMutation({ mutationFn: (revision: Visual) => featureDeliveryRequest<PenpotLayout>(`${path}/generate`, deliveryPost({
-    allowIbm: true, provider, notes, version: revision.version, lifecycleRevision: revision.lifecycleRevision, previousOperation: revision.operation,
-  })), onSuccess: (layout, revision) => setDraft({ layout, revision }) })
-  const [draft, setDraft] = useState<{ layout: PenpotLayout; revision: Visual }>()
-  const create = useMutation({ mutationFn: (approved: Review) => featureDeliveryRequest<Frame>(`${path}/create`, deliveryPost({ ...approved, approved: true })),
-    onSuccess: async () => {
-      try { sessionStorage.removeItem(recoveryKey) } catch { /* Optional browser storage. */ }
-      setReview(undefined); setDialog(false); setDraft(undefined)
-      await cache.invalidateQueries({ queryKey: key })
+  const [draft, setDraft] = useState<{ layout: PenpotLayout; revision: VisualRevision }>()
+  const { check, generate, create } = useFeatureVisualActions(source, {
+    onGenerated: (layout, revision) => setDraft({ layout, revision }),
+    onCreated: () => {
+      clearRecovery()
+      setDialog(false)
+      setDraft(undefined)
     },
   })
   const busy = check.isPending || generate.isPending || create.isPending
@@ -77,6 +64,13 @@ export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacy
   const stale = draft && (draft.revision.version !== current?.version || draft.revision.lifecycleRevision !== current?.lifecycleRevision
     || draft.revision.operation !== current?.operation)
 
+  /** Leaves the saved frame alone when dismissing an approved or ambiguous write. */
+  function clearRecovery() {
+    try { sessionStorage.removeItem(recoveryKey) } catch { /* Optional browser storage. */ }
+    setReview(undefined)
+  }
+
+  /** Pins the checked destination to the draft's original revision. */
   function prepareReview() {
     if (!draft || !destination?.url || stale) return
     setReview({ operation: crypto.randomUUID(), provider, url: destination.url, pageId: destination.pageId, layout: draft.layout,
@@ -99,13 +93,16 @@ export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacy
         <button type="button" className="button button-primary" onClick={() => setDialog(true)}>Review or recheck frame</button>
         <button type="button" className="button button-secondary" onClick={() => {
           if (!window.confirm('Discard this review? Any frame already created will remain in its editor.')) return
-          try { sessionStorage.removeItem(recoveryKey) } catch { /* Optional browser storage. */ }
-          setReview(undefined); create.reset()
+          clearRecovery()
+          create.reset()
         }}>Discard review</button>
       </div> : <div className="feature-design-fields">
         <div className="form-field"><label htmlFor="feature-visual-provider">Design provider</label>
           <select id="feature-visual-provider" value={provider} disabled={busy} onChange={event => {
-            setChosen(event.target.value as Provider); check.reset(); generate.reset(); setDraft(undefined)
+            setChosen(event.target.value === 'Figma' ? 'Figma' : 'PenpotLocal')
+            check.reset()
+            generate.reset()
+            setDraft(undefined)
           }}>
             <option value="PenpotLocal">Penpot MCP{penpotConnected ? ' · account connected' : ''}</option>
             <option value="Figma">Figma Remote MCP{figmaConnected ? ' · connected' : ''}</option>
@@ -125,7 +122,7 @@ export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacy
             onChange={event => { setNotes(event.target.value); setDraft(undefined) }} />
           <small>These notes and the saved feature details are sent to IBM when you generate a draft.</small></div>
         <div className="button-row"><button type="button" className="button button-primary" disabled={busy || !current}
-          onClick={() => { if (current) { setChosen(provider); generate.mutate(current) } }}>{generate.isPending ? 'Generating…' : draft || current?.frame || hasLegacyDesign ? 'Regenerate design' : 'Generate design'}</button></div>
+          onClick={() => { if (current) { setChosen(provider); generate.mutate({ revision: current, provider, notes }) } }}>{generate.isPending ? 'Generating…' : draft || current?.frame || hasLegacyDesign ? 'Regenerate design' : 'Generate design'}</button></div>
         {generate.error ? <p className="notice error" role="alert">{generate.error.message}</p> : null}
         {stale ? <p className="notice">The feature changed. Generate a new draft from the current version.</p> : null}
         {draft && !stale ? <>
@@ -136,16 +133,10 @@ export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacy
         </> : null}
       </div>}
     </> : null}
-    {canEdit && review && dialog ? <CreateDialog title={`Create frame in ${review.provider === 'Figma' ? 'Figma' : 'Penpot'}?`}
-      description="Confirm the destination and the new editable frame. The feature's saved delivery is kept."
-      submitLabel="Create or confirm frame" pendingLabel="Confirming frame…" pending={create.isPending} error={create.error}
-      onDismiss={() => setDialog(false)} onSubmit={event => {
-        event.preventDefault()
+    {canEdit && review && dialog ? <VisualFrameReview review={review} pending={create.isPending} error={create.error}
+      onDismiss={() => setDialog(false)} onApprove={() => {
         try { sessionStorage.setItem(recoveryKey, JSON.stringify(review)) } catch { /* Optional browser storage. */ }
         create.mutate(review)
-      }}>
-      <p><a href={review.url} target="_blank" rel="noreferrer">Open reviewed destination</a></p>
-      <PenpotLayoutPreview layout={review.layout} label="Reviewed frame" />
-    </CreateDialog> : null}
+      }} /> : null}
   </section>
 }

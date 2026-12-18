@@ -28,8 +28,8 @@ internal static partial class FeatureEndpoints
             if (item is null) return Results.NotFound();
             if (item.Version != input.Version || (item.LifecycleRevision ?? 0) != input.LifecycleRevision)
                 return LifecycleConflict("This work item changed. Refresh and try again.");
-            var implementation = ProjectChatEndpoints.WizardImplementationStates;
-            var publication = ProjectChatEndpoints.WizardPublicationStates;
+            var implementation = FeatureDeliveryRecords.WizardImplementationStates;
+            var publication = FeatureDeliveryRecords.WizardPublicationStates;
             if (closing && await db.FeatureDeliveryPlans.AnyAsync(row => row.ProjectId == projectId && row.FeatureId == featureId
                 && (row.State == "Queued" || implementation.Contains(row.State) || publication.Contains(row.State)), ct))
                 return LifecycleConflict("Wait for this feature's queued or running delivery to finish before changing its status.");

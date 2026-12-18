@@ -189,6 +189,8 @@ function ProjectPicker({ projects, activeId, canCreate }: { projects: { data?: P
 function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHealth; projects?: ProjectOption[]; projectsLoading: boolean }; wizard?: boolean; designer?: boolean }) {
   const session = useWorkspaceSession()
   const { projectId, featureId, section } = useParams()
+  const { search } = useLocation()
+  const params = new URLSearchParams(search)
   const project = useQuery({
     queryKey: ['project', projectId],
     queryFn: ({ signal }) => readJson<Project>(`${api}/${encodeURIComponent(projectId ?? '')}`, { signal }),
@@ -201,7 +203,7 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
   const base = `/projects/${project.data.id}`
   if ((wizard || designer || section === 'delivery') && !project.data.canManage) return <Navigate to={`${base}/features`} replace />
   if (wizard) return <Suspense fallback={<main className="workspace-main"><p role="status">Opening the feature wizard…</p></main>}>
-    <FeatureWizard key={`${project.data.id}:${new URLSearchParams(location.search).get('brief') ?? 'new'}`} projectId={project.data.id} projectName={project.data.name} />
+    <FeatureWizard key={`${project.data.id}:${params.get('brief') ?? 'new'}`} projectId={project.data.id} projectName={project.data.name} />
   </Suspense>
   const current = designer ? 'design-feature' : featureId ? 'features' : section
   if (!current) return <Navigate to={`${base}/features`} replace />
@@ -210,7 +212,7 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
       {current === 'features' ? <FeatureWorkspace projectId={project.data.id} featureId={featureId} canManage={project.data.canManage === true} /> : null}
       {current === 'code' ? <ProjectCode key={project.data.id} projectId={project.data.id} canManage={project.data.canManage === true} /> : null}
       {designer ? <Suspense fallback={<p role="status">Opening Design feature…</p>}>
-         <FeatureDesigner key={`${project.data.id}:${location.search}`} projectId={project.data.id} revise={new URLSearchParams(location.search).get('revise') ?? undefined} />
+         <FeatureDesigner key={`${project.data.id}:${search}`} projectId={project.data.id} revise={params.get('revise') ?? undefined} />
       </Suspense> : null}
       {current === 'chat' ? <ProjectChat key={project.data.id} projectId={project.data.id} /> : null}
        {current === 'preview' ? <AppPreview key={project.data.id} projectId={project.data.id} canManage={project.data.canManage === true} /> : null}

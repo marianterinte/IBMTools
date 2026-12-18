@@ -1,5 +1,18 @@
 // Spec: feature-delivery-poc/03. Workspace queries for the feature implementation flow.
 import { useIsMutating, useQuery } from '@tanstack/react-query'
+import { featureRegistryKey } from './featureRegistryApi'
+
+/** Shares the delivery identity between polling and mutation callbacks. */
+export const featureDeliveryKey = (projectId: string, featureId: string) => [...featureRegistryKey(projectId), 'delivery', featureId] as const
+
+/** Polling uses this identity while an approved publication request is outstanding. */
+export const featurePublishKey = (projectId: string, featureId: string) => ['publish-feature', projectId, featureId] as const
+
+/** All current provider observations for one saved delivery. */
+export const deliverySourceKey = (projectId: string, featureId: string) => ['project', projectId, 'delivery-source', featureId] as const
+
+/** Same-origin endpoint for a feature's delivery and its actions. */
+export const featureDeliveryPath = (projectId: string, featureId: string) => `/api/v1/projects/${projectId}/features/${featureId}/delivery`
 
 export type FeatureProposal = {
   kind: string; title: string; description: string; acceptanceCriteria: string[]; assumptions: string[]
@@ -26,10 +39,10 @@ const mcpBusy = 'Another MCP operation is in progress'
 /** Checks only linked records on the current page; slows or pauses polling on provider failures. */
 export function useLiveGitHubArtifact<T extends { status: string }>(projectId: string, featureId: string, artifact: 'issue' | 'pull' | 'board', enabled: boolean, interval = 60_000, identity?: number) {
   return useQuery({
-    queryKey: ['project', projectId, 'delivery-source', featureId, artifact, identity ?? null], enabled, gcTime: 0,
+    queryKey: [...deliverySourceKey(projectId, featureId), artifact, identity ?? null], enabled, gcTime: 0,
     retry: (attempt, error) => artifact === 'board' && error.message === mcpBusy && attempt < 2,
     retryDelay: attempt => 1500 * (attempt + 1),
-    queryFn: ({ signal }) => featureDeliveryRequest<T>(`/api/v1/projects/${projectId}/features/${featureId}/delivery/${artifact}/read`, { method: 'POST', signal }),
+    queryFn: ({ signal }) => featureDeliveryRequest<T>(`${featureDeliveryPath(projectId, featureId)}/${artifact}/read`, { method: 'POST', signal }),
     refetchInterval: query => {
       const { data } = query.state
       if (data && pauseRefresh.includes(data.status)) return false
@@ -68,9 +81,9 @@ export function useFeatureWizard(projectId: string) {
 
 /** Does not poll when the local work has reached a stable state. */
 export function useFeatureDelivery(projectId: string, featureId: string) {
-  const path = `/api/v1/projects/${projectId}/features/${featureId}/delivery`
-  const publishing = useIsMutating({ mutationKey: ['publish-feature', projectId, featureId] }) > 0
-  return useQuery({ queryKey: ['project', projectId, 'features', 'delivery', featureId], retry: false,
+  const path = featureDeliveryPath(projectId, featureId)
+  const publishing = useIsMutating({ mutationKey: featurePublishKey(projectId, featureId) }) > 0
+  return useQuery({ queryKey: featureDeliveryKey(projectId, featureId), retry: false,
     queryFn: async ({ signal }): Promise<Delivery | null> => {
       const response = await fetch(path, { signal, cache: 'no-store' })
       if (response.status === 404) return null

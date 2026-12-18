@@ -5,6 +5,7 @@ using System.Text.Json;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using static FeatureDeliveryRecords;
 using static ProjectChatEndpoints;
 
 /// <summary>Runs one isolated job at a time, independently of the browser connection.</summary>

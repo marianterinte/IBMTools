@@ -2,6 +2,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { deliveryPost, featureDeliveryRequest } from './featureDeliveryApi'
 import { kindLabel, type Feature } from './featureRegistry'
+import { featureRecordKey, featureRegistryKey } from './featureRegistryApi'
 import { Badge, CreateDialog } from './WorkspaceUi'
 
 export type LifecycleAction = 'archive' | 'restore' | 'done' | 'reopen'
@@ -31,13 +32,13 @@ export function FeatureLifecycleDialog({ projectId, item, action, onDismiss, onC
   projectId: string; item: Feature; action: LifecycleAction; onDismiss: () => void; onChanged: () => void
 }) {
   const cache = useQueryClient()
-  const key = ['project', projectId, 'features'] as const
+  const key = featureRegistryKey(projectId)
   const change = useMutation({
     mutationFn: () => featureDeliveryRequest<Feature>(`/api/v1/projects/${projectId}/features/${item.id}/lifecycle`,
       deliveryPost({ action, confirmed: true, version: item.version, lifecycleRevision: item.lifecycleRevision ?? 0 })),
     onSuccess: async updated => {
       await cache.cancelQueries({ queryKey: key })
-      cache.setQueryData([...key, 'detail', item.id], updated)
+      cache.setQueryData(featureRecordKey(projectId, item.id), updated)
       onChanged()
       await cache.invalidateQueries({ queryKey: key })
     },

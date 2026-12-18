@@ -126,8 +126,8 @@ internal static partial class DemoResetEndpoints
     /// <summary>Checks the persisted work that must finish before resetting this project.</summary>
     private static async Task<bool> HasActiveWork(Guid projectId, DevPrismDbContext db, CancellationToken ct)
     {
-        var implementation = ProjectChatEndpoints.WizardImplementationStates;
-        var publication = ProjectChatEndpoints.WizardPublicationStates;
+        var implementation = FeatureDeliveryRecords.WizardImplementationStates;
+        var publication = FeatureDeliveryRecords.WizardPublicationStates;
         return await db.FeatureDeliveryPlans.AnyAsync(row => row.ProjectId == projectId
              && (row.State == "Queued" || implementation.Contains(row.State) || publication.Contains(row.State)), ct)
             || await db.SyncRuns.AnyAsync(row => row.ProjectId == projectId

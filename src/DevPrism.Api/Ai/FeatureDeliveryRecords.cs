@@ -1,0 +1,42 @@
+// Spec: Documentation V2.0/04-design-si-livrare.md. Delivery persistence shared by endpoints and the worker.
+namespace DevPrism.Api.Ai;
+
+using System.Text.Json;
+using DevPrism.Api.Projects;
+using DevPrism.Infrastructure.Persistence;
+using static OpenCodeModelProbe;
+using static ProjectChatEndpoints;
+
+/// <summary>Uses the existing delivery record format independently of HTTP request handling.</summary>
+internal static class FeatureDeliveryRecords
+{
+    internal static readonly string[] WizardImplementationStates = ["Implementing", "PreparingTask", "StartingTask", "WritingCode", "RecoveringEdit", "FixingChecks", "TestingApi", "TestingWeb", "SavingCommit"];
+    internal static readonly string[] WizardPublicationStates = ["Publishing", "PushingBranch", "ConfirmingIssue", "OpeningPullRequest", "SyncingBoard", "BoardUpdating"];
+
+    /// <summary>Records an observed stage so Delivery can follow work across reloads.</summary>
+    internal static async Task SaveWizardStage(DevPrismDbContext db, FeatureDeliveryPlanRecord row, string stage, TimeProvider clock, CancellationToken ct)
+    {
+        row.State = stage;
+        row.UpdatedAt = clock.GetUtcNow();
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Reads the approved target and preserves defaults in older snapshots.</summary>
+    internal static WizardSnapshot ReadWizardSnapshot(FeatureDeliveryPlanRecord row) => JsonSerializer.Deserialize<WizardSnapshot>(row.Snapshot)!;
+
+    /// <summary>Older approved plans keep their original branch name for retries and publication.</summary>
+    internal static string WizardBranch(Guid id, WizardSnapshot snapshot) => snapshot.Branch ?? DotNetReactBootstrap.FeatureBranch(id, "Feature");
+
+    /// <summary>Projects the saved plan, test evidence and publication without contacting a provider.</summary>
+    internal static WizardDelivery WizardView(FeatureDeliveryPlanRecord row)
+    {
+        var target = ReadWizardSnapshot(row);
+        var publication = row.Publication is null ? null : JsonSerializer.Deserialize<WizardPublication>(row.Publication);
+        var plan = JsonSerializer.Deserialize<PlanningProposal>(row.ApprovedPlan!)!;
+        var evidence = row.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(row.Evidence);
+        return new(row.State, target.Repo, target.Base, target.Board, target.Request, plan, evidence, publication?.Result, publication?.BoardStatus,
+            row.UpdatedAt, target.DesignId is not null || target.BriefDesign is not null, row.FeatureId, target.CheckProfile, target.ManualBrief,
+            target.BriefDesign is { Provider: SourceSelection.Penpot, FrameId: not null, OperationId: not null, Direct: false },
+            CriterionCoverage(plan.AcceptanceCriteria, target.CheckProfile, evidence?.Run));
+    }
+}

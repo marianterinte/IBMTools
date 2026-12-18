@@ -1,0 +1,210 @@
+// Spec: Documentation V2.0/04-design-si-livrare.md. Review, explicit publication and merging of the tested delivery.
+namespace DevPrism.Api.Ai;
+
+using System.Text.Json;
+using DevPrism.Api.Mcp;
+using DevPrism.Api.Projects;
+using DevPrism.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using static FeatureDeliveryRecords;
+
+internal static partial class ProjectChatEndpoints
+{
+    /// <summary>Reviews the verified diff and evidence without granting approval to publish or merge.</summary>
+    private static Task<IResult> ReviewWizardChanges(Guid projectId, Guid featureId, DevPrismDbContext db, IConfiguration configuration,
+        IbmProfiles profiles, OpenCodeModelProbe model, RatingCodingPilot pilot, TimeProvider clock, CancellationToken ct) =>
+        InProject(projectId, db, configuration, ct, async () =>
+        {
+            if (!pilot.Slot.Wait(0)) return Conflict("Another coding operation is running. Try again when it finishes.");
+            try
+            {
+                var row = await db.FeatureDeliveryPlans.SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
+                if (row is null) return Results.NotFound();
+                var view = WizardView(row);
+                if (view.Evidence is not { Run: { Status: "Passed", Commit: { } head }, Diff: { } diff } evidence
+                    || profiles.Find(IbmProfiles.CodingAgents) is not { } profile) return Conflict("The tested diff or IBM profile is not available.");
+                var checks = evidence.Run.Message + "\n" + string.Join('\n', (evidence.Run.Output ?? "").Split('\n')
+                    .Where(line => line.StartsWith("Prism: ", StringComparison.Ordinal)));
+                var project = await db.Projects.AsNoTracking().SingleAsync(item => item.Id == projectId, ct);
+                var review = await model.ReadFeatureReview(profile, expectedModel: null, diff,
+                    string.Join('\n', view.Proposal.AcceptanceCriteria), checks, ct, ProjectCode.Guidance(project), new(projectId, "Code review", featureId));
+                if (review.Answer is not { } answer)
+                    return Conflict($"IBM review was not available ({review.State}). You can still review the tested diff in Prism.");
+                row.Evidence = JsonSerializer.Serialize(evidence with { Review = new(head, answer.Message) });
+                row.UpdatedAt = clock.GetUtcNow();
+                await db.SaveChangesAsync(ct);
+                return Results.Ok(WizardView(row));
+            }
+            finally { pilot.Slot.Release(); }
+        });
+
+    /// <summary>Approves publication only for the displayed target and independently tested head.</summary>
+    private static Task<IResult> PublishWizardDelivery(Guid projectId, Guid featureId, WizardPublish input, DevPrismDbContext db,
+        IConfiguration configuration, DotNetReactBootstrap runner, RatingCodingPilot pilot, GitHubAuthorization github, ILoggerFactory logs,
+        TimeProvider clock, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
+    {
+        if (!input.Approved || !GitHubRepoReader.ValidCommit(input.Head) || !GitHubRepoReader.ValidCommit(input.Base))
+            return Invalid("approved", "Approve the exact tested changes before publishing.");
+        if (!await pilot.Slot.WaitAsync(TimeSpan.FromSeconds(25), ct))
+            return Results.Problem(statusCode: 503, title: "The runner is still busy. This request did not publish anything. Try again when the active run finishes.");
+        var started = false;
+        try
+        {
+            var row = await db.FeatureDeliveryPlans.SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
+            if (row is null) return Results.NotFound();
+            if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return ClosedFeature();
+            var view = WizardView(row);
+            if (view.Evidence is not { Run: { Status: "Passed", Branch: { } branch, Commit: { } head }, Diff: { } diff }
+                || view.Base != input.Base || head != input.Head) return Conflict("The approved diff no longer matches the tested artifact.");
+            if (row.State == "Published" && !input.SyncBoard) return Results.Ok(view);
+            if (row.State is not ("ReadyToPublish" or "PublishPartial" or "PublishUnknown" or "Published")) return Conflict("There is no publishable result for this feature.");
+            var target = ReadWizardSnapshot(row);
+            var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
+            if (!await WizardTargetCurrent(projectId, target, db, ct)) return Conflict("The delivery target or approved context changed.");
+            GitHubProjectRef? board = tracker is not null && TryWizardBoard(tracker, out var activeBoard) ? activeBoard : null;
+            var boardGrant = github.Token;
+            if (input.SyncBoard)
+            {
+                if (board is null) return Conflict("Select an active GitHub Projects board before syncing the issue.");
+                if ((target.Board.Length == 0 || input.BoardUrl is not null) && input.BoardUrl != board.Url)
+                    return Conflict("Review the current board destination before syncing the issue.");
+                if (target.Board.Length > 0 && !string.Equals(target.Board, board.Url, StringComparison.OrdinalIgnoreCase))
+                    return Conflict("The active board differs from the saved delivery board. Restore the original board before syncing.");
+                if (view.Publication?.PullRequest is not { } recorded || view.Publication.IssueUrl is null || recorded.Head != head
+                    || (await runner.ReadDeliveredPull(projectId, target.Repo, branch, recorded.Number, ct)).Pull is not { } currentPull
+                    || currentPull.Head != head || currentPull.State is not ("open" or "merged"))
+                    return Conflict("The linked pull request is no longer open or merged at the tested commit.");
+                if (input.BoardColumn != (currentPull.State == "merged" ? "Done" : "In Review"))
+                    return Conflict("The PR state or approved board column changed. Review the board update again.");
+                if (boardGrant?.CanWriteProjects != true)
+                    return Conflict("Authorize GitHub Projects write access before updating the board.");
+                if (tracker != await ProjectTrackerEndpoints.LoadActive(projectId, db, ct))
+                    return Conflict("The board changed during verification. Review the destination again.");
+            }
+            if (await runner.ReadFeatureDiff(projectId, target.Repo, target.Base, head, ct) != diff) return Conflict("The original tested diff could not be verified.");
+            if (input.SyncBoard && target.Board.Length == 0 && board is not null && tracker is not null)
+                row.Snapshot = JsonSerializer.Serialize(target with { Board = board.Url, TrackerVersion = tracker.Version });
+            row.State = input.SyncBoard ? "BoardUpdating" : "Publishing";
+            row.UpdatedAt = clock.GetUtcNow();
+            await db.SaveChangesAsync(ct);
+            started = true;
+            // The persisted checkpoint survives browser disconnect. The existing broker verifies refs and reconciles prior writes.
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            var token = deadline.Token;
+            DotNetReactBootstrap.DeliveryResult result;
+            var lastConfirmed = view.Publication;
+            var issueAttempted = row.Publication is not null && JsonSerializer.Deserialize<WizardPublication>(row.Publication)?.IssueAttempted == true;
+
+            // Preserve the attempted write even if its HTTP response or the local clone is lost.
+            async Task RecordIssueAttempt(bool attempted, CancellationToken cancel)
+            {
+                issueAttempted = attempted;
+                row.Publication = JsonSerializer.Serialize(new WizardPublication(lastConfirmed ?? new("IssueUnconfirmed", "Issue creation has not been confirmed."),
+                    view.BoardStatus, IssueAttempted: attempted));
+                row.UpdatedAt = clock.GetUtcNow();
+                await db.SaveChangesAsync(cancel);
+            }
+
+            // Persist each receipt before the next remote step can time out or the app can be restarted.
+            async Task SaveReceipt(DotNetReactBootstrap.DeliveryResult receipt, CancellationToken cancel)
+            {
+                lastConfirmed = receipt with { IssueUrl = receipt.IssueUrl ?? lastConfirmed?.IssueUrl,
+                    BoardUrl = lastConfirmed?.BoardUrl, PullRequest = receipt.PullRequest ?? lastConfirmed?.PullRequest };
+                row.Publication = JsonSerializer.Serialize(new WizardPublication(lastConfirmed, view.BoardStatus, IssueAttempted: issueAttempted));
+                if (receipt.PullRequest is not null && receipt.IssueUrl is not null) row.State = "Published";
+                row.UpdatedAt = clock.GetUtcNow();
+                await db.SaveChangesAsync(cancel);
+            }
+            if (input.SyncBoard)
+            {
+                var previous = view.Publication!;
+                var update = await runner.PrepareFeatureTask(projectId, target.Repo, featureId, view.Proposal, board!, boardGrant,
+                    input.BoardColumn!, token, expectedIssue: previous.IssueUrl);
+                result = update with { BranchUrl = previous.BranchUrl, PullRequest = previous.PullRequest };
+            }
+            else
+                result = await runner.Deliver(projectId, row.Id, new(target.Repo, target.Base), branch, head, board,
+                    null, token, view.Proposal, featureId, approvedBranch: WizardBranch(row.Id, target), setFeatureTodo: false,
+                    progress: (stage, cancel) => SaveWizardStage(db, row, stage, clock, cancel), expectedIssue: view.Publication?.IssueUrl,
+                    publishCodeOnly: true, checkpoint: SaveReceipt, issueAttempted: issueAttempted, recordIssueAttempt: RecordIssueAttempt);
+            result = result with { BranchUrl = result.BranchUrl ?? view.Publication?.BranchUrl, IssueUrl = result.IssueUrl ?? view.Publication?.IssueUrl,
+                PullRequest = result.PullRequest ?? view.Publication?.PullRequest, BoardUrl = result.BoardUrl ?? view.Publication?.BoardUrl };
+            if (result.Status == "MainMoved" && (view.State is "PublishUnknown" or "PublishPartial"))
+                result = result with { Status = "DeliveryUnconfirmed", Message = "Main advanced after an unconfirmed publication. Check the original branch, issue and pull request before preparing another plan." };
+            var observedStatus = view.BoardStatus;
+            // Keep provider receipts even if the follow-up read is interrupted. The mutation response alone is not the final board observation.
+            row.Publication = JsonSerializer.Serialize(new WizardPublication(result, observedStatus, IssueAttempted: issueAttempted));
+            await db.SaveChangesAsync(token);
+            if (result.IssueUrl is { } issue && input.SyncBoard)
+            {
+                var observed = await GitHubProjectsEndpoints.ObserveSelection(projectId, tracker!.Id, github, db, logs, token);
+                var card = observed.Observation?.Board?.Items.FirstOrDefault(item => !item.DetailsUnavailable
+                    && string.Equals(item.Url, issue, StringComparison.OrdinalIgnoreCase));
+                observedStatus = card is null ? null : card.Status ?? "No status";
+                if (!string.Equals(observedStatus, input.BoardColumn, StringComparison.OrdinalIgnoreCase))
+                    result = result with { Status = "BoardUnconfirmed", Message = result.Status == "IssueConfirmed"
+                        ? "GitHub accepted the update, but the board read did not confirm the requested column." : result.Message };
+            }
+            row.Publication = JsonSerializer.Serialize(new WizardPublication(result, observedStatus, IssueAttempted: issueAttempted));
+            row.State = result.Status switch
+            {
+                "MainMoved" => "NeedsNewPlan",
+                _ when result is { PullRequest: not null, IssueUrl: not null } => "Published",
+                "DeliveryUnconfirmed" or "PushUnconfirmed" or "IssueUnconfirmed" or "PullUnconfirmed" => "PublishUnknown",
+                _ => "PublishPartial",
+            };
+            row.UpdatedAt = clock.GetUtcNow();
+            await db.SaveChangesAsync(token);
+            return Results.Ok(WizardView(row));
+        }
+        finally
+        {
+            // If the provider outcome is unknown, surface it and require a reconciled retry instead of leaving a spinner.
+            try
+            {
+                using var recover = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+                if (started) await db.FeatureDeliveryPlans.Where(item => item.ProjectId == projectId && item.FeatureId == featureId && WizardPublicationStates.Contains(item.State))
+                    .ExecuteUpdateAsync(set => set.SetProperty(item => item.State, input.SyncBoard ? "Published" : "PublishUnknown")
+                        .SetProperty(item => item.UpdatedAt, clock.GetUtcNow()), recover.Token);
+            }
+            catch (Exception error) when (error is Npgsql.NpgsqlException or OperationCanceledException or TimeoutException) { }
+            finally { pilot.Slot.Release(); }
+        }
+    });
+
+    /// <summary>Merges only a confirmed PR at the exact tested and reviewed head, subject to GitHub policy.</summary>
+    private static Task<IResult> MergeWizardDelivery(Guid projectId, Guid featureId, WizardMerge input, DevPrismDbContext db,
+        IConfiguration configuration, DotNetReactBootstrap runner, RatingCodingPilot pilot, DishRatingPreview preview, TimeProvider clock, CancellationToken ct) =>
+        InProject(projectId, db, configuration, ct, async () =>
+        {
+            if (!input.Approved || input.Number <= 0 || !GitHubRepoReader.ValidCommit(input.Head) || !GitHubRepoReader.ValidCommit(input.Base))
+                return Invalid("approved", "Confirm the reviewed PR and commit IDs before merging.");
+            if (!pilot.Slot.Wait(0)) return Conflict("Another coding operation is running. Try again when it finishes.");
+            try
+            {
+                var row = await db.FeatureDeliveryPlans.SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
+                if (row is null) return Results.NotFound();
+                if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return ClosedFeature();
+                var current = WizardView(row);
+                if (current.State is not ("Published" or "PublishPartial") || current.Publication?.PullRequest is not { } pull
+                    || current.Evidence is not { Run: { Status: "Passed", Branch: { } branch, Commit: { } tested }, Diff: { } diff }
+                    || pull.Number != input.Number || pull.Head != tested || pull.Head != input.Head
+                    || pull.Base != current.Base || pull.Base != input.Base) return Conflict("Review the currently tested PR commit before merging.");
+                if (pull.Merged) return Results.Ok(current);
+                if (!await WizardTargetCurrent(projectId, ReadWizardSnapshot(row), db, ct)) return Conflict("The reviewed delivery context changed.");
+                if (await runner.ReadFeatureDiff(projectId, current.Repository, current.Base, tested, ct) != diff)
+                    return Conflict("The original tested diff could not be verified.");
+                DotNetReactBootstrap.PullRequest? merged;
+                try { merged = await runner.MergeFeature(projectId, current.Repository, branch, pull, ct); }
+                catch (Exception error) when (!ct.IsCancellationRequested && error is (HttpRequestException or IOException or OperationCanceledException or JsonException))
+                { return Conflict("GitHub did not confirm the merge. Read the current PR before trying again."); }
+                if (merged is not { Merged: true }) return Conflict("Merge was not confirmed. Check the PR head, main, and GitHub requirements.");
+                row.Publication = JsonSerializer.Serialize(new WizardPublication(current.Publication! with { PullRequest = merged }, current.BoardStatus));
+                row.UpdatedAt = clock.GetUtcNow();
+                await db.SaveChangesAsync(ct);
+                preview.RestartFromMain(projectId, current.Repository, afterMerge: true);
+                return Results.Ok(WizardView(row));
+            }
+            finally { pilot.Slot.Release(); }
+        });
+}

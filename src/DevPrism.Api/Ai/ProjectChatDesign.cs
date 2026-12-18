@@ -8,6 +8,7 @@ using DevPrism.Api.Mcp;
 using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using static FeatureDeliveryRecords;
 
 internal static partial class ProjectChatEndpoints
 {
