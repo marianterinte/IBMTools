@@ -23,6 +23,8 @@ Deschide **Design → Visual design** pe feature. Prism folosește descrierea sa
 
 **Verificare:** în Chrome, cu răspunsuri simulate pentru generare și scriere, a trecut fluxul pentru ambii provideri, inclusiv confirmarea explicită, reluarea aceleiași operații după reîncărcare și regenerarea într-un alt editor. API-ul real a respins o revizie veche și accesul Developer la scriere. Verificarea Penpot a raportat `PluginNotConnected`; scrierea noului flux în editoare nu a fost executată live.
 
+**După refactorul `c8ad3f7`:** proba Chrome a verificat din nou, cu răspunsuri simulate, destinația exactă din dialog, retrimiterea aceleiași operații după un răspuns neconfirmat și reîncărcare, linkul rezultat, preview-ul pe tot ecranul și disponibilitatea butonului **Regenerate design**. Proba nu confirmă scrierea live în Figma sau Penpot prin rutele pentru feature-uri existente.
+
 ## Pornire și probă MCP
 
 1. Pornește [demo-ul local](08-demo-local.md). Într-un terminal separat, rulează `./infra/penpot-mcp-local.ps1` și lasă procesul deschis. Scriptul pregătește `@penpot/mcp@2.20.0`; MCP și pluginul ascultă doar pe loopback, fără unelte de acces la fișierele gazdei. Pornește acest serviciu doar când ai nevoie să lucrezi cu designul.

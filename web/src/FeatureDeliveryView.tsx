@@ -71,9 +71,12 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
   const canFix = failedRun?.status === 'ChecksFailed'
   const canRetry = delivery.state === 'Blocked' && ['RunnerUnavailable', 'BaseUnavailable', 'RunnerFailed', 'NoImplementation', 'ChecksFailed', 'DiffUnavailable', 'BranchFailed', 'StaleBase', 'Unavailable'].includes(evidence?.run.status ?? '')
   const boardColumn = remotePull?.state === 'merged' ? 'Done' : remotePull?.state === 'open' ? 'In Review' : undefined
-  const boardReviewTarget = boardTarget && boardColumn && pull && publication?.issueUrl && ['Published', 'PublishPartial', 'PublishUnknown'].includes(delivery.state)
-    ? { column: boardColumn, url: boardTarget, repository: delivery.repository, base: delivery.base, head: evidence?.run.commit,
-      branch: evidence?.run.branch, pullNumber: pull.number, issueUrl: publication.issueUrl } satisfies BoardReviewTarget
+  const tested = evidence?.diff && evidence.run.commit ? { repository: delivery.repository, base: delivery.base, head: evidence.run.commit, diff: evidence.diff } : null
+  const issueUrl = publication?.issueUrl
+  const linkedBoard = boardTarget && boardColumn && pull && issueUrl && ['Published', 'PublishPartial', 'PublishUnknown'].includes(delivery.state)
+  const boardReviewTarget = linkedBoard && tested && checksPassed && pull.head === tested.head && remotePull?.head === tested.head
+    ? { column: boardColumn, url: boardTarget, repository: tested.repository, base: tested.base, head: tested.head,
+      branch: evidence?.run.branch, pullNumber: pull.number, issueUrl } satisfies BoardReviewTarget
     : undefined
   // A board update must use the same issue, PR and tested revision the operator reviewed.
   const boardChanged = Boolean(confirmBoard && (!boardReviewTarget || confirmBoard.column !== boardReviewTarget.column
@@ -90,7 +93,6 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
   const pendingStep = boardOnly ? (delivery.state === 'BoardUpdating' ? 1 : 0) : Math.max(0, publicationStages.indexOf(delivery.state))
   const publishDetail = publishing ? 'Prism is verifying each GitHub step. You can return to this feature later.'
     : 'Prism is waiting for the runner or verifying the reviewed commit. Leave this dialog open to see the result.'
-  const tested = evidence?.diff && evidence.run.commit ? { repository: delivery.repository, base: delivery.base, head: evidence.run.commit, diff: evidence.diff } : null
   const codeChanged = codeReview != null && (!tested || tested.repository !== codeReview.repository || tested.base !== codeReview.base
     || tested.head !== codeReview.head || tested.diff !== codeReview.diff)
   const canPublish = Boolean(ready && !pull)
@@ -143,7 +145,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
            publish.reset()
            setConfirmBoard(boardReviewTarget)
          }}>Update board to {boardReviewTarget.column}</button> : null}
-      {boardReviewTarget && publication?.boardUrl && delivery.boardStatus !== 'Done'
+       {linkedBoard && publication?.boardUrl && delivery.boardStatus !== 'Done'
         ? <a className="text-link" href={publication.boardUrl} target="_blank" rel="noreferrer">Open GitHub project</a> : null}
        {canManage && checksPassed && !active && delivery.state !== 'Legacy' && !merged ? <button type="button" className="button button-secondary" disabled={review.isPending || publish.isPending || merge.isPending} onClick={() => review.mutate()}>
          {review.isPending ? 'Reviewing…' : 'Review with IBM AI'}</button> : null}

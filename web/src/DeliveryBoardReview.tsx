@@ -4,7 +4,7 @@ import { CreateDialog } from './WorkspaceUi'
 
 /** The board, requested column and tested revision visible when the review opened. */
 export type BoardReviewTarget = {
-  column: 'In Review' | 'Done'; url: string; repository: string; base: string; head?: string; branch?: string
+  column: 'In Review' | 'Done'; url: string; repository: string; base: string; head: string; branch?: string
   pullNumber: number; issueUrl: string
 }
 

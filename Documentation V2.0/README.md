@@ -1,6 +1,6 @@
 # DEV PRISM AI — Documentation V2.0
 
-Documentație a comportamentului din `IBMTools`, actualizată pentru `DEV` la `b3502ad` (16 decembrie 2026). [Auditul inițial și jurnalul implementării wizardului](../Documentation%20V1.0/prism-mvp-audit/06-implementare.md) sunt în arhiva V1.0. `V2.0` este versiunea documentației, nu o versiune lansată a aplicației.
+Documentație a comportamentului din `IBMTools` pe `DEV`, actualizată după review-ul refactorului `c8ad3f7` (18 decembrie 2026). [Auditul inițial și jurnalul implementării wizardului](../Documentation%20V1.0/prism-mvp-audit/06-implementare.md) sunt în arhiva V1.0. `V2.0` este versiunea documentației, nu o versiune lansată a aplicației.
 
 Prism este un workspace web local, deschis la `https://localhost:5081`. În jurul unui feature adună înregistrarea din Prism, deciziile aprobate și, unde există, legături către carduri, design și rezultate de livrare. În incrementul de demo de echipă, conturile Manager și Developer au acces la proiectul atribuit. PostgreSQL păstrează datele workspace-ului; autentificările la furnizori sunt separate. **DishRating** este aplicația demo țintă a runnerului și a funcției **App preview**.
 
@@ -17,7 +17,7 @@ Prism este un workspace web local, deschis la `https://localhost:5081`. În juru
 | Configurezi un board ori verifici accesul la un work item sau design | [Conectivitate și surse](03-conectivitate.md) |
 | Pornești Grafana local și verifici un token prin MCP | [Grafana local și MCP](11-grafana-local.md) |
 | Salvezi un brief, implementezi, publici sau verifici demo-ul | [Design feature, Delivery și App preview](04-design-si-livrare.md) |
-| Generezi o specificație și creezi un frame editabil | [Design feature și Penpot MCP](10-design-feature-mcp-propunere.md) |
+| Generezi o specificație sau creezi o nouă iterație vizuală | [Design feature și iterații Penpot/Figma](10-design-feature-mcp-propunere.md) |
 | Cureți demo-ul și, opțional, readuci homepage-ul la starter | [Demo reset](05-pornire-si-operare.md#demo-reset) |
 | Urmărești implementarea din UI până în PostgreSQL | [Arhitectură, date și API](06-arhitectura-si-api.md) |
 
@@ -49,6 +49,7 @@ Tabelul păstrează și probe istorice, care nu au fost reluate integral. Verifi
 | Persistarea deciziilor | Verificări locale în [README-ul arhivat](../Documentation%20V1.0/README.md). |
 | GitHub Projects, citire repo și implementare/publicare pentru DishRating | Exemple live în [istoricul pilotului](../Documentation%20V1.0/feature-delivery-poc/04-roadmap-si-acceptanta.md#stadiu-și-dovezi); observarea unui PR deja integrat nu demonstrează că Prism a efectuat merge-ul |
 | New feature și Delivery | [Probe în Chrome și pe date sintetice](04-design-si-livrare.md#new-feature-implementezi-pe-profilul-dishrating): salvare fără AI/board, recuperarea draftului și planificare fără tracker. |
+| Regresii după refactorul Features | [Compatibilitate API și model EF](06-arhitectura-si-api.md#rute-http-principale) și [probe Chrome pe API local și cu răspunsuri simulate](04-design-si-livrare.md#new-feature-implementezi-pe-profilul-dishrating). |
 | Design feature și Penpot MCP | [Probă live pe Penpot local](10-design-feature-mcp-propunere.md#pornire-și-probă-mcp): frame creat, recitit și atașat la feature în Chrome, cu răspuns IBM sintetic. Proba nu a publicat un issue sau implementat cod. |
 | Reset DishRating | [Reset GitHub + Prism verificat live](05-pornire-si-operare.md#demo-reset). Pentru restaurarea codului: review pe repo-ul real și scriere verificată pe un repo Git izolat. |
 | Ask Prism cu verificare de surse | Citiri GitHub consemnate pentru verificarea fără IBM; răspunsul IBM cu acest set de surse reale nu a fost verificat în acel test ([istoric](../Documentation%20V1.0/local-ai-settings.md)) |
