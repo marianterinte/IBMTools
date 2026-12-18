@@ -573,3 +573,10 @@ form { min-width: 0; }
 .sign-in-shell { min-height: 100vh; display: grid; place-items: center; }
 .sign-in-panel { width: min(100%, 28rem); }
 .sign-in-panel .field-grid { grid-template-columns: 1fr; }
+.cost-report { display: grid; gap: 1rem; min-width: 0; }
+.cost-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 1rem; margin: 1.25rem 0; }
+.cost-kpis dt { color: var(--muted); }
+.cost-kpis dd { font-size: 1.3rem; font-weight: 650; margin: .25rem 0 0; }
+.cost-table-wrap { overflow-x: auto; }
+.cost-table { border-collapse: collapse; width: 100%; font-size: .875rem; }
+.cost-table th, .cost-table td { text-align: left; vertical-align: top; padding: .65rem .5rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }

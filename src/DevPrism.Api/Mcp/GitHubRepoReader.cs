@@ -11,7 +11,7 @@ using DevPrism.Api.Projects;
 /// <summary>Reads bounded text from a disposable bare snapshot, without checking out or running repository files.</summary>
 internal sealed partial class GitHubRepoReader(IConfiguration config)
 {
-    private const int MaxFileBytes = 48_000;
+    internal const int MaxFileBytes = 48_000;
     private const int MaxExcerpt = 1600;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private readonly SemaphoreSlim slot = new(1, 1);

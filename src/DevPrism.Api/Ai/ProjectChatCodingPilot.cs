@@ -25,9 +25,9 @@ internal static partial class ProjectChatEndpoints
         if (!pilot.Slot.Wait(0)) return Conflict("A coding pilot run is already in progress.");
         try
         {
-            var approval = await db.ChatPlanReceipts.AsNoTracking().AnyAsync(row => row.ProjectId == projectId
+            var approval = await db.ChatPlanReceipts.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId
                 && row.SessionId == sessionId && row.PlanVersion == version, ct);
-            if (!approval) return Conflict("Approve this work item before running the coding pilot.");
+            if (approval is null) return Conflict("Approve this work item before running the coding pilot.");
             var turn = await db.ChatTurns.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId
                 && row.SessionId == sessionId && row.Id == version && row.Intent == PlanIntent, ct);
             if (turn is null || ToTurn(turn).Reply.Plan is not { } plan || plan.PlaybookVersion != PlaybookVersion)
@@ -38,7 +38,7 @@ internal static partial class ProjectChatEndpoints
             if (profiles.Find(IbmProfiles.CodingAgents) is not { } profile) return Conflict("Set up the IBM OpenCode model in AI settings.");
             if (!await pilot.BaselineMatches(ct)) return Conflict("The local rating fixture did not match the configured base commit.");
             var payload = System.Text.Json.JsonSerializer.Serialize(plan.Proposal);
-            var edit = await model.EditPilot(profile, input.ExpectedModel, RatingCodingPilot.Baseline, payload, ct);
+            var edit = await model.EditPilot(profile, input.ExpectedModel, RatingCodingPilot.Baseline, payload, ct, new(projectId, "Coding pilot", approval.FeatureId));
             if (edit?.Source is not { } source) return Conflict("The model did not provide a supported rating module. Check the profile and the approved task.");
             var result = await pilot.Verify(source, ct);
             if (result.Status == "Passed")
@@ -86,9 +86,9 @@ internal static partial class ProjectChatEndpoints
         if (!pilot.Slot.Wait(0)) return Conflict("A coding operation is already in progress.");
         try
         {
-            var approved = await db.ChatPlanReceipts.AsNoTracking().AnyAsync(row => row.ProjectId == projectId
+            var approved = await db.ChatPlanReceipts.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId
                 && row.SessionId == sessionId && row.PlanVersion == version, ct);
-            if (!approved) return Conflict("Approve this work item before running it on the repository.");
+            if (approved is null) return Conflict("Approve this work item before running it on the repository.");
             var turn = await db.ChatTurns.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId
                 && row.SessionId == sessionId && row.Id == version && row.Intent == PlanIntent, ct);
             if (turn is null || ToTurn(turn).Reply.Plan is not { CodingTarget: { } target } plan || plan.PlaybookVersion != PlaybookVersion)
@@ -104,14 +104,14 @@ internal static partial class ProjectChatEndpoints
             {
                 var remote = await githubRun.Load(projectId, target.Repository, target.Commit, ct);
                 if (remote is null) return Conflict("The approved GitHub snapshot or offline test profile is unavailable. Check the repository and draft a fresh plan.");
-                var edit = await model.EditGitHubModule(profile, input.ExpectedModel, remote, plan.Proposal, ct);
+                var edit = await model.EditGitHubModule(profile, input.ExpectedModel, remote, plan.Proposal, ct, new(projectId, "Repository edit", approved.FeatureId));
                 if (edit?.Source is not { } source) return Conflict("The model did not return a supported replacement for the approved file.");
                 return Results.Ok(await githubRun.Verify(target.Commit, remote, source, ct));
             }
             var snapshot = await localRepo.Load(projectId, target.Repository, ct);
             if (snapshot is null || snapshot.Commit != target.Commit)
                 return Conflict("The repository no longer matches the plan's verified commit. Check repository and draft a new plan.");
-            var answer = await model.EditRepository(profile, input.ExpectedModel, snapshot, plan.Proposal, ct);
+            var answer = await model.EditRepository(profile, input.ExpectedModel, snapshot, plan.Proposal, ct, new(projectId, "Repository edit", approved.FeatureId));
             if (answer?.Edits is not { Length: > 0 } edits)
                 return Conflict("The model did not return supported module edits. Check the model or narrow the approved task.");
             return Results.Ok(await localRepo.Verify(snapshot, edits, ct));

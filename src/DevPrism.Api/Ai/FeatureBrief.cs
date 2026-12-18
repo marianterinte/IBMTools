@@ -96,6 +96,7 @@ internal static partial class ProjectChatEndpoints
             current.UpdatedAt = DatabaseTime(clock);
             designReceipt.Snapshot = JsonSerializer.Serialize(designSnapshot with { PenpotAttempt = revision with { SavedFeatureId = revisionFeature } });
             await db.SaveChangesAsync(ct);
+            await LinkDesignUsage(revisionFeature);
             await transaction.CommitAsync(ct);
             return Results.Ok(new WizardAccepted(revisionFeature));
         }
@@ -113,8 +114,17 @@ internal static partial class ProjectChatEndpoints
         if (designReceipt is not null && designSnapshot?.PenpotAttempt is { } attempt)
             designReceipt.Snapshot = JsonSerializer.Serialize(designSnapshot with { PenpotAttempt = attempt with { SavedFeatureId = feature.Id } });
         await db.SaveChangesAsync(ct);
+        await LinkDesignUsage(feature.Id);
         await transaction.CommitAsync(ct);
         return Results.Created($"/api/v1/projects/{projectId:D}/features/{feature.Id:D}", new WizardAccepted(feature.Id));
+
+        async Task LinkDesignUsage(Guid featureId)
+        {
+            if (input.UsageGroup is not Guid group || group == Guid.Empty || db.WorkspaceUserId is not Guid actor) return;
+            await db.DevelopmentUsage.Where(row => row.ProjectId == projectId && row.CorrelationId == group
+                && row.ActorId == actor && row.FeatureId == null && (row.Operation == "Visual design" || row.Operation == "Feature specification"))
+                .ExecuteUpdateAsync(update => update.SetProperty(row => row.FeatureId, featureId), ct);
+        }
     });
 
     /// <summary>Checks operator-authored content without imposing the model-generated task graph contract.</summary>
@@ -241,7 +251,7 @@ internal static partial class ProjectChatEndpoints
 
     internal sealed record FeatureBriefInput(Guid RequestId, string? Title, string? Description, string?[]? Criteria,
         Guid? DesignSelectionId = null, string? DesignProvider = null, string? DesignUrl = null, Guid? DesignOperationId = null,
-        Guid? FeatureId = null, DateTimeOffset? ExpectedRevision = null);
+        Guid? FeatureId = null, DateTimeOffset? ExpectedRevision = null, Guid? UsageGroup = null);
     // Keep the route flag on any frame from the short-lived API pilot; those links are still valid references.
     internal sealed record BriefDesignReference(string Provider, string ScopeKey, Guid? FrameId = null, Guid? OperationId = null, bool Direct = false);
     internal sealed record BriefPublicationReview(string? Reason, BriefApproval? Approval = null);

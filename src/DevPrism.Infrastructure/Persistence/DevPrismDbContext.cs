@@ -34,6 +34,8 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
     public DbSet<ProjectChatTurnRecord> ChatTurns => Set<ProjectChatTurnRecord>();
     public DbSet<ChatPlanReceiptRecord> ChatPlanReceipts => Set<ChatPlanReceiptRecord>();
     public DbSet<FeatureDeliveryPlanRecord> FeatureDeliveryPlans => Set<FeatureDeliveryPlanRecord>();
+    public DbSet<DevelopmentUsageRecord> DevelopmentUsage => Set<DevelopmentUsageRecord>();
+    public DbSet<DevelopmentRateRecord> DevelopmentRates => Set<DevelopmentRateRecord>();
 
     /// <summary>Authenticated actor for a request scope, never populated by background jobs.</summary>
     public Guid? WorkspaceUserId { get; set; }
@@ -110,6 +112,26 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         ConfigureChat(modelBuilder);
         ConfigureFeatureDelivery(modelBuilder);
         ConfigureWorkspaceAccounts(modelBuilder);
+        ConfigureDevelopmentCosts(modelBuilder);
+    }
+
+    /// <summary>Indexes the project ledger; deleting a feature does not erase its recorded consumption.</summary>
+    private static void ConfigureDevelopmentCosts(ModelBuilder modelBuilder)
+    {
+        var usage = modelBuilder.Entity<DevelopmentUsageRecord>();
+        usage.ToTable("development_usage").HasKey(row => row.Id);
+        usage.Property(row => row.Model).HasMaxLength(160);
+        usage.Property(row => row.Operation).HasMaxLength(32);
+        usage.Property(row => row.Outcome).HasMaxLength(40);
+        usage.HasIndex(row => new { row.ProjectId, row.StartedAt });
+        usage.HasIndex(row => new { row.ProjectId, row.CorrelationId });
+        usage.HasOne<ProjectRecord>().WithMany().HasForeignKey(row => row.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        var rate = modelBuilder.Entity<DevelopmentRateRecord>();
+        rate.ToTable("development_rates").HasKey(row => new { row.ProjectId, row.Model });
+        rate.Property(row => row.Model).HasMaxLength(160);
+        rate.Property(row => row.InputUsdPerMillion).HasPrecision(12, 6);
+        rate.Property(row => row.OutputUsdPerMillion).HasPrecision(12, 6);
+        rate.HasOne<ProjectRecord>().WithMany().HasForeignKey(row => row.ProjectId).OnDelete(DeleteBehavior.Cascade);
     }
 
     /// <summary>Enforces user identity and project-scoped feature collaboration references.</summary>

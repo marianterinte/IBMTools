@@ -7,7 +7,7 @@ using System.Text.Json;
 internal sealed partial class OpenCodeModelProbe
 {
     /// <summary>Requests a replacement, with no tools, paths, credentials or commands available to the model.</summary>
-    internal async Task<PilotEdit?> EditPilot(IbmProfiles.Profile profile, string model, string source, string plan, CancellationToken ct)
+    internal async Task<PilotEdit?> EditPilot(IbmProfiles.Profile profile, string model, string source, string plan, CancellationToken ct, DevelopmentUsage.Attribution attribution)
     {
         profile.PrepareTest(out var credential);
         if (credential is null || credential.ModelId != model || Sensitive(plan, credential.ApiKey)) return null;
@@ -34,14 +34,14 @@ internal sealed partial class OpenCodeModelProbe
             if (text is not { Length: > 0 and <= 4000 } || text == "UNSUPPORTED" || text.StartsWith("```")
                 || Sensitive(text, credential.ApiKey) || text.Any(ch => char.IsControl(ch) && ch is not ('\r' or '\n' or '\t'))) return new PilotEdit(null);
             return new PilotEdit(text.ReplaceLineEndings("\n") + "\n");
-        }, ct);
+        }, ct, attribution: attribution, model: credential.ModelId);
         return result.Value;
     }
 
     internal sealed record PilotEdit(string? Source);
 
     /// <summary>Asks for only replacements of the committed modules; tests and tooling are not exposed to the model.</summary>
-    internal async Task<RepoEdits?> EditRepository(IbmProfiles.Profile profile, string model, LocalRepoCoding.Snapshot snapshot, PlanningProposal plan, CancellationToken ct)
+    internal async Task<RepoEdits?> EditRepository(IbmProfiles.Profile profile, string model, LocalRepoCoding.Snapshot snapshot, PlanningProposal plan, CancellationToken ct, DevelopmentUsage.Attribution attribution)
     {
         profile.PrepareTest(out var credential);
         var input = JsonSerializer.Serialize(new { plan, files = snapshot.Modules.Select(file => new { file.Spec.Path, file.Spec.Export, file.Source }) }, PlanningJson);
@@ -65,7 +65,7 @@ internal sealed partial class OpenCodeModelProbe
                 || content.ValueKind != JsonValueKind.String || content.GetString() is not { Length: > 0 and <= 8000 } text
                 || Sensitive(text, credential.ApiKey)) return new RepoEdits([]);
             return JsonSerializer.Deserialize<RepoEdits>(text, PlanningJson) is { Edits.Length: >= 1 and <= 4 } edits ? edits : new RepoEdits([]);
-        }, ct);
+        }, ct, attribution: attribution, model: credential.ModelId);
         return result.Value;
     }
 
@@ -73,7 +73,7 @@ internal sealed partial class OpenCodeModelProbe
 
     /// <summary>Requests one full source replacement, without tools, other paths or access to the test suite.</summary>
     internal async Task<PilotEdit?> EditGitHubModule(IbmProfiles.Profile profile, string model, GitHubRepositoryRun.Snapshot snapshot,
-        PlanningProposal plan, CancellationToken ct)
+        PlanningProposal plan, CancellationToken ct, DevelopmentUsage.Attribution attribution)
     {
         profile.PrepareTest(out var credential);
         var file = snapshot.Files[0];
@@ -100,7 +100,7 @@ internal sealed partial class OpenCodeModelProbe
             if (source is not { Length: > 0 and <= 12000 } || source.Trim() == "UNSUPPORTED" || source.TrimStart().StartsWith("```")
                 || Sensitive(source, credential.ApiKey) || source.Any(ch => char.IsControl(ch) && ch is not ('\r' or '\n' or '\t'))) return new PilotEdit(null);
             return new PilotEdit(source.ReplaceLineEndings("\n").TrimEnd('\n') + "\n");
-        }, ct);
+        }, ct, attribution: attribution, model: credential.ModelId);
         return result.Value;
     }
 }

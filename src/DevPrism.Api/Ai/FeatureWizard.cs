@@ -12,7 +12,7 @@ using static OpenCodeModelProbe;
 
 internal static partial class ProjectChatEndpoints
 {
-    internal static readonly string[] WizardImplementationStates = ["Implementing", "PreparingTask", "StartingTask", "WritingCode", "FixingChecks", "TestingApi", "TestingWeb", "SavingCommit"];
+    internal static readonly string[] WizardImplementationStates = ["Implementing", "PreparingTask", "StartingTask", "WritingCode", "RecoveringEdit", "FixingChecks", "TestingApi", "TestingWeb", "SavingCommit"];
     internal static readonly string[] WizardPublicationStates = ["Publishing", "PushingBranch", "ConfirmingIssue", "OpeningPullRequest", "SyncingBoard", "BoardUpdating"];
 
     /// <summary>Records an observed stage so Delivery can follow work across reloads.</summary>
@@ -153,13 +153,14 @@ internal static partial class ProjectChatEndpoints
             var request = string.IsNullOrWhiteSpace(answer) ? text : $"{text}\n\nUser's answer to the clarification: {answer}";
             var facts = excerpts.Select(file => new PlanningFact("github-source-excerpt", file.Path, null, file.Text));
             var codeRules = ProjectCode.Guidance(project);
+            var id = input.RequestId ?? Guid.NewGuid();
             var response = await probe.DraftFeaturePlan(profile, credential.ModelId, request, [.. context.Facts, .. facts,
-                .. codeRules.Select(rule => new PlanningFact("project-coding-preference", "Code settings (within runner scope)", project.CodeRulesRevision, rule))], ct);
+                .. codeRules.Select(rule => new PlanningFact("project-coding-preference", "Code settings (within runner scope)", project.CodeRulesRevision, rule))], ct,
+                new(projectId, "Feature planning", Correlation: id));
             if (response is not { State: TestState.Succeeded, Answer: { } result }) return WizardPlanningProblem(response);
             if (result.Proposal is not { } proposal)
                 return Results.Ok(new WizardDraft(result.Kind == "question" && !string.IsNullOrWhiteSpace(answer) ? "answer" : result.Kind,
                     result.Kind == "question" && !string.IsNullOrWhiteSpace(answer) ? "Prism still needs more detail. Update the original request and try again." : result.Message));
-            var id = input.RequestId ?? Guid.NewGuid();
             var branch = DotNetReactBootstrap.WizardFeatureBranch(id, proposal.Title);
             var snapshot = new WizardSnapshot(text, repo, basis, boardUrl.Length > 0 ? tracker!.Version : Guid.Empty, boardUrl, project.Version, credential.ModelId,
                 context.Sources, github.Token?.CanWriteProjects == true, proposal, input.DesignId, Branch: branch,
@@ -251,6 +252,9 @@ internal static partial class ProjectChatEndpoints
             row.State = "Queued";
             row.UpdatedAt = clock.GetUtcNow();
             await db.SaveChangesAsync(ct);
+            await db.DevelopmentUsage.Where(item => item.ProjectId == projectId && item.CorrelationId == planId
+                && item.Operation == "Feature planning" && item.FeatureId == null)
+                .ExecuteUpdateAsync(set => set.SetProperty(item => item.FeatureId, feature.Id), ct);
             await transaction.CommitAsync(ct);
             return AcceptedWizard(projectId, feature.Id);
         });
@@ -479,7 +483,7 @@ internal static partial class ProjectChatEndpoints
                     .Where(line => line.StartsWith("Prism: ", StringComparison.Ordinal)));
                 var project = await db.Projects.AsNoTracking().SingleAsync(item => item.Id == projectId, ct);
                 var review = await model.ReadFeatureReview(profile, expectedModel: null, diff,
-                    string.Join('\n', view.Proposal.AcceptanceCriteria), checks, ct, ProjectCode.Guidance(project));
+                    string.Join('\n', view.Proposal.AcceptanceCriteria), checks, ct, ProjectCode.Guidance(project), new(projectId, "Code review", featureId));
                 if (review.Answer is not { } answer)
                     return Conflict($"IBM review was not available ({review.State}). You can still review the tested diff in Prism.");
                 row.Evidence = JsonSerializer.Serialize(evidence with { Review = new(head, answer.Message) });

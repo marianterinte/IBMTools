@@ -77,8 +77,13 @@ internal sealed partial class DotNetReactBootstrap
     internal async Task<string?> ReviewDiff(Guid projectId, string repo, PullRequest pull, CancellationToken ct)
     {
         if (Target(projectId, repo, feature: true) is not { } target) return null;
-        var diff = await Run(target.Git, ["-C", target.Directory, "diff", "--no-ext-diff", "--no-textconv", pull.Base, pull.Head], null, ct, 32_001, utf8: true);
-        return diff.Exit == 0 && diff.Output.Length is > 0 and <= 32_000 ? diff.Output : null;
+        // A review can include both the old and new contents of all three allowed files.
+        const int maxDiffChars = 192_000;
+        var diff = await Run(target.Git, ["-C", target.Directory, "diff", "--no-ext-diff", "--no-textconv", pull.Base, pull.Head], null, ct,
+            maxDiffChars + 1, utf8: true, preserveOutput: true);
+        if (diff.Exit != 0 || diff.Output.Length > maxDiffChars) return null;
+        var patch = diff.Output.Trim();
+        return patch.Length > 0 ? patch : null;
     }
 
     /// <summary>Confirms both refs before a merge request; GitHub still enforces the repository's policies.</summary>
@@ -115,12 +120,12 @@ internal sealed partial class OpenCodeModelProbe
 {
     /// <summary>Produces advisory review notes for the tested diff without granting GitHub write access.</summary>
     internal async Task<string?> ReviewFeature(IbmProfiles.Profile profile, string expectedModel, string diff, string criteria,
-        string evidence, CancellationToken ct) =>
-        (await ReadFeatureReview(profile, expectedModel, diff, criteria, evidence, ct)).Answer?.Message;
+        string evidence, CancellationToken ct, DevelopmentUsage.Attribution attribution) =>
+        (await ReadFeatureReview(profile, expectedModel, diff, criteria, evidence, ct, attribution: attribution)).Answer?.Message;
 
     /// <summary>Reports a bounded review result or a sanitized reason it could not be produced.</summary>
     internal async Task<PlanningObservation> ReadFeatureReview(IbmProfiles.Profile profile, string? expectedModel, string diff,
-        string criteria, string evidence, CancellationToken ct, string[]? codeRules = null)
+        string criteria, string evidence, CancellationToken ct, string[]? codeRules = null, DevelopmentUsage.Attribution? attribution = null)
     {
         var state = profile.PrepareTest(out var credential);
         if (credential is null) return new(state);
@@ -138,7 +143,7 @@ internal sealed partial class OpenCodeModelProbe
                     new ChatMessage("user", JsonSerializer.Serialize(new { criteria, diff, evidence, codeRules })) },
             }),
         };
-        var reply = await Send(request, credential.ApiKey, body => ParseConversation(body, credential), ct, TimeSpan.FromSeconds(45));
+        var reply = await Send(request, credential.ApiKey, body => ParseConversation(body, credential), ct, TimeSpan.FromSeconds(45), attribution, credential.ModelId);
         return reply.Value ?? new(reply.Failure);
     }
 }

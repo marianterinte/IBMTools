@@ -38,6 +38,7 @@ builder.Services.AddSingleton<GitHubSessionStore>();
 builder.Services.AddSingleton<GitHubAuthorization>();
 builder.Services.AddSingleton<GitHubRepoReader>();
 builder.Services.AddSingleton<IbmProfiles>();
+builder.Services.AddSingleton<DevelopmentUsage>();
 builder.Services.AddSingleton<OpenCodeModelProbe>();
 builder.Services.AddSingleton<RatingCodingPilot>();
 builder.Services.AddSingleton<LocalRepoCoding>();

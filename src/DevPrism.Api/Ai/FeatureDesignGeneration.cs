@@ -26,7 +26,9 @@ internal static partial class ProjectChatEndpoints
         else if (input.Idea?.ReplaceLineEndings("\n").Trim() is { Length: > 0 and <= 2000 } idea
             && !idea.Any(ch => char.IsControl(ch) && ch != '\n') && !Sensitive(idea, credential.ApiKey)) prompt = idea;
         else return Invalid("idea", "Enter an idea up to 2,000 characters without credentials.");
-        var result = await model.GenerateFeatureDesign(credential, prompt, input.Visual, ct);
+        if (input.UsageGroup == Guid.Empty) return Invalid("usageGroup", "Use a valid design draft ID.");
+        var result = await model.GenerateFeatureDesign(credential, prompt, input.Visual, ct,
+            new(projectId, input.Visual ? "Visual design" : "Feature specification", Correlation: input.UsageGroup, Actor: db.WorkspaceUserId));
         if (result.State != TestState.Succeeded) return DesignDraftProblem(result, input.Visual);
         return Results.Ok(result);
     });
@@ -59,13 +61,14 @@ internal static partial class ProjectChatEndpoints
     }
 
     internal sealed record DesignGeneration(bool AllowIbm, bool Visual, string? Idea = null, string? Title = null,
-        string? Description = null, string?[]? Criteria = null);
+        string? Description = null, string?[]? Criteria = null, Guid? UsageGroup = null);
 }
 
 internal sealed partial class OpenCodeModelProbe
 {
     /// <summary>Returns structured data; the gateway is never offered Penpot tools or destination credentials.</summary>
-    internal async Task<DesignDraftResult> GenerateFeatureDesign(IbmProfiles.ProbeCredential credential, string input, bool visual, CancellationToken ct)
+    internal async Task<DesignDraftResult> GenerateFeatureDesign(IbmProfiles.ProbeCredential credential, string input, bool visual, CancellationToken ct,
+        DevelopmentUsage.Attribution attribution)
     {
         const string spec = """
             Turn the user's idea into a concise feature specification in their language. Preserve explicit existing behavior and mark assumptions in the description. Give observable acceptance criteria, including relevant error or empty states. Return one JSON object, no Markdown, with exactly these fields: {"title":"Example feature","description":"What should change and what stays the same.","criteria":["A user can complete the intended action.","The empty state tells the user what to do next."]}. Use a title of at most 120 characters, a description of at most 2000 characters, and 2 to 4 single-line criteria of at most 140 characters each. Do not produce code or claim anything has been implemented.
@@ -91,7 +94,7 @@ internal sealed partial class OpenCodeModelProbe
                 Content = JsonContent.Create(new { model = credential.ModelId, stream = false, max_tokens = maxTokens,
                     messages = new[] { new ChatMessage("system", system), new ChatMessage("user", input) } }),
             };
-            var result = await Send(request, credential.ApiKey, root => ParseDesignDraft(root, visual, credential.ApiKey), ct, TimeSpan.FromSeconds(60));
+            var result = await Send(request, credential.ApiKey, root => ParseDesignDraft(root, visual, credential.ApiKey), ct, TimeSpan.FromSeconds(60), attribution, credential.ModelId);
             return result.Value ?? new(result.Failure);
         }
     }

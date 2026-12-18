@@ -64,10 +64,12 @@ internal static partial class ProjectChatEndpoints
                      || !EF.Functions.JsonExists(row.ReplyJson, "Context")))
                 .OrderByDescending(row => row.Position).Take(MaxConversationExchanges + 1).ToArrayAsync(ct);
         var (history, limited) = ConversationHistory(recent);
-        var conversation = await probe.Converse(profile, expectedModel, text, history, ct, facts, verifySources: true);
+        var conversation = await probe.Converse(profile, expectedModel, text, history, ct, facts, verifySources: true,
+            attribution: new(projectId, "Ask Prism", focus?.Id, input.RequestId));
         if (conversation is not { State: TestState.Succeeded, Answer: { } response, ModelId: { } model })
         {
-            if (conversation.State is TestState.ModelChanged or TestState.SensitiveInput) return PlanningProblem(conversation.State, conversation: true);
+            if (conversation.State is TestState.ModelChanged or TestState.SensitiveInput or TestState.UsageUnavailable)
+                return PlanningProblem(conversation.State, conversation: true);
             return await Fallback($"IBM nu a produs un răspuns verificabil ({conversation.State}). Dovezile disponibile sunt mai jos.");
         }
         var reply = new Reply("IbmConversation", [], false, null, new(model, conversation.ElapsedMs, conversation.InputTokens, conversation.OutputTokens),
@@ -123,6 +125,7 @@ internal static partial class ProjectChatEndpoints
         TestState.ProviderUnavailable or TestState.TransportFailed when conversation =>
             Results.Problem(statusCode: 502, title: "Could not get a reply from IBM. No retry was made."),
         TestState.ModelChanged => Conflict("The OpenCode model changed. Reopen this conversation and enable AI for the new model."),
+        TestState.UsageUnavailable => Results.Problem(statusCode: 503, title: "Prism could not record model usage. No IBM request was sent."),
         _ => DraftProblem(state),
     };
 

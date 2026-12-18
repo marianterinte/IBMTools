@@ -15,7 +15,7 @@ internal sealed partial class OpenCodeModelProbe
         """;
 
     /// <summary>Sends only the explicitly selected message (no history or project data) and returns validated local fields.</summary>
-    internal async Task<DraftObservation> DraftFeature(IbmProfiles.Profile profile, string text, CancellationToken ct)
+    internal async Task<DraftObservation> DraftFeature(IbmProfiles.Profile profile, string text, CancellationToken ct, DevelopmentUsage.Attribution attribution)
     {
         var state = profile.PrepareTest(out var credential);
         if (credential is null) return new(state);
@@ -31,7 +31,7 @@ internal sealed partial class OpenCodeModelProbe
                 max_tokens = 1024,
             }),
         };
-        var result = await Send(request, credential.ApiKey, root => ParseDraft(root, credential), ct);
+        var result = await Send(request, credential.ApiKey, root => ParseDraft(root, credential), ct, attribution: attribution, model: credential.ModelId);
         return (result.Value ?? new DraftObservation(result.Failure)) with { ElapsedMs = result.ElapsedMs };
     }
 

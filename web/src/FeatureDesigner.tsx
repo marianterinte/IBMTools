@@ -14,7 +14,7 @@ type DesignProvider = 'Figma' | 'PenpotLocal'
 type Selection = { id: string; provider: string; sourceUrl: string }
 type Specification = { title: string; description: string; criteria: string[] }
 type CreatedDesign = { designOperationId: string; url: string; frameId: string }
-type VisualDraft = { brief: Specification; layout: PenpotLayout; requestId: string }
+type VisualDraft = { brief: Specification; layout: PenpotLayout; requestId: string; usageGroup?: string }
 type Recovery = { visual: VisualDraft; url: string; label?: string; created?: CreatedDesign; saveId?: string }
 type Revision = { featureId: string; expectedRevision: string; brief: Specification; previousUrl: string }
 type Destination = { status: string; url?: string; fileName?: string; pageName?: string }
@@ -71,6 +71,7 @@ function DesignForm({ projectId, revision }: { projectId: string; revision?: Rev
   const account = useWorkspaceSession()
   const recoveryKey = `devprism.penpot.review.${account?.account.id ?? 'signed-out'}.${projectId}${revision ? `.${revision.featureId}.${revision.expectedRevision}` : ''}`
   const [recovered] = useState(() => account?.account.canManageWorkstation ? recoverDesign(recoveryKey) : undefined)
+  const [usageGroup] = useState(() => recovered?.visual.usageGroup ?? crypto.randomUUID())
   const [mode, setMode] = useState<DesignMode>(recovered || revision ? 'penpot-ai' : 'none')
   const [provider, setProvider] = useState<DesignProvider>()
   const [attachment, setAttachment] = useState('paste')
@@ -97,8 +98,8 @@ function DesignForm({ projectId, revision }: { projectId: string; revision?: Rev
     queryFn: ({ signal }) => featureDeliveryRequest<Destination>(`${api}/feature-briefs/penpot/destination`, { method: 'POST', signal }) })
   const generation = useMutation({
     mutationFn: (input: { idea: string } | { brief: Specification }) => featureDeliveryRequest<{ specification?: Specification; layout?: PenpotLayout }>(
-      `${api}/feature-briefs/generate`, deliveryPost('idea' in input ? { allowIbm: true, visual: false, idea: input.idea }
-        : { allowIbm: true, visual: true, ...input.brief })),
+      `${api}/feature-briefs/generate`, deliveryPost('idea' in input ? { allowIbm: true, visual: false, idea: input.idea, usageGroup }
+        : { allowIbm: true, visual: true, ...input.brief, usageGroup })),
     onSuccess: (result, input) => {
       if (result.specification) {
         setTitle(result.specification.title)
@@ -106,7 +107,7 @@ function DesignForm({ projectId, revision }: { projectId: string; revision?: Rev
         setCriteria(result.specification.criteria.join('\n'))
         if (!dispatched) setVisual(undefined)
       } else if (result.layout && 'brief' in input) {
-        setVisual({ brief: input.brief, layout: result.layout, requestId: crypto.randomUUID() })
+        setVisual({ brief: input.brief, layout: result.layout, requestId: crypto.randomUUID(), usageGroup })
         setCreated(undefined)
         setDispatched(false)
       }
@@ -127,7 +128,7 @@ function DesignForm({ projectId, revision }: { projectId: string; revision?: Rev
   const save = useMutation({
     mutationFn: (body: Specification & { requestId: string; designOperationId?: string; designSelectionId?: string; designUrl?: string; designProvider?: DesignProvider }) =>
       featureDeliveryRequest<{ featureId: string }>(`${api}/feature-briefs`, deliveryPost({ ...body,
-        featureId: revision?.featureId, expectedRevision: revision?.expectedRevision })),
+        featureId: revision?.featureId, expectedRevision: revision?.expectedRevision, usageGroup })),
     onSuccess: ({ featureId }, body) => {
       try { sessionStorage.removeItem(recoveryKey) } catch { /* Optional browser storage. */ }
       void cache.invalidateQueries({ queryKey: ['project', projectId, 'features'] })

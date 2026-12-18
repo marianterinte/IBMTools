@@ -83,8 +83,8 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
             await SaveWizardStage(db, job, "Implementing", clock, ct);
             WizardEvidence evidence;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            // Two bounded model calls (only when the first edit is malformed) plus two isolated checks.
-            deadline.CancelAfter(TimeSpan.FromMinutes(5));
+            // Allow up to three bounded edit formats plus the two isolated checks and Git reads.
+            deadline.CancelAfter(TimeSpan.FromMinutes(7));
             try { evidence = await Implement(job, db, deadline.Token); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
             { evidence = new(new("RunnerFailed", "The local run reached its time limit. Review the last stage and retry the same feature. Nothing was published.")); }
@@ -130,7 +130,7 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
             approvedBranch: WizardBranch(job.Id, target), progress: (stage, token) => SaveWizardStage(db, job, stage, clock, token),
             failedCheck: failedCheck, checkProfile: target.CheckProfile, designContext: target.PenpotContext?.Layout,
             codeRules: target.CodeRules, decisions: decisions.Select(decision => $"{decision.Key} (revision {decision.Revision}): {decision.Statement}").ToArray(),
-            candidate: candidate, saveCandidate: SaveCandidate);
+            candidate: candidate, saveCandidate: SaveCandidate, usageFeatureId: job.FeatureId);
         if (result.Result is not { Status: "Passed", Commit: { } head }) return new(result.Result);
         var diff = await runner.ReadFeatureDiff(job.ProjectId, target.Repo, target.Base, head, ct);
         if (diff is null) return new(result.Result with { Status = "DiffUnavailable", Message = "The verified diff could not be loaded for approval." });

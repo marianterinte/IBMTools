@@ -10,6 +10,7 @@ internal static class MonitoringEndpoints
     internal static void MapMonitoring(this RouteGroupBuilder api)
     {
         var routes = api.MapGroup("/projects/{projectId:guid}/monitoring");
+        routes.MapDevelopmentCosts();
         routes.MapGet("", (Guid projectId, IConfiguration config) => MonitoringDemo.Enabled(config, projectId)
                 ? new Profile(true, MonitoringDemo.Dashboard(projectId), "http://127.0.0.1:5181/") : new Profile(false))
             .Produces<Profile>().Produces(404).ProducesProblem(503);

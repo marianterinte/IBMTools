@@ -42,8 +42,9 @@ internal sealed partial class OpenCodeModelProbe
 
     /// <summary>Requests a conversational answer from bounded evidence, without an executable tool catalog.</summary>
     internal Task<PlanningObservation> Converse(IbmProfiles.Profile profile, string expectedModel, string message,
-        PlanningExchange[] history, CancellationToken ct, PlanningFact[]? facts = null, bool verifySources = false) =>
-        RequestReply(profile, expectedModel, message, history, facts ?? [], conversation: true, ct, verifySources: verifySources);
+        PlanningExchange[] history, CancellationToken ct, PlanningFact[]? facts = null, bool verifySources = false,
+        DevelopmentUsage.Attribution? attribution = null) =>
+        RequestReply(profile, expectedModel, message, history, facts ?? [], conversation: true, ct, verifySources: verifySources, attribution: attribution);
 
     /// <summary>Requests one reviewable plan using an already consented snapshot, with no executable tools.</summary>
     internal Task<PlanningObservation> Plan(IbmProfiles.Profile profile, string expectedModel, string message,
@@ -52,11 +53,13 @@ internal sealed partial class OpenCodeModelProbe
 
     /// <summary>Creates a structured proposal without reading or continuing a chat transcript.</summary>
     internal Task<PlanningObservation> DraftFeaturePlan(IbmProfiles.Profile profile, string model, string request,
-        PlanningFact[] facts, CancellationToken ct) => RequestReply(profile, model, request, [], facts, conversation: false, ct, wizard: true);
+        PlanningFact[] facts, CancellationToken ct, DevelopmentUsage.Attribution attribution) =>
+        RequestReply(profile, model, request, [], facts, conversation: false, ct, wizard: true, attribution: attribution);
 
     /// <summary>Applies the same consent, secret checks and gateway limits to both AI modes.</summary>
     private async Task<PlanningObservation> RequestReply(IbmProfiles.Profile profile, string expectedModel, string message,
-        PlanningExchange[] history, PlanningFact[] facts, bool conversation, CancellationToken ct, bool wizard = false, bool verifySources = false)
+        PlanningExchange[] history, PlanningFact[] facts, bool conversation, CancellationToken ct, bool wizard = false, bool verifySources = false,
+        DevelopmentUsage.Attribution? attribution = null)
     {
         var state = profile.PrepareTest(out var credential);
         if (credential is null) return new(state);
@@ -105,7 +108,7 @@ internal sealed partial class OpenCodeModelProbe
             }),
         };
         var result = await Send(request, credential.ApiKey, root => conversation ? verifySources ? ParseGrounded(root, credential, facts) : ParseConversation(root, credential)
-            : ParsePlanning(root, credential), ct);
+            : ParsePlanning(root, credential), ct, attribution: attribution, model: credential.ModelId);
         var first = (result.Value ?? new PlanningObservation(result.Failure)) with { ElapsedMs = result.ElapsedMs };
         if (conversation || first.State != TestState.InvalidDraft) return first;
 
@@ -115,7 +118,7 @@ internal sealed partial class OpenCodeModelProbe
         {
             Content = JsonContent.Create(new { model = credential.ModelId, messages, stream = false, max_tokens = 4096 }),
         };
-        var second = await Send(repair, credential.ApiKey, root => ParsePlanning(root, credential), ct);
+        var second = await Send(repair, credential.ApiKey, root => ParsePlanning(root, credential), ct, attribution: attribution, model: credential.ModelId);
         return (second.Value ?? new PlanningObservation(second.Failure)) with { ElapsedMs = first.ElapsedMs + second.ElapsedMs };
     }
 

@@ -16,14 +16,15 @@ internal sealed partial class OpenCodeModelProbe : IDisposable
     private static readonly Uri ChatEndpoint = new("https://api.servicesessentials.ibm.com/v1/chat/completions");
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(20);
     private readonly HttpClient http;
+    private readonly DevelopmentUsage? usageLedger;
     private int running;
 
-    public OpenCodeModelProbe() : this(new HttpClientHandler
+    public OpenCodeModelProbe(DevelopmentUsage usageLedger) : this(new HttpClientHandler
     {
         AllowAutoRedirect = false,
         UseCookies = false,
         UseProxy = false,
-    }) { }
+    }) { this.usageLedger = usageLedger; }
 
     internal OpenCodeModelProbe(HttpMessageHandler handler) => http = new HttpClient(handler)
     {
@@ -63,13 +64,25 @@ internal sealed partial class OpenCodeModelProbe : IDisposable
 
     /// <summary>Uses one shared slot, timeout and response limit; never exposes an upstream error body.</summary>
     private async Task<Exchange<T>> Send<T>(HttpRequestMessage request, string key, Func<JsonElement, T> parse, CancellationToken ct,
-        TimeSpan? requestDeadline = null) where T : class
+        TimeSpan? requestDeadline = null, DevelopmentUsage.Attribution? attribution = null, string? model = null) where T : class
     {
         if (Interlocked.Exchange(ref running, 1) != 0) return new(null, TestState.Busy, null);
         var started = Stopwatch.GetTimestamp();
-        Exchange<T> Outcome(TestState failure, T? value = null) => new(value, failure, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        Guid? usageId = null;
+        int? input = null, output = null;
+        var outcome = "Unconfirmed";
+        Exchange<T> Outcome(TestState failure, T? value = null)
+        {
+            outcome = failure == TestState.Succeeded ? "ResponseReceived" : failure.ToString();
+            return new(value, failure, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        }
         try
         {
+            if (usageLedger is not null && attribution is not null && model is not null)
+            {
+                usageId = await usageLedger.Begin(attribution, model, ct);
+                if (usageId is null) return Outcome(TestState.UsageUnavailable);
+            }
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(requestDeadline ?? Deadline);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
@@ -91,13 +104,20 @@ internal sealed partial class OpenCodeModelProbe : IDisposable
                 return Outcome(TestState.InvalidResponse);
             await using var body = await response.Content.ReadAsStreamAsync(timeout.Token);
             using var document = await JsonDocument.ParseAsync(body, new JsonDocumentOptions { MaxDepth = 24 }, timeout.Token);
+            Property(document.RootElement, "usage", out var usage);
+            input = Tokens(usage, "prompt_tokens");
+            output = Tokens(usage, "completion_tokens");
             return Outcome(TestState.Succeeded, parse(document.RootElement));
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return Outcome(TestState.TimedOut); }
         catch (JsonException) { return Outcome(TestState.InvalidResponse); }
         catch (Exception error) when (error is HttpRequestException or IOException)
         { return Outcome(TestState.TransportFailed); }
-        finally { Volatile.Write(ref running, 0); }
+        finally
+        {
+            try { if (usageId is Guid id) await usageLedger!.Complete(id, outcome, input, output); }
+            finally { Volatile.Write(ref running, 0); }
+        }
     }
 
     /// <summary>Reads a property without assuming a provider-controlled JSON value is an object.</summary>
@@ -118,7 +138,7 @@ internal sealed partial class OpenCodeModelProbe : IDisposable
         ContractUnverified, StorageUnreadable, KeyRequired, ModelRequired, Ready, Busy,
         Succeeded, MarkerMismatch, AuthenticationRejected, AccessDenied, RateLimited, RequestRejected,
         ProviderUnavailable, InvalidResponse, NoAssistantText, TransportFailed, TimedOut,
-        SensitiveInput, NoFeatureDraft, InvalidDraft, ModelChanged,
+        SensitiveInput, NoFeatureDraft, InvalidDraft, ModelChanged, UsageUnavailable,
     }
 
     internal sealed record Observation(TestState State, long? ElapsedMs = null, int? InputTokens = null, int? OutputTokens = null);

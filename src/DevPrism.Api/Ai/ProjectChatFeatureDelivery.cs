@@ -63,7 +63,7 @@ internal static partial class ProjectChatEndpoints
                     && string.Equals(previous.Delivery.BoardUrl, board.Url, StringComparison.OrdinalIgnoreCase)) return Results.Ok(previous);
                 if (profiles.Find(IbmProfiles.CodingAgents) is not { } profile) return Conflict("Configure the IBM OpenCode profile first.");
 
-                var run = await runner.ImplementFeature(projectId, version, repo, plan.Proposal, profile, input.ExpectedModel, model, ct);
+                var run = await runner.ImplementFeature(projectId, version, repo, plan.Proposal, profile, input.ExpectedModel, model, ct, usageFeatureId: receipt.FeatureId);
                 if (run.Result is not { Status: "Passed", Branch: { } branch, Commit: { } commit })
                 {
                     // Keep any prior publication links if a partial delivery now needs a fresh base.
@@ -110,7 +110,10 @@ internal static partial class ProjectChatEndpoints
                 return Conflict("The tested diff or model profile is unavailable.");
             var evidence = current.Result.Run.Message + "\n" + string.Join('\n', (current.Result.Run.Output ?? "").Split('\n')
                 .Where(line => line.StartsWith("Prism: ", StringComparison.Ordinal)));
-            var review = await model.ReviewFeature(profile, input.ExpectedModel, diff, string.Join('\n', current.Plan.Proposal.AcceptanceCriteria), evidence, ct);
+            var feature = await db.ChatPlanReceipts.Where(row => row.ProjectId == projectId && row.SessionId == sessionId && row.PlanVersion == version)
+                .Select(row => (Guid?)row.FeatureId).SingleOrDefaultAsync(ct);
+            var review = await model.ReviewFeature(profile, input.ExpectedModel, diff, string.Join('\n', current.Plan.Proposal.AcceptanceCriteria), evidence, ct,
+                new(projectId, "Code review", feature));
             if (review is null) return Conflict("IBM did not return a usable review.");
             var result = current.Result with { Review = new(current.Pull.Head, review) };
             await runner.SaveFeatureResult(projectId, version, current.Repository, result, ct);

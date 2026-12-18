@@ -1,21 +1,35 @@
 // ADR-37. Shows the selected project's Grafana dashboard and bounded MCP error read.
 import { useMutation } from '@tanstack/react-query'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { featureDeliveryRequest as request } from './featureDeliveryApi'
 import { Badge, PageIntro } from './WorkspaceUi'
 import { useWorkspaceSession } from './workspaceSessionContext'
 import { useMonitoringProfile } from './monitoringApi'
+import { DevelopmentCosts } from './DevelopmentCosts'
 
 type ErrorRead = { status: string; query: string; exploreUrl?: string; errors: { id: string; timestamp: string }[] }
 
-export function ProjectMonitoring({ projectId }: { projectId: string }) {
+export function ProjectMonitoring({ projectId, canManage }: { projectId: string; canManage: boolean }) {
+  const [params, setParams] = useSearchParams()
+  const costs = params.get('tab') === 'development-costs'
+  return <>
+    <PageIntro eyebrow="Project / Observability" title="Monitoring" description="Inspect runtime logs and track the model usage for this project." />
+    <nav className="explorer-views" aria-label="Monitoring views">
+      <Link className={`button ${costs ? 'button-secondary' : 'button-primary'}`} aria-current={costs ? undefined : 'page'} to="?tab=logs">Logs</Link>
+      <Link className={`button ${costs ? 'button-primary' : 'button-secondary'}`} aria-current={costs ? 'page' : undefined} to="?tab=development-costs">Development Costs</Link>
+    </nav>
+    {costs ? <DevelopmentCosts projectId={projectId} canManage={canManage} days={Number(params.get('days')) || 30}
+      onDaysChange={days => setParams({ tab: 'development-costs', days: String(days) })} /> : <MonitoringLogs projectId={projectId} />}
+  </>
+}
+
+function MonitoringLogs({ projectId }: { projectId: string }) {
   const profile = useMonitoringProfile(projectId)
   const account = useWorkspaceSession()
   const logs = useMutation({ mutationFn: () => request<ErrorRead>(`/api/v1/projects/${projectId}/monitoring/errors`, { method: 'POST' }) })
   const target = profile.data
   const result = logs.data
   return <>
-    <PageIntro eyebrow="Project / Observability" title="Monitoring" description="Open the project’s Grafana dashboard or check recent demo errors through MCP." />
     {profile.isPending ? <p role="status">Loading monitoring settings…</p> : null}
     {profile.isError ? <p role="alert" className="notice error">{profile.error.message}</p> : null}
     {target && !target.configured ? <p className="notice">No Grafana monitoring target is configured for this project.</p> : null}

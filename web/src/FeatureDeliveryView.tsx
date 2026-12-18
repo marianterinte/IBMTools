@@ -15,7 +15,7 @@ import { deliveryCheckProfiles, deliveryPost, featureDeliveryRequest, implementa
 
 const status: Record<string, string> = {
   Queued: 'Queued', Implementing: 'Preparing the workspace', PreparingTask: 'Preparing the GitHub task', StartingTask: 'Moving the task to In Progress',
-  WritingCode: 'Implementing the change', FixingChecks: 'Fixing the failed checks', TestingApi: 'Building and testing the API', TestingWeb: 'Building and testing React', SavingCommit: 'Saving the verified commit',
+  WritingCode: 'Implementing the change', RecoveringEdit: 'Retrying with a different edit format', FixingChecks: 'Fixing the failed checks', TestingApi: 'Building and testing the API', TestingWeb: 'Building and testing React', SavingCommit: 'Saving the verified commit',
   ReadyToPublish: 'Ready to publish', Publishing: 'Checking the approved changes', PushingBranch: 'Publishing the branch',
   ConfirmingIssue: 'Verifying the GitHub issue', OpeningPullRequest: 'Opening or verifying the PR', SyncingBoard: 'Updating the project board',
   BoardUpdating: 'Updating the project board',
@@ -25,7 +25,7 @@ const status: Record<string, string> = {
 }
 const implementationSteps = ['Prepare', 'Implement', 'API checks', 'React checks', 'Save commit']
 const publicationSteps = ['Verify', 'Push branch', 'Confirm issue', 'Open PR']
-const implementationStep: Record<string, number> = { WritingCode: 1, FixingChecks: 1, TestingApi: 2, TestingWeb: 3, SavingCommit: 4 }
+const implementationStep: Record<string, number> = { WritingCode: 1, RecoveringEdit: 1, FixingChecks: 1, TestingApi: 2, TestingWeb: 3, SavingCommit: 4 }
 
 /** Summarizes the first failing Node test, including for runs saved before stage tracking. */
 function summarizeFailure(run: NonNullable<Delivery['evidence']>['run']) {

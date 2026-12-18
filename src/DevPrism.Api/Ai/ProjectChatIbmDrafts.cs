@@ -22,7 +22,7 @@ internal static partial class ProjectChatEndpoints
             if (turns is null) return Results.NotFound();
             if (turns >= MaxTurns) return SessionFull();
             if (profiles.Find(IbmProfiles.CodingAgents) is not { } profile) return DraftProblem(State.ContractUnverified);
-            var result = await probe.DraftFeature(profile, text, ct);
+            var result = await probe.DraftFeature(profile, text, ct, new(projectId, "Feature specification", Correlation: input.RequestId));
             if (result is not { State: State.Succeeded, Title: { } title, Description: { } description,
                 AcceptanceCriteria: { } criteria, ModelId: { } model }) return DraftProblem(result.State);
             // Local features use one editable description field; bounded criteria fit within its existing limit.
@@ -42,6 +42,7 @@ internal static partial class ProjectChatEndpoints
         var (status, title) = state switch
         {
             State.Busy => (409, "An IBM request is already running. Try again when it finishes."),
+            State.UsageUnavailable => (503, "Prism could not record model usage. No IBM request was sent."),
             State.ContractUnverified => (409, "IBM drafting requires an OpenCode profile. ICA and Cline keys are stored only."),
             State.KeyRequired => (409, "Save the OpenCode API key in AI settings before drafting."),
             State.ModelRequired => (409, "Save the approved OpenCode Model ID in AI settings before drafting."),

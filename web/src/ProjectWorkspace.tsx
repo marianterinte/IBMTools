@@ -214,7 +214,7 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
       </Suspense> : null}
       {current === 'chat' ? <ProjectChat key={project.data.id} projectId={project.data.id} /> : null}
        {current === 'preview' ? <AppPreview key={project.data.id} projectId={project.data.id} canManage={project.data.canManage === true} /> : null}
-       {current === 'monitoring' ? <ProjectMonitoring key={project.data.id} projectId={project.data.id} /> : null}
+       {current === 'monitoring' ? <ProjectMonitoring key={project.data.id} projectId={project.data.id} canManage={project.data.canManage === true} /> : null}
       {current === 'delivery' ? <ProjectDelivery key={project.data.id} project={project.data} /> : null}
       {current === 'sync' ? <>
         <PageIntro eyebrow="Project / Activity" title="Sync" accent="history" />
