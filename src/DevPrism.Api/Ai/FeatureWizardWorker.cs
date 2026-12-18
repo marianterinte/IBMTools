@@ -105,6 +105,8 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
     private async Task<WizardEvidence> Implement(FeatureDeliveryPlanRecord job, DevPrismDbContext db, CancellationToken ct)
     {
         var target = ReadWizardSnapshot(job);
+        if (job.FeatureId is Guid id && !await FeatureWorkIsOpen(job.ProjectId, id, db, ct))
+            return new(new("ContextChanged", "Restore or reopen this feature before continuing implementation."));
         if (!await WizardTargetCurrent(job.ProjectId, target, db, ct) || !await CodeRulesCurrent(job.ProjectId, target, db, ct)
             || profiles.Find(IbmProfiles.CodingAgents) is not { } profile)
             return new(new("ContextChanged", "The project, design reference, decisions or model setup changed. Review a fresh plan."));

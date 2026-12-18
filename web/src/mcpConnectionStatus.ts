@@ -28,8 +28,8 @@ export async function mcpRequest<T>(path: string, options?: RequestInit): Promis
 }
 
 /** Reads profile metadata, not a new provider probe. */
-export function useMcpProfiles(projectId?: string) {
-  return useQuery({ queryKey: ['mcp-profiles', projectId ?? null], retry: false,
+export function useMcpProfiles(projectId?: string, enabled = true) {
+  return useQuery({ queryKey: ['mcp-profiles', projectId ?? null], enabled, retry: false,
     queryFn: ({ signal }) => mcpRequest<McpProfile[]>(profilesPath(projectId), { signal }) })
 }
 

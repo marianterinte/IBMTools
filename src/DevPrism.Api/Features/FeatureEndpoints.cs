@@ -23,32 +23,42 @@ internal static partial class FeatureEndpoints
         features.MapDelete("/{featureId:guid}", Delete)
             .Produces(204).ProducesValidationProblem().Produces(404)
             .ProducesProblem(403).ProducesProblem(409).ProducesProblem(503);
+        features.MapPost("/{featureId:guid}/lifecycle", ChangeLifecycle).Produces<FeatureSummary>()
+            .ProducesValidationProblem().Produces(404).Produces(403).ProducesProblem(409).ProducesProblem(503);
     }
 
     private const int PageSize = 50;
 
     /// <summary>Returns a bounded, cursor-based page of this project's local registry.</summary>
-    private static async Task<IResult> List(Guid projectId, string? search, string? kind, string? after,
+    private static async Task<IResult> List(Guid projectId, string? search, string? kind, string? after, string? status,
         DevPrismDbContext db, IConfiguration configuration, CancellationToken ct)
     {
         if (!DatabaseConfigured(configuration)) return Unavailable();
         var term = search?.Trim();
         if (term is { Length: > 120 } || term?.Contains('\0') == true) return Invalid("search", "Enter at most 120 characters.");
         if (kind is not (null or FeatureRecord.Feature or FeatureRecord.UserStory)) return Invalid("kind", "Choose Feature or User Story.");
+        if (status is not (null or "open" or "done" or "archived")) return Invalid("status", "Choose Open, Done or Archived.");
         if (after is not null && (after.Length > 80 || !KeyPattern().IsMatch(after))) return Invalid("after", "Invalid page cursor.");
         try
         {
             if (!await OwnsProject(db, projectId, ct)) return Results.NotFound();
-            return Results.Ok(await SearchRegistry(db, projectId, term, kind, after, PageSize, ct));
+            return Results.Ok(await SearchRegistry(db, projectId, term, kind, after, PageSize, ct, status));
         }
         catch (Exception error) when (error is NpgsqlException or TimeoutException) { return Unavailable(); }
     }
 
     /// <summary>Shared registry query. Callers must validate the filter and authorize the project.</summary>
     internal static async Task<FeatureList> SearchRegistry(DevPrismDbContext db, Guid projectId, string? term,
-        string? kind, string? after, int limit, CancellationToken ct)
+        string? kind, string? after, int limit, CancellationToken ct, string? status = null)
     {
         var scope = db.Features.AsNoTracking().Where(row => row.ProjectId == projectId);
+        scope = status switch
+        {
+            "archived" => scope.Where(row => row.ArchivedAt != null),
+            "done" => scope.Where(row => row.ArchivedAt == null && row.DoneAt != null),
+            "open" => scope.Where(row => row.ArchivedAt == null && row.DoneAt == null),
+            _ => scope.Where(row => row.ArchivedAt == null),
+        };
         if (kind is not null) scope = scope.Where(row => row.Kind == kind);
         if (!string.IsNullOrEmpty(term))
         {
@@ -129,7 +139,8 @@ internal static partial class FeatureEndpoints
     private static partial Regex KeyPattern();
 
     /// <summary>Converts persistence data into the UI's feature metadata.</summary>
-    private static FeatureSummary ToSummary(FeatureRecord row) => new(row.Id, row.Key, row.Name, row.Description, row.Version, row.Kind);
+    private static FeatureSummary ToSummary(FeatureRecord row) => new(row.Id, row.Key, row.Name, row.Description, row.Version, row.Kind,
+        row.DoneAt, row.ArchivedAt, row.LifecycleRevision ?? 0);
 
     /// <summary>Reports a field-specific constraint without exposing implementation details.</summary>
     private static IResult Invalid(string field, string message) => Results.ValidationProblem(
@@ -146,7 +157,8 @@ internal static partial class FeatureEndpoints
     internal sealed record FeatureRequest(string? Key, string? Name, string? Description, string? Kind = null);
 
     /// <summary>Local feature metadata and current optimistic revision.</summary>
-    internal sealed record FeatureSummary(Guid Id, string Key, string Name, string Description, long Version, string Kind);
+    internal sealed record FeatureSummary(Guid Id, string Key, string Name, string Description, long Version, string Kind,
+        DateTimeOffset? DoneAt = null, DateTimeOffset? ArchivedAt = null, long LifecycleRevision = 0);
 
     /// <summary>One bounded local search page, with a continuation only when more rows exist.</summary>
     internal sealed record FeatureList(FeatureSummary[] Items, bool Truncated, string? NextCursor);

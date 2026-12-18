@@ -14,4 +14,8 @@ public sealed class FeatureRecord
     public required string Description { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
     public long Version { get; set; } = 1;
+    public DateTimeOffset? DoneAt { get; set; }
+    public DateTimeOffset? ArchivedAt { get; set; }
+    public long? LifecycleRevision { get; set; }
+    public Guid? DesignOperationId { get; set; }
 }

@@ -28,7 +28,7 @@ Prism este un workspace web local, deschis la `https://localhost:5081`. În juru
 - **Ask Prism:** răspunde despre proiectul activ și direcționează cererile de creare către wizard. La cerere, verifică un eșantion din repo și board, inclusiv fără a trimite date la IBM.
 - **New feature / Design feature:** poți salva local fără AI, porni direct spre plan și cod sau redacta întâi un brief cu design opțional. Cu Penpot MCP, Managerul poate aproba crearea unui frame editabil și atașarea lui automată la feature. Implementarea rulează pe profilul .NET + React DishRating; publicarea diff-ului, actualizarea boardului și merge-ul au aprobări separate.
 - **Repetarea demo-ului:** după confirmare, resetul complet poate închide lucrul activ din GitHub, arhiva cardurile și curăța datele de lucru Prism păstrând conectivitatea. Cu un starter configurat, poate readuce `main` la un homepage cu titlul „DishRating”, printr-un commit nou.
-- **Limite:** crearea pe canvas este un pilot Penpot delimitat; nu există scriere în Figma, editare generală de canvas, sincronizare bidirecțională a registrului, Watchtower, graf de dependențe sau orchestrare multi-agent. Azure DevOps nu are listare de board în Prism. G0–G3 din specificația inițială nu sunt declarate închise de funcțiile demo GitHub.
+- **Limite:** scrierea pe canvas este limitată la crearea de frame-uri revizuite în Penpot sau într-o sesiune Figma Remote MCP care oferă scriere. Nu există editare generală de canvas, sincronizare bidirecțională a registrului, Watchtower, graf de dependențe sau orchestrare multi-agent. Azure DevOps nu are listare de board în Prism. G0–G3 din specificația inițială nu sunt declarate închise de funcțiile demo GitHub.
 
 ## Schimbări din 16 decembrie 2026
 

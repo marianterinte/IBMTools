@@ -16,6 +16,7 @@ internal static partial class ProjectChatEndpoints
     {
         var scoped = db.Features.AsNoTracking().Where(row => row.ProjectId == projectId);
         if (selected is Guid id) return await scoped.SingleOrDefaultAsync(row => row.Id == id, ct);
+        scoped = scoped.Where(row => row.ArchivedAt == null);
         var terms = EvidenceTerms(text).Where(term => !FactTopic().IsMatch(term) && term is not ("mai" or "still" or "else" or "inca")).ToArray();
         if (FollowUp().IsMatch(NormalizeChat(text).TrimStart()) && terms.Length == 0) return await RecentFocus();
         var keys = FeatureKeyReference().Matches(NormalizeChat(text)).Select(match => match.Value).Distinct().Take(20).ToArray();

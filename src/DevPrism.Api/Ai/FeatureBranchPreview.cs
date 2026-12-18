@@ -37,6 +37,7 @@ internal static partial class ProjectChatEndpoints
                 return Invalid("head", "Select the tested commit of the linked pull request.");
             var row = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
             if (row is null) return Results.NotFound();
+            if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return ClosedFeature();
             var delivery = WizardView(row);
             if (delivery is not { State: "Published" or "PublishPartial", Evidence: { Run: { Status: "Passed", Branch: { } branch, Commit: { } tested }, Diff: not null } }
                 || delivery.Publication?.PullRequest is not { Merged: false } pr || pr.Number != input.Number || pr.Head != tested || input.Head != tested
@@ -49,6 +50,7 @@ internal static partial class ProjectChatEndpoints
             if (!await db.FeatureDeliveryPlans.AnyAsync(item => item.ProjectId == projectId && item.Id == row.Id
                 && item.FeatureId == featureId && item.UpdatedAt == row.UpdatedAt, ct))
                 return Conflict("Delivery changed during verification. Refresh the PR before starting a preview.");
+            if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return ClosedFeature();
             return BranchReceipt(preview.RequestBranch(projectId, featureId, new(delivery.Repository, branch, tested)));
         });
 

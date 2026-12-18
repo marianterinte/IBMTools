@@ -14,8 +14,8 @@ export async function penpotRequest<T>(path: string, options?: RequestInit): Pro
   return response.json()
 }
 
-export function usePenpotStatus() {
-  return useQuery({ queryKey: penpotStatusKey, queryFn: ({ signal }) => penpotRequest<PenpotStatus>(`${penpotApi}/status`, { signal }), retry: false })
+export function usePenpotStatus(enabled = true) {
+  return useQuery({ queryKey: penpotStatusKey, enabled, queryFn: ({ signal }) => penpotRequest<PenpotStatus>(`${penpotApi}/status`, { signal }), retry: false })
 }
 
 export function penpotCardStatus(status: ReturnType<typeof usePenpotStatus>) {

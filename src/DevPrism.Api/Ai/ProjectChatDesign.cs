@@ -63,12 +63,18 @@ internal static partial class ProjectChatEndpoints
                 catch (JsonException) { return Invalid("design", "The implementation options are invalid."); }
             }
             if (input?.UsePenpot == true && !context.User.IsInRole(WorkspaceAccess.Manager)) return Results.StatusCode(403);
+            var feature = await db.Features.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId && item.Id == featureId, ct);
+            if (feature is null) return Results.NotFound();
+            if (feature.DoneAt is not null || feature.ArchivedAt is not null) return ClosedFeature();
             var row = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
-            if (row is null) return Results.NotFound();
-            var view = WizardView(row);
-            if (!CanRefreshExistingPlan(row)) return Conflict("This feature may have an unconfirmed GitHub publication. Reconcile it from the feature overview before preparing implementation.");
-            var target = ReadWizardSnapshot(row);
+            if ((row is not null && !CanRefreshExistingPlan(row)) || (row is null && await db.ChatPlanReceipts.AnyAsync(item =>
+                    item.ProjectId == projectId && item.FeatureId == featureId, ct)))
+                return Conflict("This feature already has a delivery or earlier approval. Review existing work before preparing implementation.");
             var project = await db.Projects.AsNoTracking().SingleAsync(item => item.Id == projectId, ct);
+            var proposal = row is null ? new OpenCodeModelProbe.PlanningProposal(feature.Kind, feature.Name,
+                string.IsNullOrWhiteSpace(feature.Description) ? feature.Name : feature.Description, [], [], []) : WizardView(row).Proposal;
+            var target = row is null ? new WizardSnapshot(proposal.Description, "", "", Guid.Empty, "", project.Version, "", [], false, proposal,
+                ManualBrief: true, ExistingRecordVersion: feature.Version) : ReadWizardSnapshot(row);
             var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
             if (project is not { BackendStack: ".NET", FrontendStack: "React" } || GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo)
                 return Conflict("Configure the .NET and React delivery repository.");
@@ -79,7 +85,7 @@ internal static partial class ProjectChatEndpoints
             var currentSources = target.Sources;
             if (currentSources.Length == 0 || !await PlanningSourcesCurrent(projectId, currentSources, db, ct))
             {
-                var refreshed = await ReadPlanningContext(projectId, db, view.Proposal.Title, view.Proposal.Description, ct);
+                var refreshed = await ReadPlanningContext(projectId, db, proposal.Title, proposal.Description, ct);
                 if (refreshed.Limited) return Conflict("Too many local decisions match this feature. Review its scope before preparing implementation.");
                 currentSources = refreshed.Sources;
             }
@@ -103,9 +109,9 @@ internal static partial class ProjectChatEndpoints
             }
             var id = Guid.NewGuid();
             var next = target with { Repo = repo, Board = boardUrl, TrackerVersion = boardUrl.Length > 0 ? tracker!.Version : Guid.Empty, ProjectVersion = project.Version,
-                Base = basis, Model = credential.ModelId, Proposal = view.Proposal, CanWriteBoard = github.Token?.CanWriteProjects == true,
-                TrackDuringExecution = false, BriefFeatureId = featureId, Branch = DotNetReactBootstrap.WizardFeatureBranch(id, view.Proposal.Title),
-                PreviousRevision = row.UpdatedAt, Files = null, PenpotContext = designContext, CheckProfile = checkProfile, Sources = currentSources,
+                Base = basis, Model = credential.ModelId, Proposal = proposal, CanWriteBoard = github.Token?.CanWriteProjects == true,
+                TrackDuringExecution = false, BriefFeatureId = featureId, Branch = DotNetReactBootstrap.WizardFeatureBranch(id, proposal.Title),
+                PreviousRevision = row?.UpdatedAt, Files = null, PenpotContext = designContext, CheckProfile = checkProfile, Sources = currentSources,
                 CodeRulesRevision = project.CodeRulesRevision, CodeRules = ProjectCode.Guidance(project) };
             var draft = new FeatureDeliveryPlanRecord { ProjectId = projectId, Id = id, Snapshot = JsonSerializer.Serialize(next), State = "Draft", UpdatedAt = clock.GetUtcNow() };
             db.FeatureDeliveryPlans.Add(draft);

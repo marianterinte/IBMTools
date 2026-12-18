@@ -14,7 +14,7 @@ Din **Features → Design feature**, redactează specificația manual sau folose
 
 **Save designed feature** salvează atomic feature-ul și brief-ul în Prism. În fluxul vizual, **Create in Penpot and save feature** creează un frame în pagina verificată, îl recitește și salvează automat feature-ul cu linkul în tabul **Design**. Bifa **Publish to GitHub board**, debifată implicit, deschide după salvare review-ul de publicare, cu confirmare separată. Atașamentul nu este inclus în issue. La **Implement feature** poți porni din specificație sau bifa **Use the reviewed Penpot design in code** pentru un frame creat și confirmat prin MCP. Review-ul arată snapshotul care va ajunge la IBM dacă aprobi implementarea.
 
-În tabul **Design**, un link atașat manual este o referință. Pentru un frame Figma configurat în wizard, **Read frame outline** și **Load preview** sunt citiri MCP separate, la cerere. Linkul original rămâne disponibil și când citirile sunt limitate de cotă. Prism nu scrie pe canvasul Figma și nu trimite frame-ul Figma la model.
+În tabul **Design** al unui feature salvat, [Visual design](10-design-feature-mcp-propunere.md#generează-sau-regenerează-dintr-un-feature-salvat) generează un frame nou în Penpot sau Figma, după verificarea și aprobarea destinației. Pentru un frame Figma configurat în wizard, **Read frame outline** și **Load preview** sunt citiri MCP separate, la cerere. Linkul original rămâne disponibil și când citirile sunt limitate de cotă. Conținutul frame-ului Figma nu este trimis modelului de implementare.
 
 ### Publicare opțională a brief-ului
 

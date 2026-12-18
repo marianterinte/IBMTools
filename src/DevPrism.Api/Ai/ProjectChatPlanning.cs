@@ -138,7 +138,7 @@ internal static partial class ProjectChatEndpoints
             .Distinct(StringComparer.Ordinal).Take(8).Select(word => "%" + word + "%").ToArray();
         if (tokens.Length == 0) return new([], []);
         // Use a single text expression for ILIKE ANY; different column lengths otherwise infer conflicting array mappings.
-        var features = await db.Features.AsNoTracking().Where(row => row.ProjectId == projectId
+        var features = await db.Features.AsNoTracking().Where(row => row.ProjectId == projectId && row.ArchivedAt == null
             && tokens.Any(token => EF.Functions.ILike(row.Name + " " + row.Key + " " + row.Description, token)))
             .OrderBy(row => row.Key).Take(6).Select(row => new { row.Id, row.Key, row.Name, row.Kind, row.Version, row.Description }).ToArrayAsync(ct);
         var limited = features.Length > 5;

@@ -76,6 +76,7 @@ internal static partial class ProjectChatEndpoints
         var all = db.Features.AsNoTracking().Where(row => row.ProjectId == projectId);
         var needles = terms.Select(word => "%" + word + "%").ToArray();
         if (focus is not null) all = all.Where(row => row.Id == focus.Id);
+        else all = all.Where(row => row.ArchivedAt == null);
         var matches = needles.Length == 0 ? [] : await all.Where(row => needles.Any(term => EF.Functions.ILike(row.Key + " " + row.Name + " " + row.Description, term)))
             .OrderByDescending(row => row.CreatedAt).ThenBy(row => row.Key).Take(EvidenceFeatureLimit).ToArrayAsync(ct);
         var matched = matches.Select(row => row.Id).ToArray();

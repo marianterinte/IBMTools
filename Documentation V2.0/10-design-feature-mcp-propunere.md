@@ -15,7 +15,13 @@
 ## Provideri și proba necesară
 
 - **Penpot:** [MCP-ul oficial](https://help.penpot.app/mcp/) lucrează în sesiunea autentificată din editor; PAT-ul poate confirma echipa dacă pluginul nu furnizează ID-ul ei. Scrierea adaugă un frame și straturile lui; modelul furnizează doar date de layout validate (texte și dreptunghiuri, maximum 28 de straturi). Nu există fallback de scriere prin API. Un link atașat manual sau rămas din pilotul API poate fi deschis ca referință, dar nu activează folosirea frame-ului la implementare.
-- **Figma:** [Write to canvas](https://developers.figma.com/docs/figma-mcp-server/write-to-canvas/) cere un plan eligibil, client compatibil și drept de editare pe fișier. Este un flux diferit de capturarea unei pagini web. Până la o probă separată cu contul și clientul Prism, Figma rămâne opțiune de referință/citire. Un link, un PAT sau starea verde nu demonstrează write.
+- **Figma:** [Write to canvas](https://developers.figma.com/docs/figma-mcp-server/write-to-canvas/) cere un plan eligibil, client compatibil și drept de editare pe fișier. Din tabul **Design** al unui feature salvat, Prism verifică dacă profilul Remote MCP oferă `use_figma`, apoi verifică pagina din link (prima pagină pentru un link fără selecție). Un PAT REST sau Desktop MCP nu este suficient pentru scriere.
+
+## Generează sau regenerează dintr-un feature salvat
+
+Deschide **Design → Visual design** pe feature. Prism folosește descrierea salvată și criteriile de acceptare disponibile, plus notele opționale. Alege **Penpot MCP** sau **Figma Remote MCP**, verifică destinația și generează o schiță. **Review frame creation** afișează schița și linkul destinației înainte de confirmare. După succes ai un link direct la noul frame editabil; cadrele anterioare rămân în editor. Noua variantă se salvează separat de planurile și rezultatele de livrare deja aprobate. Dacă scrierea nu a fost confirmată, **Review or recheck frame** reia verificarea aceleiași operații, fără a crea un duplicat. Mockup-ul folosește straturi editabile de text și dreptunghiuri.
+
+**Verificare:** în Chrome, cu răspunsuri simulate pentru generare și scriere, a trecut fluxul pentru ambii provideri, inclusiv confirmarea explicită, reluarea aceleiași operații după reîncărcare și regenerarea într-un alt editor. API-ul real a respins o revizie veche și accesul Developer la scriere. Verificarea Penpot a raportat `PluginNotConnected`; scrierea noului flux în editoare nu a fost executată live.
 
 ## Pornire și probă MCP
 

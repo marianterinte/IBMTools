@@ -298,6 +298,10 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         feature.Property(row => row.Description).HasColumnName("description").HasMaxLength(2000);
         feature.Property(row => row.CreatedAt).HasColumnName("created_at");
         feature.Property(row => row.Version).HasColumnName("version").IsConcurrencyToken();
+        feature.Property(row => row.DoneAt).HasColumnName("done_at");
+        feature.Property(row => row.ArchivedAt).HasColumnName("archived_at");
+        feature.Property(row => row.LifecycleRevision).HasColumnName("lifecycle_revision").IsConcurrencyToken();
+        feature.Property(row => row.DesignOperationId).HasColumnName("design_operation_id");
         feature.HasIndex(row => new { row.ProjectId, row.Key }).IsUnique().HasDatabaseName("ux_features_project_key");
         feature.HasOne<ProjectRecord>().WithMany().HasForeignKey(row => row.ProjectId).OnDelete(DeleteBehavior.Restrict);
     }

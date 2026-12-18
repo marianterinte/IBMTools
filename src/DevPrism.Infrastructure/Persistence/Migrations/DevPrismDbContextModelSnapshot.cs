@@ -397,6 +397,10 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<DateTimeOffset?>("ArchivedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("archived_at");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -406,6 +410,14 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)")
                         .HasColumnName("description");
+
+                    b.Property<Guid?>("DesignOperationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("design_operation_id");
+
+                    b.Property<DateTimeOffset?>("DoneAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("done_at");
 
                     b.Property<string>("Key")
                         .IsRequired()
@@ -420,6 +432,11 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(16)")
                         .HasDefaultValue("feature")
                         .HasColumnName("kind");
+
+                    b.Property<long?>("LifecycleRevision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("lifecycle_revision");
 
                     b.Property<string>("Name")
                         .IsRequired()

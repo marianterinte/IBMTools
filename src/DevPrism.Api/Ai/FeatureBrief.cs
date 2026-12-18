@@ -128,12 +128,13 @@ internal static partial class ProjectChatEndpoints
     });
 
     /// <summary>Checks operator-authored content without imposing the model-generated task graph contract.</summary>
-    private static bool ValidManualBrief(PlanningProposal proposal, string? modelKey = null)
+    private static bool ValidManualBrief(PlanningProposal proposal, string? modelKey = null, bool existingRecord = false)
     {
         bool Valid(string? text, int max, bool multiline = false) => text is { Length: > 0 } && text.Length <= max
             && !string.IsNullOrWhiteSpace(text) && !text.Any(ch => char.IsControl(ch) && !(multiline && ch == '\n'))
             && !text.Contains("<!--", StringComparison.Ordinal) && !Sensitive(text, modelKey);
-        return proposal.Kind == FeatureRecord.Feature && Valid(proposal.Title, 120) && Valid(proposal.Description, 2000, multiline: true)
+        return (proposal.Kind == FeatureRecord.Feature || existingRecord && proposal.Kind == FeatureRecord.UserStory)
+            && Valid(proposal.Title, existingRecord ? 160 : 120) && Valid(proposal.Description, 2000, multiline: true)
             && proposal.AcceptanceCriteria is { Length: <= 4 } && proposal.AcceptanceCriteria.All(line => Valid(line, 140))
             && proposal.Assumptions is { Length: 0 } && proposal.Tasks is { Length: 0 };
     }
@@ -201,6 +202,7 @@ internal static partial class ProjectChatEndpoints
                 if (!await LockBriefProject(projectId, db, ct)) return Results.NotFound();
                 var found = await db.FeatureDeliveryPlans.SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
                 if (found is null || !ReadWizardSnapshot(found).ManualBrief) return Results.NotFound();
+                if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return ClosedFeature();
                 row = found;
                 var review = await BuildBriefPublicationReview(row, db, runner, github, clock, ct);
                 if (review.Approval is not { } current) return Conflict(review.Reason!);
@@ -243,6 +245,7 @@ internal static partial class ProjectChatEndpoints
     private static async Task<FeatureDeliveryPlanRecord?> EditableDesignBrief(Guid projectId, Guid featureId, DateTimeOffset? expected,
         DevPrismDbContext db, CancellationToken ct)
     {
+        if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return null;
         var row = await db.FeatureDeliveryPlans.SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
         return row is { State: "BriefSaved", Publication: null } && row.UpdatedAt == expected
             && ReadWizardSnapshot(row) is { ManualBrief: true, BriefDesign: { Provider: SourceSelection.Penpot, FrameId: not null, OperationId: not null } }

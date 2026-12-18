@@ -41,7 +41,7 @@ Runtime: [OpenAPI v1](https://localhost:5081/api/openapi/v1.json). În tabel, `P
 |---|---|
 | Sistem și proiecte | `GET /api/v1/health`; `GET, POST /api/v1/projects`; `GET P`; `PUT P/delivery-settings` |
 | Code | `GET P/code/repository/branches`; `GET P/code/repository` (branch, listă la SHA sau fișier la același SHA); `POST P/code/repository/folders` (commit confirmat de Manager, condiționat de SHA); `GET, PUT P/code/rules` (salvare cu revizie așteptată, doar manager) |
-| Registru și decizii | `GET, POST P/features`; `GET, DELETE F`; `GET, POST F/decisions`; `POST F/decisions/{versionId}/approve` |
+| Registru și decizii | `GET, POST P/features` (`status=open\|done\|archived` pentru listă); `GET, DELETE F`; `POST F/lifecycle` (arhivare, restaurare, Done sau redeschidere, cu revizie); `GET, POST F/decisions`; `POST F/decisions/{versionId}/approve` |
 | Surse, tracker, asocieri | `GET, POST P/source-selections`; `DELETE P/source-selections/{selectionId}`; `GET, PUT P/tracker`; `POST P/tracker/{version}/board/read`; `GET P/tracker/{version}/board/revision`; `POST P/board-links`; `GET F/board-links`; `DELETE F/board-links/{linkId}` |
 | Istoric Sync | `GET P/sync-runs`; `GET P/sync-runs/{runId}` |
 | Integrări | Grupurile `/api/v1/mcp`, `P/mcp`, `/api/v1/figma/rest/token`, `P/figma/rest/sources/{selectionId}/read`, `P/penpot-local`; callback-urile OAuth Figma și GitHub sunt la `/oauth/mcp/{provider}`, în afara OpenAPI. |

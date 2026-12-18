@@ -288,7 +288,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
     {evidence?.review && evidence.review.head === evidence.run.commit ? <section className="form-divider" aria-label="Prism review">
       <h3>Prism review · <code>{evidence.review.head.slice(0, 12)}</code></h3><p className="record-text">{evidence.review.notes}</p>
     </section> : null}
-    {confirmBoard ? <CreateDialog title={`Move the linked issue to ${confirmBoard.column}?`}
+     {confirmBoard && canManage ? <CreateDialog title={`Move the linked issue to ${confirmBoard.column}?`}
       description="Prism verifies the existing pull request and updates the linked issue on the displayed board."
       submitLabel="Sync issue on board" pendingLabel="Syncing…"
       pending={publish.isPending} error={publish.error} onDismiss={() => setConfirmBoard(undefined)}
@@ -301,7 +301,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
       description={codeReview.mode === 'publish' ? 'Check the exact diff before pushing this commit and opening a pull request.' : 'Inspect the patch recorded for the tested commit.'}
       tested={codeReview} branch={!codeChanged ? evidence?.run.branch : undefined} checksPassed={!codeChanged && checksPassed}
       onDismiss={() => setCodeReview(undefined)}
-      action={codeReview.mode === 'publish' ? {
+       action={codeReview.mode === 'publish' && canManage ? {
         label: 'Push changes and open PR', pendingLabel: 'Publishing…', pending: publish.isPending, disabled: codeChanged || !canPublish || active,
         note: 'Pushes the tested branch, creates or reuses the issue, and opens the PR. Prism does not update the board or merge at this step.',
         onApprove: () => publish.mutate({ mode: 'publish', base: codeReview.base, head: codeReview.head }),
@@ -319,7 +319,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
       {codeChanged && !publish.isPending ? <p className="notice error" role="alert">The delivery changed. Close this review and open the current tested changes.</p> : null}
       {codeReview.mode === 'publish' && publish.error ? <p className="notice error" role="alert">{publish.error.message}</p> : null}
     </FeatureCodeReview> : null}
-    {integration ? <FeatureCodeReview key="integration" title={`Review PR #${integration.number} before merging`}
+    {integration && canManage ? <FeatureCodeReview key="integration" title={`Review PR #${integration.number} before merging`}
       description="Confirm the tested changes before merging directly into main. GitHub’s merge requirements still apply."
       tested={integration} branch={!integrationChanged ? evidence?.run.branch : undefined} checksPassed={!integrationChanged && checksPassed}
       onDismiss={() => setIntegration(null)}
