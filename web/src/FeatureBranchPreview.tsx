@@ -1,4 +1,4 @@
-// Spec: Documentation V2.0/04-design-si-livrare.md. Keep the running preview tied to the tested PR revision.
+// ADR-41. Keep the running preview tied to a tested local or published revision.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Icon } from './WorkspaceUi'
 import { deliveryPost, featureDeliveryRequest } from './featureDeliveryApi'
@@ -7,8 +7,8 @@ type BranchStatus = { state: string; message: string; url?: string; revision?: s
   canStart?: boolean; canStop?: boolean; refreshFailed?: boolean }
 
 /** Runs a single feature in the separate review pod, without touching the main preview or the PR. */
-export function FeatureBranchPreview({ projectId, featureId, number, head, canStart }: {
-  projectId: string; featureId: string; number: number; head: string; canStart: boolean
+export function FeatureBranchPreview({ projectId, featureId, number, branch, head, canStart }: {
+  projectId: string; featureId: string; number?: number; branch?: string; head: string; canStart: boolean
 }) {
   const cache = useQueryClient()
   const key = ['project', projectId, 'branch-preview', featureId]
@@ -30,7 +30,9 @@ export function FeatureBranchPreview({ projectId, featureId, number, head, canSt
     && data.url === 'http://127.0.0.1:5182/'
   return <section className="form-divider" aria-label="Branch preview">
     <h3>Branch preview <code>{head.slice(0, 12)}</code></h3>
-    <p role="status">{data?.state === 'Ready' && !ready ? 'A different commit is running. Start this preview to review the current PR.'
+    {branch ? <p className="secondary">Branch: <code>{branch}</code></p> : null}
+    {number === undefined ? <p className="secondary">Review the tested local commit here before publishing. No pull request is required.</p> : null}
+    <p role="status">{data?.state === 'Ready' && !ready ? 'A different commit is running. Start a preview for this tested commit.'
       : data?.message ?? (status.isError ? 'Branch preview status unavailable.' : 'Checking the branch preview…')}
       {ready ? <> <Badge tone={data.refreshFailed ? 'warning' : 'good'}>Tested commit running</Badge></> : null}</p>
     <div className="button-row">

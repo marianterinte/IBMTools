@@ -49,6 +49,48 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
         Ai.DotNetReactBootstrap.ValidPublishBranch(branch) && ValidCommit(head)
             ? Observe(repository, head, null, paths, ct, $"refs/heads/{branch}") : Task.FromResult(new Observation("TargetUnconfirmed"));
 
+    /// <summary>Reads the fixed preview inputs from the approved local commit, without a checkout, fetch, or credential helper.</summary>
+    internal async Task<Observation> ReadLocalBranchFiles(string git, string directory, string repository, string branch, string head, string[] paths, CancellationToken ct)
+    {
+        if (!Ai.DotNetReactBootstrap.ValidPublishBranch(branch) || !ValidCommit(head)) return new("TargetUnconfirmed");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        var token = deadline.Token;
+        try
+        {
+            Task<Command> Read(string[] arguments, int limit) => Run(git, directory, arguments, limit, token, localOnly: true);
+            var origin = await Read(["config", "--local", "--get", "remote.origin.url"], 512);
+            var expectedOrigin = $"https://github.com/{repository}";
+            if (origin.Exit != 0 || origin.Limited || (!origin.Output.Trim().Equals(expectedOrigin, StringComparison.OrdinalIgnoreCase)
+                && !origin.Output.Trim().Equals(expectedOrigin + ".git", StringComparison.OrdinalIgnoreCase))) return new("TargetUnconfirmed");
+
+            var reference = $"refs/heads/{branch}^{{commit}}";
+            var tip = await Read(["rev-parse", "--verify", reference], 128);
+            if (tip.Exit != 0 || tip.Limited) return new("BranchMissing");
+            if (tip.Output.Trim() != head) return new("Changed");
+
+            var tree = await Read(["ls-tree", "-rlz", head, "--", .. paths], 8192);
+            if (tree.Exit != 0 || tree.Limited) return new("IncompleteTree");
+            var files = tree.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(row => ParseEntry(row)).OfType<Entry>().ToArray();
+            var excerpts = new List<Excerpt>(paths.Length);
+            foreach (var path in paths)
+            {
+                if (files.FirstOrDefault(file => file.Path == path && file.Mode == "100644") is not { } file)
+                    return new("FileUnavailable");
+                var blob = await Read(["cat-file", "blob", file.Sha], MaxFileBytes);
+                if (blob.Exit != 0 || blob.Limited || blob.Output.Any(ch => char.IsControl(ch) && ch is not ('\r' or '\n' or '\t')))
+                    return new("FileUnavailable");
+                excerpts.Add(new(path, blob.Output));
+            }
+            var current = await Read(["rev-parse", "--verify", reference], 128);
+            if (current.Exit != 0 || current.Limited || current.Output.Trim() != head) return new("Changed");
+            return new("Ready", head, [.. excerpts]);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new("TimedOut"); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException or DecoderFallbackException)
+        { return new("Unavailable"); }
+    }
+
     /// <summary>Samples committed code and first-parent history from one verified GitHub snapshot.</summary>
     internal Task<Observation> Investigate(string repository, string topic, bool useMain, CancellationToken ct) =>
         Observe(repository, null, topic, null, ct, useMain ? MainRef : "HEAD", investigate: true);
@@ -272,9 +314,9 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
     }
 
     /// <summary>Runs only fixed Git operations. Credentials, when enabled, are supplied by the local Git helper.</summary>
-    private async Task<Command> Run(string git, string directory, string[] args, int limit, CancellationToken ct)
+    private async Task<Command> Run(string git, string directory, string[] args, int limit, CancellationToken ct, bool localOnly = false)
     {
-        var helper = config["GitHubRead:CredentialHelper"] switch { "manager" => "manager", "store" => "store", _ => "" };
+        var helper = localOnly ? "" : config["GitHubRead:CredentialHelper"] switch { "manager" => "manager", "store" => "store", _ => "" };
         var start = new ProcessStartInfo(git)
         {
             WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true,
@@ -292,7 +334,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
         start.Environment["GIT_NO_LAZY_FETCH"] = "1";
         start.Environment["GIT_NO_REPLACE_OBJECTS"] = "1";
         start.Environment["LC_ALL"] = "C";
-        foreach (var arg in (string[])["-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "http.followRedirects=false",
+        foreach (var arg in (string[])["-c", "protocol.allow=never", "-c", localOnly ? "protocol.https.allow=never" : "protocol.https.allow=always", "-c", "http.followRedirects=false",
             "-c", "credential.interactive=never", "-c", "credential.helper=" + helper, .. args]) start.ArgumentList.Add(arg);
 
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Git could not start.");

@@ -271,7 +271,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
                  <ul className="compact-list">{reviewing.target.files?.map(file => <li key={file}><code>{file}</code></li>)}
                    {reviewing.target.sources?.map(source => <li key={source.id}><Link to={`${home}/${source.featureId}`}>{source.label}</Link> · revision {source.revision}</li>)}</ul>
                </details> : null}
-              <p className="secondary">Prism runs offline .NET and React builds and the available checks. Verify any remaining criteria manually.</p>
+              <p className="secondary">Prism runs offline .NET and React checks, then commits to the feature branch. Use the local preview to check the result before publishing.</p>
             </section> : <section className="wizard-card">
               <div className="wizard-card-heading"><span className="icon-tile"><Icon name="info" /></span><div><h2>What happens next</h2></div></div>
               <ul className="wizard-guide"><li><Icon name="file" /><span><strong>Review the plan</strong><small>Check scope and acceptance criteria before work starts.</small></span></li>

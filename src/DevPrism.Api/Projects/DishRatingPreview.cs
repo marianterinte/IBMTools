@@ -9,7 +9,7 @@ using DevPrism.Api.Ai;
 using DevPrism.Api.Mcp;
 
 /// <summary>Runs and observes one operator-configured preview without inheriting Prism credentials.</summary>
-internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationLifetime lifetime, GitHubRepoReader reader)
+internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationLifetime lifetime, GitHubRepoReader reader, DotNetReactBootstrap runner)
 {
     private const string OwnerLabel = "devprism.app-preview";
     private const string RevisionLabel = "devprism.preview-main";
@@ -276,10 +276,14 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
             if (repository is null) StageCheckout(profile, context.FullName);
             else
             {
-                var snapshot = branch is null ? await reader.ReadMainFiles(repository, SourceFiles, ct)
-                    : await reader.ReadTestedBranchFiles(repository, branch.Branch, branch.Head, SourceFiles, ct);
+                var snapshot = branch switch
+                {
+                    null => await reader.ReadMainFiles(repository, SourceFiles, ct),
+                    { Local: true } => await runner.ReadLocalFeaturePreview(profile.ProjectId, repository, branch.Branch, branch.Head, SourceFiles, ct),
+                    _ => await reader.ReadTestedBranchFiles(repository, branch.Branch, branch.Head, SourceFiles, ct),
+                };
                 if (snapshot is not { Status: "Ready", Commit: { } commit, Excerpts: { } excerpts })
-                    throw new PreviewFailure($"Could not load {(branch is null ? "GitHub main" : "the tested branch")} ({snapshot.Status}). Check the source and retry.");
+                    throw new PreviewFailure($"Could not load {(branch is null ? "GitHub main" : branch.Local ? "the tested local branch" : "the tested PR branch")} ({snapshot.Status}). Check the source and retry.");
                 var files = excerpts.ToDictionary(file => file.Path, file => file.Text);
                 if (!DotNetReactBootstrap.HasPreviewDependencies(files))
                     throw new PreviewFailure("The source changed the build dependencies. Update the offline preview profile before retrying.");
@@ -603,7 +607,7 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
     }
     private sealed record Pod(string Id, string? State, string? Revision, Guid? FeatureId);
     private sealed class PreviewFailure(string message) : Exception(message);
-    internal sealed record BranchSource(string Repository, string Branch, string Head);
+    internal sealed record BranchSource(string Repository, string Branch, string Head, bool Local);
 
     /// <summary>Safe preview state and available actions for the workspace; a URL is returned only when ready.</summary>
     internal sealed record Status(string State, string Message, string? Url = null, bool CanStart = false, bool CanStop = false,

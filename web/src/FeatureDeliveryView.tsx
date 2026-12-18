@@ -96,6 +96,9 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
   const codeChanged = codeReview != null && (!tested || tested.repository !== codeReview.repository || tested.base !== codeReview.base
     || tested.head !== codeReview.head || tested.diff !== codeReview.diff)
   const canPublish = Boolean(ready && !pull)
+  const previewLocal = canPublish && checksPassed && Boolean(evidence?.run.branch)
+  const previewPull = Boolean(pull && !pull.merged && checksPassed && ['Published', 'PublishPartial'].includes(delivery.state)
+    && pull.head === tested?.head && remotePull?.state === 'open' && remotePull.head === tested?.head)
   const deliveryStatus = merged ? 'Merged into main' : remotePull?.state === 'closed' ? 'PR closed without merge'
     : remotePull?.draft ? 'Draft PR' : pull && !remotePull ? 'PR status not verified'
     : remotePull?.state === 'open' ? 'PR open' : deliveryStatusLabels[delivery.state] ?? delivery.state
@@ -112,9 +115,11 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
       pending={resume.isPending} error={canFix ? resume.error : null} onRetry={() => resume.mutate(delivery.base)} />
       : evidence && !implementing ? <p>{evidence.run.message}</p> : null}
     {publication ? <p className={['PublishPartial', 'PublishUnknown'].includes(delivery.state) ? 'notice' : undefined}>{publication.message}</p> : null}
+    {canManage && account?.account.canManageWorkstation && tested && !integration && (previewLocal || pull) ? <FeatureBranchPreview projectId={projectId}
+      featureId={featureId} number={pull?.number} branch={evidence?.run.branch} head={tested.head} canStart={!active && (previewLocal || previewPull)} /> : null}
     {canManage && canPublish && tested ? <div className="delivery-next">
       <span className="icon-tile"><Icon name="code" /></span><div><span className="eyebrow">Next step</span><h3>Review the tested changes</h3>
-        <p>Inspect the diff and check results before opening the pull request.</p></div>
+      <p>Try the local preview, then review the diff and checks before opening the pull request.</p></div>
       <button type="button" className="button button-primary" aria-haspopup="dialog" disabled={active || review.isPending || merge.isPending}
         onClick={() => { publish.reset(); setCodeReview({ ...tested, mode: 'publish' }) }}>
         {delivery.state === 'ReadyToPublish' ? 'Review changes and publish' : 'Review and retry publishing'} <Icon name="arrow" />
@@ -125,8 +130,6 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
       <button type="button" className="button button-primary" aria-haspopup="dialog" disabled={active || review.isPending || merge.isPending || Boolean(mergeBlocked)}
         onClick={() => openIntegration(target)}>Review and merge <Icon name="arrow" /></button>
     </div> : null}
-    {canManage && account?.account.canManageWorkstation && pull && tested && !integration ? <FeatureBranchPreview projectId={projectId}
-      featureId={featureId} number={pull.number} head={tested.head} canStart={!active && !merged && remotePull?.state === 'open' && remotePull.head === tested.head} /> : null}
     <DeliveryArtifacts projectId={projectId} featureId={featureId} delivery={delivery} pullRead={pullRead} pullVerified={Boolean(remotePull)} />
     {checksPassed ? <p><Badge tone="good">Configured checks passed</Badge> <span className="secondary">{delivery.checkProfile ? `${deliveryCheckProfiles[delivery.checkProfile]}. ` : ''}Other criteria may need manual verification.</span></p> : null}
     <DeliveryCriteriaCoverage delivery={delivery} head={remotePull?.head ?? evidence?.run.commit} />
@@ -195,7 +198,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
       {integrationChanged ? <p className="notice error" role="alert">The delivery changed. Close this dialog and review the current pull request.</p> : null}
       {!integrationChanged && mergeBlocked ? <p className="notice" role="status">{mergeBlocked}</p> : null}
        {!integrationChanged && canManage && account?.account.canManageWorkstation ? <FeatureBranchPreview projectId={projectId}
-         featureId={featureId} number={integration.number} head={integration.head} canStart={!active && !merge.isPending && remotePull?.state === 'open' && remotePull.head === integration.head} /> : null}
+          featureId={featureId} number={integration.number} branch={evidence?.run.branch} head={integration.head} canStart={!active && !merge.isPending && previewPull} /> : null}
        {merge.error ? <p className="notice error" role="alert">{merge.error.message}</p> : null}
     </FeatureCodeReview> : null}
     {canManage && (delivery.state === 'NeedsNewPlan' || delivery.state === 'Blocked' || delivery.state === 'Interrupted') && !publication?.branchUrl && !pull
