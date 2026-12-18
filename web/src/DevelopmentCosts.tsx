@@ -6,7 +6,9 @@ import { deliveryPost, featureDeliveryRequest as request } from './featureDelive
 
 type Totals = { calls: number; inputTokens: number; outputTokens: number; missingUsage: number; missingRate: number; historical: number; priced: number; estimatedUsd: number | null }
 type Rate = { model: string; inputUsdPerMillion: number; outputUsdPerMillion: number }
+type ReferenceRate = Omit<Rate, 'model'> & { longContextAbove?: number | null; longInputUsdPerMillion?: number | null; longOutputUsdPerMillion?: number | null }
 type Report = { from: string; to: string; projectFeatures: number; limited: boolean; totals: Totals; knownModels: string[]; activeModel?: string; rates: Rate[];
+  referenceRates: Record<string, ReferenceRate>; referenceSource: string; referenceCheckedOn: string;
   features: { featureId?: string; name?: string; totals: Totals }[]; models: { model: string; totals: Totals }[];
   recent: { call: { id: string; featureId?: string; model: string; operation: string; startedAt: string; outcome: string; inputTokens: number | null; outputTokens: number | null }; featureName?: string; estimatedUsd: number | null }[] }
 
@@ -41,8 +43,9 @@ export function DevelopmentCosts({ projectId, days: selectedDays, onDaysChange, 
   const query = useQuery({ queryKey: [...key, days], queryFn: ({ signal }) => request<Report>(`${path}?days=${days}`, { signal }), retry: false })
   const report = query.data
   const [model, setModel] = useState('')
-  const selection = model || report?.activeModel || report?.knownModels[0] || ''
+  const selection = report?.knownModels.includes(model) ? model : report?.activeModel || report?.knownModels[0] || ''
   const rate = report?.rates.find(row => row.model === selection)
+  const reference = report?.referenceRates[selection]
   const save = useMutation({ mutationFn: (rate: Rate) => request<Rate>(`${path}/rates`, { ...deliveryPost(rate), method: 'PUT' }),
     onSuccess: async () => { await cache.invalidateQueries({ queryKey: key }) } })
   function saveRate(event: FormEvent<HTMLFormElement>) {
@@ -72,27 +75,36 @@ export function DevelopmentCosts({ projectId, days: selectedDays, onDaysChange, 
         {!report.totals.calls ? <p role="status">No model calls were recorded in this period.</p> : <p>{report.totals.priced} of {report.totals.calls} entries priced.{report.totals.missingUsage ? ` ${report.totals.missingUsage} missing token counts.` : ''}{report.totals.missingRate ? ` ${report.totals.missingRate} missing a model rate.` : ''}</p>}
         {report.limited ? <p className="notice">Totals cover the latest 10,000 entries in this period.</p> : null}
         {report.totals.historical ? <p className="secondary">Includes {report.totals.historical} older saved chat responses with model metadata.</p> : null}
-        <p className="secondary">Estimates apply the current project rates to reported input and output tokens. Actual IBM billing can differ. Earlier calls without saved usage cannot be reconstructed.</p>
+        <p className="secondary">Estimates use reported tokens and the saved project rate or the <a href={report.referenceSource} target="_blank" rel="noreferrer">OpenAI Standard reference rate</a> (checked {report.referenceCheckedOn}). Actual IBM billing can differ. Estimates use the regular input price for all input tokens, without cache discounts. Earlier calls without saved usage cannot be reconstructed.</p>
       </> : null}
     </section>
-    {report && canManage && report.knownModels.length ? <details className="panel">
-      <summary>Configure model rates</summary>
-      <p>Use your IBM contract rates in USD per million tokens. Saving a rate recalculates prior estimates for that model.</p>
+    {report && report.knownModels.length ? <details className="panel">
+      <summary>{canManage ? 'Configure model rates' : 'View model rates'}</summary>
+      <p>Rates are in USD per million tokens. Saved project rates override the reference rates.</p>
       <div className="form-field"><label htmlFor={modelId}>Model</label><select id={modelId} value={selection} onChange={event => { setModel(event.target.value); save.reset() }}>
         {report.knownModels.map(id => <option key={id} value={id}>{id}</option>)}
       </select></div>
+      {reference ? <p>OpenAI reference: {cost(reference.inputUsdPerMillion)} input / {cost(reference.outputUsdPerMillion)} output.
+        {reference.longContextAbove != null && reference.longInputUsdPerMillion != null && reference.longOutputUsdPerMillion != null
+          ? ` Above ${numbers.format(reference.longContextAbove)} input tokens per request: ${cost(reference.longInputUsdPerMillion)} input / ${cost(reference.longOutputUsdPerMillion)} output.` : ''}</p>
+        : <p>No public reference rate for this model ID.</p>}
+      {rate ? <p>Project override: {cost(rate.inputUsdPerMillion)} input / {cost(rate.outputUsdPerMillion)} output (flat rates).</p> : null}
+      {canManage ? <>
+      <p>Save only if you want to set flat project rates, for example from your IBM contract. This recalculates prior estimates for that model.</p>
       <form key={`${selection}:${rate?.inputUsdPerMillion}:${rate?.outputUsdPerMillion}`} onSubmit={saveRate}>
         <div className="field-grid">
-          <label className="form-field">Input · USD / million tokens<input type="number" required name="input" min="0" max="100000" step="0.000001" defaultValue={rate?.inputUsdPerMillion} /></label>
-          <label className="form-field">Output · USD / million tokens<input type="number" required name="output" min="0" max="100000" step="0.000001" defaultValue={rate?.outputUsdPerMillion} /></label>
+          <label className="form-field">Input · USD / million tokens<input type="number" required name="input" min="0" max="100000" step="0.000001" defaultValue={rate?.inputUsdPerMillion ?? reference?.inputUsdPerMillion} /></label>
+          <label className="form-field">Output · USD / million tokens<input type="number" required name="output" min="0" max="100000" step="0.000001" defaultValue={rate?.outputUsdPerMillion ?? reference?.outputUsdPerMillion} /></label>
         </div>
         <button type="submit" className="button button-primary" disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save rates'}</button>
       </form>
       {save.isSuccess ? <p role="status">Model rates saved.</p> : null}
       {save.error ? <p role="alert" className="notice error">{save.error.message}</p> : null}
+      </> : null}
     </details> : null}
     {report ? <>
-      <UsageTable title="Usage by model" heading="Model" rows={report.models.map(row => ({ id: row.model, label: row.model, totals: row.totals }))} />
+      <UsageTable title="Usage by model" heading="Model" rows={report.models.map(row => ({ id: row.model, label: <>{row.model}<br />
+        <small>{report.rates.some(rate => rate.model === row.model) ? 'Project rate' : report.referenceRates[row.model] ? 'OpenAI reference' : 'No rate'}</small></>, totals: row.totals }))} />
       <UsageTable title="Usage by feature (up to 100 groups)" heading="Feature" rows={report.features.map(row => ({ id: row.featureId ?? 'unassigned',
         label: row.name && row.featureId ? <Link to={`/projects/${projectId}/features/${row.featureId}`}>{row.name}</Link>
           : row.featureId ? 'Removed work item' : 'Project activity / unsaved drafts', totals: row.totals }))} />

@@ -1,4 +1,4 @@
-// ADR-39. Reports recorded project usage and estimates based on operator-provided model rates.
+// ADR-39. Reports recorded project usage and estimates using project overrides or public reference rates.
 namespace DevPrism.Api.Projects;
 
 using DevPrism.Api.Ai;
@@ -52,18 +52,27 @@ internal static class DevelopmentCostsEndpoints
             var featureCount = await features.CountAsync(ct);
             var active = profiles.Find(IbmProfiles.CodingAgents)?.Describe().ModelId;
 
-            var models = sample.Select(call => call.Model).Concat(rates.Keys).Concat(active is null ? [] : [active])
+            var models = sample.Select(call => call.Model).Concat(rates.Keys).Concat(DevelopmentRateCatalog.Rates.Keys).Concat(active is null ? [] : [active])
                 .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             var reported = sample.Select(call => new ReportedCall(call, call.FeatureId is Guid id ? names.GetValueOrDefault(id) : null,
-                rates.GetValueOrDefault(call.Model) is { } rate && call.InputTokens is int input && call.OutputTokens is int output
-                    ? (input * rate.InputUsdPerMillion + output * rate.OutputUsdPerMillion) / 1_000_000m : null)).ToArray();
+                Estimate(call, rates))).ToArray();
             return Results.Ok(new Report(from, now, featureCount, calls.Count > SampleLimit, Summarize(reported),
                 reported.GroupBy(row => row.Call.FeatureId).Select(group => new FeatureSummary(group.Key, group.First().FeatureName, Summarize(group)))
                     .OrderByDescending(row => row.Totals.Calls).Take(100).ToArray(),
                 reported.GroupBy(row => row.Call.Model).Select(group => new ModelSummary(group.Key, Summarize(group))).OrderByDescending(row => row.Totals.Calls).ToArray(),
-                reported.Take(50).ToArray(), models, rates.Values.OrderBy(rate => rate.Model).ToArray(), active));
+                reported.Take(50).ToArray(), models, rates.Values.OrderBy(rate => rate.Model).ToArray(), active,
+                DevelopmentRateCatalog.Rates, DevelopmentRateCatalog.Source, DevelopmentRateCatalog.CheckedOn));
         }
         catch (Exception error) when (error is NpgsqlException or TimeoutException) { return Unavailable(); }
+    }
+
+    /// <summary>Prefers project rates, including explicit zero rates. Never estimates from incomplete usage.</summary>
+    private static decimal? Estimate(Call call, Dictionary<string, Rate> rates)
+    {
+        if (call.InputTokens is not int input || call.OutputTokens is not int output) return null;
+        if (rates.GetValueOrDefault(call.Model) is { InputUsdPerMillion: decimal inputRate, OutputUsdPerMillion: decimal outputRate })
+            return DevelopmentRateCatalog.EstimateUsd(input, output, inputRate, outputRate);
+        return DevelopmentRateCatalog.Rates.GetValueOrDefault(call.Model)?.Estimate(input, output);
     }
 
     /// <summary>Stores the current estimation rates for this project and exact model.</summary>
@@ -117,5 +126,6 @@ internal static class DevelopmentCostsEndpoints
     internal sealed record FeatureSummary(Guid? FeatureId, string? Name, Totals Totals);
     internal sealed record ModelSummary(string Model, Totals Totals);
     internal sealed record Report(DateTimeOffset From, DateTimeOffset To, int ProjectFeatures, bool Limited, Totals Totals,
-        FeatureSummary[] Features, ModelSummary[] Models, ReportedCall[] Recent, string[] KnownModels, Rate[] Rates, string? ActiveModel);
+        FeatureSummary[] Features, ModelSummary[] Models, ReportedCall[] Recent, string[] KnownModels, Rate[] Rates, string? ActiveModel,
+        IReadOnlyDictionary<string, DevelopmentRateCatalog.ReferenceRate> ReferenceRates, string ReferenceSource, string ReferenceCheckedOn);
 }
