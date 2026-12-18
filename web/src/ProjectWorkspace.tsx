@@ -118,7 +118,7 @@ function ConnectivityPage({ project, projects, projectsLoading, scoped = false }
 
 /** Switches the MCP scope without carrying callback or authorization results to another scope. */
 function SettingsScope({ project, scoped, provider }: { project?: ProjectOption; scoped: boolean; provider: string | null }) {
-  const suffix = provider && ['azure', 'figma', 'figma-rest', 'figma-desktop', 'figma-mcp', 'github', 'penpot'].includes(provider)
+  const suffix = provider && ['azure', 'figma', 'figma-rest', 'figma-desktop', 'figma-mcp', 'github', 'penpot', 'grafana'].includes(provider)
     ? `provider=${encodeURIComponent(provider)}` : ''
   return <nav className="explorer-views" aria-label="MCP scope">
     <Link className={`button ${scoped ? 'button-secondary' : 'button-primary'}`} to={`/settings/mcp${suffix ? `?${suffix}` : ''}`} aria-current={scoped ? undefined : 'page'}>Global</Link>

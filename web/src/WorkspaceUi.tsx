@@ -2,6 +2,7 @@ import { createContext, useContext, useId, useLayoutEffect, useRef, useState, ty
 import { createPortal } from 'react-dom'
 import { Link, NavLink, useMatch, useNavigate, useSearchParams } from 'react-router'
 import { githubCardStatus, useGitHubStatus } from './githubProjectsApi'
+import { grafanaCardStatus, useGrafanaStatus } from './grafanaLocalApi'
 import { isMcpConnected, useDesignProviders, useMcpProfiles } from './mcpConnectionStatus'
 import { McpProviderIcon, type McpCardId } from './McpProviderIcon'
 import { ThemeToggle } from './ThemeToggle'
@@ -135,11 +136,13 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
 function ConnectedProviders({ to, projectId, figmaProjectId }: { to: string; projectId?: string; figmaProjectId?: string }) {
   const profiles = useMcpProfiles(projectId)
   const github = useGitHubStatus()
+  const grafana = useGrafanaStatus()
   const [figma, penpot] = useDesignProviders(projectId, figmaProjectId)
   const scoped = profiles.isSuccess ? profiles.data : []
   const tools: { id: McpCardId; name: string; provider: string; connected: boolean }[] = [
     { id: 'GitHubProjects', name: 'GitHub', provider: 'github', connected: githubCardStatus(github).tone === 'good' },
     penpot, figma,
+    { id: 'GrafanaLocal', name: 'Grafana', provider: 'grafana', connected: grafanaCardStatus(grafana).tone === 'good' },
     { id: 'AzureDevOpsBoards', name: 'Azure DevOps', provider: 'azure', connected: isMcpConnected(scoped.find(profile => profile.provider === 'AzureDevOpsBoards')) },
   ]
   const connected = tools.filter(tool => tool.connected)
