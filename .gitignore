@@ -15,8 +15,7 @@
 **/.vite/
 **/coverage/
 
-# Runtime and local configuration; never commit credentials or artifacts
-/Documentation V2.0/conturi-demo-prism.local.md
+# Runtime and local configuration; keep private credentials and artifacts out of Git.
 /.local/
 /.data/
 **/.env

@@ -18,7 +18,7 @@ Pentru o bază demonstrativă nouă, aplică întâi migrările, apoi folosește
 
 Pornește pachetul și autentifică-te la `https://localhost:5081`. Folosește două profiluri de browser sau **Sign out** (bara de sus) între roluri. Cookie-ul local este `Secure` și `HttpOnly`; sesiunea durează cel mult 8 ore. Nu există înregistrare publică sau SSO. Providerii folosesc în continuare credențiale comune pe această stație, nu identitățile Prism. Demo-ul rămâne pe loopback și presupune conturi și surse dedicate.
 
-**Pe stația demo:** ambele conturi sunt deja create în PostgreSQL și asociate proiectului **DishRating**. Pentru autentificare la [Prism](https://localhost:5081/), deschide [Conturi demo Prism — utilizatori și parole](conturi-demo-prism.local.md). Fișierul conține parolele în text clar și este disponibil doar pe această stație, fiind exclus din Git. Copia protejată prin Windows DPAPI este în `IBMTools/.local/team-demo-credentials.dpapi`.
+**Pe stația demo:** ambele conturi sunt deja create în PostgreSQL și asociate proiectului **DishRating**. Pentru autentificare la [Prism](https://localhost:5081/), deschide [Conturi demo Prism — utilizatori și parole](conturi-demo-prism.local.md). Fișierul este versionat și conține în text clar doar parolele acestor două conturi de test Prism. Copia protejată prin Windows DPAPI este în `IBMTools/.local/team-demo-credentials.dpapi`.
 
 ### Adaugă un Developer din Admin dashboard
 
