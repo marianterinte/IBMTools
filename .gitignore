@@ -16,6 +16,7 @@
 **/coverage/
 
 # Runtime and local configuration; never commit credentials or artifacts
+/Documentation V2.0/conturi-demo-prism.local.md
 /.local/
 /.data/
 **/.env
