@@ -25,6 +25,10 @@ internal static partial class ProjectCode
         code.MapPut("/rules", SaveRules).Produces<RulesView>().Produces(404).ProducesValidationProblem().ProducesProblem(409);
         code.MapGet("/repository", Browse).Produces<RepositoryView>().Produces(404).ProducesValidationProblem().ProducesProblem(409);
         code.MapGet("/repository/branches", ReadBranches).Produces<GitHubRepoReader.BranchList>().Produces(404);
+        code.MapPost("/repository/branches/delete-review", ReviewBranchDeletion).WorkstationOnly()
+            .Produces<BranchDeleteReview>().Produces(403).Produces(404).ProducesValidationProblem().ProducesProblem(409).ProducesProblem(503);
+        code.MapPost("/repository/branches/delete", DeleteBranches).WorkstationOnly()
+            .Produces<BranchDeleteResult>().Produces(403).Produces(404).ProducesValidationProblem().ProducesProblem(409).ProducesProblem(503);
         code.MapPost("/repository/folders", CreateFolder).WorkstationOnly().Produces<FolderCommit>().Produces(403).Produces(404)
             .ProducesValidationProblem().ProducesProblem(409).ProducesProblem(503);
     }

@@ -1,7 +1,9 @@
 // Spec: Documentation/dev-prism-ai-specs/03_UI_UX_SPEC.md and 11_API_AND_EVENTS.md.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react'
-import { Link, Navigate, Route, Routes, useLocation, useMatch, useNavigate, useParams } from 'react-router'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { Link, Navigate, Route, Routes, useLocation, useMatch, useParams } from 'react-router'
+import { NewProjectDialog } from './NewProjectDialog'
+import { ProjectSetupLinks } from './ProjectSetupLinks'
 import { AiSettings } from './AiSettings'
 import { AdminDashboard } from './AdminDashboard'
 import { AppPreview } from './AppPreview'
@@ -10,7 +12,7 @@ import { ProjectChat, ProjectChatLauncher } from './ProjectChat'
 import { SyncHistory } from './SyncHistory'
 import { FeatureWorkspace } from './FeatureWorkspace'
 import { McpProfilesPanel } from './McpSettings'
-import { Badge, ContextCard, CreateDialog, EmptyState, Icon, PageIntro, WorkspaceColumns, WorkspaceFrame, type ProjectOption, type WorkspaceHealth } from './WorkspaceUi'
+import { Badge, ContextCard, EmptyState, Icon, PageIntro, WorkspaceColumns, WorkspaceFrame, type ProjectOption, type WorkspaceHealth } from './WorkspaceUi'
 import { projectReturn, rememberedProject, rememberProject } from './workspaceContext'
 import { useWorkspaceSession } from './workspaceSessionContext'
 
@@ -129,30 +131,14 @@ function SettingsScope({ project, scoped, provider }: { project?: ProjectOption;
 /** Shows every available project and marks the one the operator is already working in. */
 function ProjectPicker({ projects, activeId, canCreate }: { projects: { data?: ProjectList; isSuccess: boolean; isPending: boolean; error: Error | null }; activeId?: string; canCreate: boolean }) {
   const client = useQueryClient()
-  const navigate = useNavigate()
-  const [creating, setCreating] = useState(false)
-  const create = useMutation({
-    mutationFn: (fields: { name: string; slug: string }) => readJson<Project>(api, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields),
-    }),
-    onSuccess: async (project) => {
-      await client.invalidateQueries({ queryKey: projectsKey })
-      void navigate(`/projects/${project.id}/features`)
-    },
-  })
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const fields = new FormData(event.currentTarget)
-    create.mutate({ name: String(fields.get('name') ?? ''), slug: String(fields.get('slug') ?? '') })
-  }
+  const { search } = useLocation()
+  const [creating, setCreating] = useState(() => new URLSearchParams(search).get('new') === '1')
 
   return (
     <>
       <PageIntro eyebrow="Workspace / Projects" title="Project" accent="workspace"
         action={canCreate && projects.isSuccess ? <button type="button" className="button button-primary" aria-haspopup="dialog" onClick={(event) => {
           event.currentTarget.focus()
-          create.reset()
           setCreating(true)
         }}><Icon name="plus" /> New project</button> : undefined} />
       <section className="panel" aria-labelledby="local-projects-title">
@@ -174,14 +160,10 @@ function ProjectPicker({ projects, activeId, canCreate }: { projects: { data?: P
           })}
         </ul> : null}
       </section>
-      {creating ? <CreateDialog title="Create a project" description="Give the workspace a name and a short, unique slug."
-        submitLabel="Create project" pendingLabel="Creating project…" pending={create.isPending} error={create.error}
-        onSubmit={submit} onDismiss={() => setCreating(false)}>
-        <div className="field-grid">
-          <div className="form-field"><label htmlFor="project-name">Project name</label><input id="project-name" name="name" required maxLength={160} /></div>
-          <div className="form-field"><label htmlFor="project-slug">Project slug</label><input id="project-slug" name="slug" required maxLength={80} placeholder="e.g. dishrate" /></div>
-        </div>
-      </CreateDialog> : null}
+      {creating && canCreate ? <NewProjectDialog onDismiss={() => setCreating(false)} onCreated={async project => {
+         client.setQueryData(['project', project.id], project)
+         await client.invalidateQueries({ queryKey: projectsKey })
+      }} /> : null}
     </>
   )
 }
@@ -209,10 +191,12 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
   if (!current) return <Navigate to={`${base}/features`} replace />
   return (
     <WorkspaceFrame {...frame} project={project.data}>
+      {current === 'features' && !featureId ? <ProjectSetupLinks project={project.data} canRecheck={project.data.canManage === true && session?.account.canManageWorkstation === true} /> : null}
       {current === 'features' ? <FeatureWorkspace projectId={project.data.id} featureId={featureId} canManage={project.data.canManage === true} /> : null}
       {current === 'code' ? <ProjectCode key={project.data.id} projectId={project.data.id} canManage={project.data.canManage === true} /> : null}
       {designer ? <Suspense fallback={<p role="status">Opening Design feature…</p>}>
-         <FeatureDesigner key={`${project.data.id}:${search}`} projectId={project.data.id} revise={params.get('revise') ?? undefined} />
+         <FeatureDesigner key={`${project.data.id}:${search}`} projectId={project.data.id} revise={params.get('revise') ?? undefined}
+           penpotSpaceUrl={project.data.integrations?.find(item => item.provider === 'Penpot' && item.state === 'Created')?.url ?? undefined} />
       </Suspense> : null}
       {current === 'chat' ? <ProjectChat key={project.data.id} projectId={project.data.id} /> : null}
        {current === 'preview' ? <AppPreview key={project.data.id} projectId={project.data.id} canManage={project.data.canManage === true} /> : null}

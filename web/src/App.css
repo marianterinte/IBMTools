@@ -140,6 +140,34 @@
 .icon-button { width: 35px; padding: 5px; cursor: pointer; }
 :is(.icon-button, .theme-trigger):hover { border-color: #755ea3; background: #27203c; }
 .topbar-status svg { width: 16px; height: 16px; }
+.workspace-status { display: inline-flex; align-items: center; padding-inline: 3px; }
+.workspace-status-led { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.workspace-status-led[data-tone='good'] { background: var(--good); }
+.workspace-status-led[data-tone='warning'] { background: var(--warning); }
+.profile-trigger { border-radius: 50%; }
+.profile-menu {
+  inset: 70px 12px auto auto;
+  width: min(15rem, calc(100vw - 24px));
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--control-border, var(--line));
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 10px 32px rgb(0 0 0 / 28%);
+  font-size: .85rem;
+}
+@supports (position-area: block-end span-inline-start) {
+  .profile-menu { inset: auto; position-area: block-end span-inline-start; position-try-fallbacks: flip-block; margin: 6px 0; }
+}
+.profile-identity { padding: 9px 10px; overflow-wrap: anywhere; }
+.profile-identity strong, .profile-identity small { display: block; }
+.profile-identity small { margin-top: 3px; color: var(--muted); }
+.profile-availability { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-block: 1px solid var(--line); }
+.profile-availability > span { display: flex; align-items: center; gap: 8px; }
+.profile-availability .icon-button { width: 28px; min-height: 28px; }
+.profile-sign-out { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 4px; padding: 9px 10px; border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.profile-sign-out:hover:not(:disabled) { background: var(--surface-raised, var(--surface-low)); }
 .workspace-main { max-width: 1660px; margin-inline: auto; padding: clamp(16px, 2.1vw, 34px) clamp(15px, 2.3vw, 38px) 40px; }
 .workspace-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 30%); align-items: start; gap: clamp(14px, 1.5vw, 24px); }
 .workspace-content, .context-rail { display: grid; align-content: start; gap: clamp(14px, 1.4vw, 22px); min-width: 0; }
@@ -247,8 +275,6 @@ form { min-width: 0; }
 .chat-session-actions .form-field { margin: 0; flex: 1 1 16rem; min-width: 0; }
 .chat-session-actions select { width: 100%; }
 .chat-composer textarea { resize: vertical; }
-.check-row { display: flex; align-items: center; gap: 8px; }
-.check-row input[type='checkbox'] { width: 1rem; height: 1rem; margin: 0; padding: 0; flex: 0 0 auto; }
 .chat-context-options { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 7px; }
 .chat-context-options small { color: var(--muted); margin-bottom: 5px; overflow-wrap: anywhere; }
 .chat-context-options select { width: 100%; }
@@ -398,8 +424,6 @@ form { min-width: 0; }
 .mcp-setup { margin-top: 10px; }
 .mcp-setup ol { display: grid; gap: 6px; margin: 8px 0; padding-inline-start: 1.4rem; }
 .mcp-setup code { overflow-wrap: anywhere; }
-.mcp-enabled { display: inline-flex; align-items: center; gap: 8px; font-size: .84rem; }
-.mcp-enabled input { width: 1rem; height: 1rem; min-height: 0; margin: 0; accent-color: var(--accent); }
 .theme-trigger { cursor: pointer; font-weight: 650; }
 .theme-picker {
   inset: 70px 12px auto auto;
@@ -574,6 +598,9 @@ form { min-width: 0; }
 .sign-in-panel { width: min(100%, 28rem); }
 .sign-in-panel .field-grid { grid-template-columns: 1fr; }
 .cost-report { display: grid; gap: 1rem; min-width: 0; }
+.branch-management-list { display: grid; gap: 6px; max-height: min(38dvh, 22rem); overflow: auto; margin: 10px 0; padding: 4px 8px; list-style: none; }
+.branch-management-list li { overflow-wrap: anywhere; }
+.branch-management-list small { display: block; color: var(--muted); }
 .cost-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 1rem; margin: 1.25rem 0; }
 .cost-kpis dt { color: var(--muted); }
 .cost-kpis dd { font-size: 1.3rem; font-weight: 650; margin: .25rem 0 0; }

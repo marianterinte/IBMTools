@@ -63,6 +63,7 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         project.Property(row => row.GitHubRepository).HasColumnName("github_repository").HasMaxLength(140);
         project.Property(row => row.CodeRules).HasColumnName("code_rules").HasColumnType("jsonb");
         project.Property(row => row.CodeRulesRevision).HasColumnName("code_rules_revision").IsConcurrencyToken();
+        project.Property(row => row.Provisioning).HasColumnName("provisioning").HasColumnType("jsonb").IsConcurrencyToken();
         project.HasIndex(row => new { row.OwnerId, row.Slug }).IsUnique();
 
         var connection = modelBuilder.Entity<ConnectionRecord>();

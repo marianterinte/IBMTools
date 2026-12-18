@@ -62,7 +62,7 @@ internal static partial class ProjectChatEndpoints
             var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
             if (!await WizardTargetCurrent(projectId, target, db, ct)) return Conflict("The delivery target or approved context changed.");
             GitHubProjectRef? board = tracker is not null && TryWizardBoard(tracker, out var activeBoard) ? activeBoard : null;
-            var boardGrant = github.Token;
+            var boardGrant = input.SyncBoard && board is not null ? await ProjectEndpoints.BoardGrant(projectId, board, db, github, ct) : null;
             if (input.SyncBoard)
             {
                 if (board is null) return Conflict("Select an active GitHub Projects board before syncing the issue.");

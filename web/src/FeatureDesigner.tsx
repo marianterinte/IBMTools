@@ -6,6 +6,7 @@ import { deliveryPost, featureDeliveryRequest, useFeatureDelivery } from './feat
 import { useDesignProviders } from './mcpConnectionStatus'
 import { McpProviderIcon } from './McpProviderIcon'
 import { Badge, ContextCard, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
+import { ToggleSwitch } from './ToggleSwitch'
 import { useWorkspaceSession } from './workspaceSessionContext'
 import { PenpotLayoutPreview, PenpotPreviewControls, type PenpotLayout } from './PenpotLayoutPreview'
 
@@ -21,6 +22,7 @@ type Destination = { status: string; url?: string; fileName?: string; pageName?:
 
 const penpotInstructions: Record<string, string> = {
   PluginNotConnected: 'No Penpot editor tab is connected to MCP yet.',
+  OutsideDesignSpace: 'Open a file in this project’s Penpot design space and connect the plugin there.',
   MultipleSessions: 'More than one Penpot tab is connected to MCP. Leave only the destination tab connected.',
   EditorRequired: 'Open a design page in the connected Penpot tab.',
   ConnectPenpotAccount: 'MCP found the open page. Connect your Penpot account in Connectivity so Prism can verify its team and build the link.',
@@ -37,12 +39,13 @@ function recoverDesign(key: string): Recovery | undefined {
 }
 
 /** Keeps specification review, optional canvas approval and local save independent. */
-export function FeatureDesigner({ projectId, revise }: { projectId: string; revise?: string }) {
-  return revise ? <ReviseDesign projectId={projectId} featureId={revise} /> : <DesignForm projectId={projectId} />
+export function FeatureDesigner({ projectId, revise, penpotSpaceUrl }: { projectId: string; revise?: string; penpotSpaceUrl?: string }) {
+  return revise ? <ReviseDesign projectId={projectId} featureId={revise} penpotSpaceUrl={penpotSpaceUrl} />
+    : <DesignForm projectId={projectId} penpotSpaceUrl={penpotSpaceUrl} />
 }
 
 /** Loads the current saved revision before allowing another canvas write. */
-function ReviseDesign({ projectId, featureId }: { projectId: string; featureId: string }) {
+function ReviseDesign({ projectId, featureId, penpotSpaceUrl }: { projectId: string; featureId: string; penpotSpaceUrl?: string }) {
   const delivery = useFeatureDelivery(projectId, featureId)
   const reference = useQuery({ queryKey: ['project', projectId, 'design-link', featureId], retry: false,
     queryFn: ({ signal }) => featureDeliveryRequest<{ canRecreate: boolean; url: string }>(
@@ -54,11 +57,11 @@ function ReviseDesign({ projectId, featureId }: { projectId: string; featureId: 
     {delivery.error?.message ?? reference.error?.message ?? 'This design can only be recreated before publication or implementation.'}{' '}
     <Link to={`/projects/${projectId}/features/${encodeURIComponent(featureId)}?tab=design`}>Back to design</Link>
   </p>
-  return <DesignForm key={`${featureId}:${brief.updatedAt}`} projectId={projectId} revision={{ featureId, expectedRevision: brief.updatedAt,
+  return <DesignForm key={`${featureId}:${brief.updatedAt}`} projectId={projectId} penpotSpaceUrl={penpotSpaceUrl} revision={{ featureId, expectedRevision: brief.updatedAt,
     brief: { title: brief.proposal.title, description: brief.proposal.description, criteria: brief.proposal.acceptanceCriteria }, previousUrl: reference.data.url }} />
 }
 
-function DesignForm({ projectId, revision }: { projectId: string; revision?: Revision }) {
+function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string; revision?: Revision; penpotSpaceUrl?: string }) {
   const base = `/projects/${projectId}`
   const page = `${base}/features`
   const api = `/api/v1${base}`
@@ -257,7 +260,8 @@ function DesignForm({ projectId, revision }: { projectId: string; revision?: Rev
                   : <p role="status">{target.isFetching ? 'Checking the MCP editor connection…'
                     : target.error?.message ?? penpotInstructions[target.data?.status ?? ''] ?? 'Prism could not verify the Penpot destination.'}</p>}
                 {!dispatched ? <div className="button-row">
-                  {!destination ? <a className="button button-secondary" href="http://127.0.0.1:9001/" target="_blank" rel="noreferrer">Open local Penpot</a> : null}
+                   {!destination ? <a className="button button-secondary" href={penpotSpaceUrl ?? 'http://127.0.0.1:9001/'} target="_blank" rel="noreferrer">
+                     {penpotSpaceUrl ? 'Open project design space' : 'Open local Penpot'}</a> : null}
                   <button type="button" className="button button-secondary" disabled={busy || target.isFetching} onClick={() => void target.refetch()}>Check Penpot destination</button>
                 </div> : null}
                 {!dispatched && !destination ? <details open={target.data?.status === 'PluginNotConnected' || undefined}>
@@ -317,7 +321,7 @@ function DesignForm({ projectId, revision }: { projectId: string; revision?: Rev
           </fieldset>
         </section>
         {save.error ? <p className="notice error" role="alert">{save.error.message}</p> : null}
-        <label className="check-row"><input type="checkbox" checked={publish} disabled={busy} onChange={event => setPublish(event.target.checked)} /> Publish to GitHub board (review after saving)</label>
+         <ToggleSwitch checked={publish} disabled={busy} onChange={setPublish}>Publish to GitHub board (review after saving)</ToggleSwitch>
         <div className="button-row feature-design-actions"><button type="submit" className="button button-primary" disabled={busy || (mode === 'penpot-ai' && (!created || !currentVisual))}><Icon name="check" /> {save.isPending ? 'Saving…' : 'Save designed feature'}</button></div>
       </form>
     </WorkspaceColumns>

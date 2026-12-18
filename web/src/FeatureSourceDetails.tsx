@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { Badge } from './WorkspaceUi'
 import { featureDeliveryRequest, useLiveGitHubArtifact, type useLivePull } from './featureDeliveryApi'
-import { useGitHubStatus } from './githubProjectsApi'
+import { useTrackerGitHubAccess } from './projectTrackerApi'
 import { PenpotLayoutPreview, PenpotPreviewControls, type PenpotLayout } from './PenpotLayoutPreview'
 import { useWorkspaceSession } from './workspaceSessionContext'
 
@@ -116,7 +116,7 @@ export function FeaturePull({ read, testedHead }: { read: ReturnType<typeof useL
 
 /** Refreshes the board membership separately from the issue's open/closed state. */
 export function FeatureBoardStatus({ projectId, featureId, lastColumn }: { projectId: string; featureId: string; lastColumn?: string }) {
-  const github = useGitHubStatus()
+  const github = useTrackerGitHubAccess(projectId)
   const connected = github.isSuccess && github.data.connected
   const read = useLiveGitHubArtifact<Board>(projectId, featureId, 'board', connected, 90_000)
   const board = connected && read.isSuccess ? read.data : undefined

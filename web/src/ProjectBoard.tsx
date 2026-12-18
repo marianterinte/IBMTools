@@ -5,8 +5,7 @@ import { Link } from 'react-router'
 import { GitHubBoard } from './GitHubProjects'
 import { LinkExistingFeatureDialog } from './FeatureBoardLinks'
 import { Badge, EmptyState, Icon } from './WorkspaceUi'
-import { trackerKey, useTrackerSettings, type TrackerSettings } from './projectTrackerApi'
-import { useGitHubStatus } from './githubProjectsApi'
+import { trackerKey, useTrackerGitHubAccess, useTrackerSettings, type TrackerSettings } from './projectTrackerApi'
 
 type Source = { id: string; provider: 'GitHubProjects' | 'AzureDevOpsBoards' | 'Figma'; sourceUrl: string }
 type Sources = { items: Source[]; truncated: boolean }
@@ -97,6 +96,7 @@ export function ProjectTrackerSettings({ projectId }: { projectId: string }) {
       const key = trackerKey(projectId)
       await cache.cancelQueries({ queryKey: key })
       cache.setQueryData(key, result)
+      void cache.invalidateQueries({ queryKey: [...key, 'github-access'] })
     },
   })
   const candidates = sources.data?.items.filter((item) => item.provider === 'GitHubProjects'
@@ -143,7 +143,7 @@ export function ProjectTrackerSettings({ projectId }: { projectId: string }) {
 /** Refreshes the live board when a local delivery checkpoint changes. */
 function ConnectedBoard({ projectId, version, canManage }: { projectId: string; version: string; canManage: boolean }) {
   const cache = useQueryClient()
-  const github = useGitHubStatus()
+  const github = useTrackerGitHubAccess(projectId)
   const connected = github.isSuccess && github.data.connected
   const api = `/api/v1/projects/${projectId}`
   const seen = useRef<string>(undefined)

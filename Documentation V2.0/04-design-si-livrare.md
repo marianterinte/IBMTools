@@ -6,6 +6,8 @@
 
 **New folder** este disponibil pentru Manager în repo-ul demo configurat în `Bootstrap`. Deschide folderul părinte, introdu numele și verifică repo-ul, branch-ul, SHA-ul și calea înainte de **Commit folder**. Git nu stochează directoare goale, așa că Prism adaugă un fișier `.gitkeep`. Commitul este condiționat de SHA-ul revizuit și respectă regulile GitHub ale branch-ului. Dacă răspunsul nu confirmă commitul, reîncarcă branch-ul înainte de reîncercare.
 
+**Manage branches** este disponibil pentru Manager în același repo. Selectează până la zece branch-uri, apasă **Review selection** și verifică numele, SHA-urile și eligibilitatea. **Delete branches** procesează pe rând doar branch-urile eligibile. `main`, `master`, branch-ul implicit și branch-urile marcate ca protejate în GitHub sunt excluse. Dacă SHA-ul s-a schimbat, ștergerea nu se aplică. Rezultatul este afișat pentru fiecare branch, iar lista se reîncarcă după operație. Un rezultat neconfirmat cere reverificare înainte de o nouă aprobare.
+
 În **Code Agents Settings**, managerul poate combina preseturi de clean code, arhitectură pe straturi, compatibilitate și review axat pe regresii, plus instrucțiuni proprii. Planul și implementarea fixează revizia regulilor înainte de aprobare; dacă regulile se schimbă, pregătește un plan nou. Review-ul AI consultativ folosește regulile salvate curent. Un refactoring cerut prin **New feature** urmează aceleași reguli și limite ale runnerului DishRating.
 
 ## Design feature: specificație și design opțional

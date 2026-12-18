@@ -15,6 +15,7 @@ const reasons: Record<string, string> = {
   WriteToolUnavailable: 'The connected Figma session does not offer canvas writing.',
   AccessDenied: 'Confirm that the connected account can edit this Figma file.',
   PluginNotConnected: 'Open the destination page and connect the Penpot MCP plugin.',
+  OutsideDesignSpace: 'Open a file in this project’s Penpot design space and connect the plugin there.',
   MultipleSessions: 'Leave only the destination tab connected to Penpot MCP.',
   ConnectPenpotAccount: 'Connect Penpot in Connectivity so Prism can identify the editor page.',
   RateLimited: 'Figma rate limited the request. Try checking again later.',

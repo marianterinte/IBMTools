@@ -1,0 +1,213 @@
+// ADR-42. Review project details and provider destinations before creation, then show confirmed results.
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router'
+import { deliveryPost, featureDeliveryRequest } from './featureDeliveryApi'
+import { useGitHubStatus } from './githubProjectsApi'
+import type { DeliveryProject } from './ProjectDelivery'
+import { ProjectIntegrationCard } from './ProjectIntegrationCard'
+import { ProjectSetupLinks } from './ProjectSetupLinks'
+import { TechnologyStackFields } from './TechnologyStackFields'
+import { CreateDialog, Icon } from './WorkspaceUi'
+import './NewProjectDialog.css'
+
+type Setup = { gitHubOwner: string | null; penpotTeams: { id: string; name: string }[]; grafanaOrganization: number | null; grafanaStatus?: string }
+type Provider = 'github' | 'penpot' | 'grafana'
+type Draft = { name: string; slug: string; backend: string; frontend: string; github: boolean; penpot: boolean; grafana: boolean; team: string; operation: string }
+const draftKey = 'prism.new-project.setup'
+const steps = ['Project details', 'Integrations', 'Summary']
+
+/** Restores only the form draft after GitHub's OAuth round trip. */
+function initialDraft(resuming: boolean, github: boolean): Draft {
+  const defaults: Draft = { name: '', slug: '', backend: '', frontend: '', github, penpot: false, grafana: false, team: '', operation: crypto.randomUUID() }
+  if (resuming) {
+    try {
+      const saved = sessionStorage.getItem(draftKey)
+      if (saved) return { ...defaults, ...JSON.parse(saved) as Partial<Draft> }
+    } catch { /* Browser storage is optional. */ }
+  }
+  return defaults
+}
+
+function suggestedSlug(name: string) {
+  return name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 80).replace(/-+$/, '')
+}
+
+/** Checks each selected provider independently so a slow service does not hide the others. */
+function useSetup(provider: Provider, enabled: boolean) {
+  return useQuery({ queryKey: ['new-project-setup', provider], enabled, retry: false, refetchOnWindowFocus: false,
+    queryFn: ({ signal }) => featureDeliveryRequest<Setup>(`/api/v1/projects/setup?provider=${provider}`, { signal }) })
+}
+
+const grafanaMessages: Record<string, string> = {
+  TokenRequired: 'Save a service account token in Grafana settings.',
+  TokenRejected: 'Grafana rejected the saved token. Replace it in Connectivity.',
+  PermissionRequired: 'The saved token needs permission to create top-level folders.',
+  TokenChanged: 'The saved token changed. Check permissions again.',
+  Unavailable: 'Check that local Grafana is running and try again.',
+}
+
+/** Keeps both navigation and provider authorization separate from the final creation command. */
+export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => void; onCreated: (project: DeliveryProject) => Promise<void> }) {
+  const { search } = useLocation()
+  const navigate = useNavigate()
+  const params = new URLSearchParams(search)
+  const callback = params.get('repositoryAuth')
+  const githubRequested = params.get('github') === '1'
+  const [draft, setDraft] = useState(() => initialDraft(callback !== null, githubRequested))
+  const [editingSlug, setEditingSlug] = useState(Boolean(draft.slug))
+  const [step, setStep] = useState(callback !== null || githubRequested ? 1 : 0)
+  const [result, setResult] = useState<DeliveryProject>()
+  const integrationHeading = useRef<HTMLHeadingElement>(null)
+  const summaryHeading = useRef<HTMLHeadingElement>(null)
+  const nameInput = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (step === 0) nameInput.current?.focus()
+    if (step === 1) integrationHeading.current?.focus()
+    if (step === 2) summaryHeading.current?.focus()
+  }, [step])
+  const configuring = step === 1
+  const github = useSetup('github', configuring && draft.github)
+  const penpot = useSetup('penpot', configuring && draft.penpot)
+  const grafana = useSetup('grafana', configuring && draft.grafana)
+  const githubConnection = useGitHubStatus(configuring && draft.github)
+  const owner = github.isSuccess ? github.data.gitHubOwner : null
+  const teams = penpot.isSuccess ? penpot.data.penpotTeams : []
+  const team = teams.find(item => item.id === draft.team) ?? (draft.team === '' && teams.length === 1 ? teams[0] : undefined)
+  const organization = grafana.isSuccess ? grafana.data.grafanaOrganization : null
+  const external = draft.github || draft.penpot || draft.grafana
+  const slug = draft.slug.trim().toLowerCase()
+  const validIdentity = Boolean(draft.name.trim()) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)
+  const blockers = [draft.github && (!owner || github.isFetching) ? 'GitHub authorization' : null,
+    draft.penpot && (!team || penpot.isFetching) ? 'Penpot team' : null,
+    draft.grafana && (!organization || grafana.isFetching) ? 'Grafana folder permission' : null].filter(Boolean)
+  const create = useMutation({ mutationFn: () => featureDeliveryRequest<DeliveryProject>('/api/v1/projects', deliveryPost({
+    name: draft.name, slug, backendStack: draft.backend || null, frontendStack: draft.frontend || null,
+    operation: external ? draft.operation : undefined,
+    setup: external ? { gitHubOwner: draft.github ? owner : null, penpotTeam: draft.penpot ? team?.id : null,
+      grafanaOrganization: draft.grafana ? organization : null } : undefined,
+  })), onSuccess: async project => {
+    clearDraft()
+    setResult(project)
+    setStep(2)
+    await onCreated(project)
+  } })
+  const authorize = useMutation({ mutationFn: async () => {
+    const response = await featureDeliveryRequest<{ authorizationUrl: string }>('/api/v1/mcp/github/connect', deliveryPost({ createRepository: true }))
+    const url = new URL(response.authorizationUrl)
+    if (url.origin !== 'https://github.com' || url.pathname !== '/login/oauth/authorize') throw new Error('Unexpected GitHub authorization address.')
+    try { sessionStorage.setItem(draftKey, JSON.stringify(draft)) } catch { /* OAuth still works without browser storage. */ }
+    window.location.assign(url.href)
+  } })
+  const busy = create.isPending || authorize.isPending
+
+  function clearDraft() {
+    try { sessionStorage.removeItem(draftKey) } catch { /* Browser storage is optional. */ }
+  }
+  function update(fields: Partial<Draft>) {
+    setDraft(current => ({ ...current, ...fields }))
+    if (create.isError) create.reset()
+  }
+  function openProject(section: 'features' | 'delivery') {
+    if (result) void navigate(`/projects/${result.id}/${section}`)
+  }
+
+  const connected = githubConnection.isSuccess && githubConnection.data.connected
+  const gitHubSettings = <Link className="text-link" to="/settings/mcp?provider=github" target="_blank" rel="noopener">GitHub settings</Link>
+  const loadingGitHub = github.isFetching || (githubConnection.isPending && githubConnection.isFetching)
+
+  return <CreateDialog className="new-project-dialog" title={result ? 'Project created' : 'Create a project'}
+    description={result ? 'Your workspace is saved. Open any confirmed resource or continue in Prism.' : 'Set up your workspace in three short steps.'}
+    submitIcon="arrow" submitLabel={result ? 'Open project' : step === 0 ? 'Continue to integrations' : 'Create project'}
+    cancelLabel={result ? 'Close' : 'Cancel'} pendingLabel={authorize.isPending ? 'Opening GitHub…' : 'Creating project…'} pending={busy}
+    submitDisabled={!result && (!validIdentity || (configuring && blockers.length > 0))}
+    actions={result ? <button type="button" className="button button-secondary" onClick={() => openProject('delivery')}>Delivery settings</button>
+      : configuring ? <button type="button" className="button button-secondary" disabled={busy} onClick={() => setStep(0)}><Icon name="back" /> Back</button> : null}
+    error={configuring ? create.error ?? authorize.error : null} onDismiss={() => { clearDraft(); onDismiss() }}
+    onSubmit={event => {
+      event.preventDefault()
+      if (busy) return
+      if (result) openProject('features')
+      else if (validIdentity && step === 0) setStep(1)
+      else if (validIdentity && blockers.length === 0) create.mutate()
+    }}>
+    <ol className="project-setup-steps" aria-label="Project setup progress">{steps.map((label, index) => <li key={label}
+      aria-current={step === index ? 'step' : undefined} data-complete={step > index}><span>{step > index ? '✓' : index + 1}</span>{label}</li>)}</ol>
+
+    {step === 0 ? <div className="project-setup-step">
+      <section aria-labelledby="project-details-heading">
+        <h3 id="project-details-heading">Project identity</h3>
+        <div className="field-grid">
+          <div className="form-field"><label htmlFor="project-name">Project name</label><input id="project-name" required maxLength={160} ref={nameInput}
+            value={draft.name} onChange={event => {
+              const name = event.target.value
+              update({ name, ...(!editingSlug ? { slug: suggestedSlug(name) } : {}) })
+            }} placeholder="e.g. DishRate" /></div>
+          <div className="form-field"><label htmlFor="project-slug">Project slug</label><input id="project-slug" required maxLength={80} aria-describedby="project-slug-note"
+            value={draft.slug} onChange={event => { setEditingSlug(true); update({ slug: event.target.value }) }} placeholder="e.g. dish-rate" />
+            <small id="project-slug-note">Letters, numbers and hyphens. Used as the name of a new GitHub repo.</small></div>
+        </div>
+      </section>
+      <section aria-labelledby="project-stack-heading">
+        <h3 id="project-stack-heading">Technology stack</h3>
+        <p className="secondary">Optional. These choices carry over to Delivery settings.</p>
+        <TechnologyStackFields backend={draft.backend} frontend={draft.frontend} onBackend={backend => update({ backend })} onFrontend={frontend => update({ frontend })} />
+      </section>
+    </div> : null}
+
+    {configuring ? <>
+      <h3 className="project-integrations-title" ref={integrationHeading} tabIndex={-1}>Project integrations</h3>
+      <fieldset className="project-setup-step project-setup-providers" aria-label="Project integrations" disabled={busy}>
+      <ProjectIntegrationCard provider="GitHubProjects" title="GitHub" summary="Private repository and Projects board" toggleLabel="Create private GitHub repo and board"
+        selected={draft.github} onSelect={github => update({ github })}
+        connection={owner || connected ? 'Connected' : undefined}
+        status={loadingGitHub ? { label: 'Checking…', tone: 'neutral' } : owner ? { label: 'Ready to create', tone: 'good' }
+          : { label: 'Authorization required', tone: 'warning' }}
+        action={!loadingGitHub && !owner ? <>{gitHubSettings}<button className="button button-secondary" type="button" onClick={() => authorize.mutate()}>Authorize GitHub setup</button></> : undefined}>
+        {owner ? <p className="secondary">Repository to create: <code>{owner}/{slug || 'project-slug'}</code>. The linked board becomes the active tracker.</p>
+          : <p className="secondary">GitHub asks for permission to create the repository and its board.</p>}
+        {callback && callback !== 'connected' && !owner ? <p role="status">GitHub authorization did not complete. Check the account and try again.</p> : null}
+      </ProjectIntegrationCard>
+      <ProjectIntegrationCard provider="PenpotLocal" title="Penpot" summary="Design space for this project" toggleLabel="Create Penpot design space"
+        selected={draft.penpot} onSelect={penpot => update({ penpot })}
+        status={penpot.isFetching ? { label: 'Checking…', tone: 'neutral' } : team ? { label: 'Ready to create', tone: 'good' }
+          : { label: teams.length ? 'Choose a team' : 'Editable team required', tone: 'warning' }}
+        action={!penpot.isFetching && !teams.length ? <Link className="text-link" to="/settings/mcp?provider=penpot" target="_blank" rel="noopener">Connect Penpot</Link> : undefined}>
+        {teams.length ? <div className="form-field"><label htmlFor="new-project-penpot-team">Penpot team</label>
+          <select id="new-project-penpot-team" value={team?.id ?? ''} onChange={event => update({ team: event.target.value })}>
+            <option value="">Select an editable team</option>{teams.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select></div> : null}
+      </ProjectIntegrationCard>
+      <ProjectIntegrationCard provider="GrafanaLocal" title="Grafana" summary="Dashboard folder for this project" toggleLabel="Create Grafana folder"
+        selected={draft.grafana} onSelect={grafana => update({ grafana })}
+        status={grafana.isFetching ? { label: 'Checking…', tone: 'neutral' } : organization ? { label: 'Ready to create', tone: 'good' }
+          : { label: 'Folder access required', tone: 'warning' }}
+        action={!grafana.isFetching && !organization ? <Link className="text-link" to="/settings/mcp?provider=grafana" target="_blank" rel="noopener">Grafana settings</Link> : undefined}>
+        <p className="secondary">{organization ? `Organization #${organization}` : grafanaMessages[grafana.data?.grafanaStatus ?? 'Unavailable'] ?? grafanaMessages.Unavailable}</p>
+      </ProjectIntegrationCard>
+      <div className="project-setup-note">
+        <p className="secondary" role="status">{!validIdentity ? 'Complete the project name and slug in Project details.' : blockers.length ? `Still required: ${blockers.join(', ')}.`
+          : external ? 'The selected resources will be created when you confirm.' : 'Continue with a local Prism workspace.'}</p>
+        {external ? <button className="button button-secondary" type="button" disabled={github.isFetching || penpot.isFetching || grafana.isFetching}
+          onClick={() => {
+            if (draft.github) { void github.refetch(); void githubConnection.refetch() }
+            if (draft.penpot) void penpot.refetch()
+            if (draft.grafana) void grafana.refetch()
+          }}><Icon name="refresh" /> Check connections</button> : null}
+      </div>
+      </fieldset>
+    </> : null}
+
+    {result ? <div className="project-setup-step">
+      <section aria-labelledby="project-summary-heading">
+        <h3 id="project-summary-heading" ref={summaryHeading} tabIndex={-1}>{result.name}</h3>
+        <dl className="project-setup-summary">
+          <div><dt>Backend</dt><dd>{result.backendStack || 'Not configured'}</dd></div>
+          <div><dt>Frontend</dt><dd>{result.frontendStack || 'Not configured'}</dd></div>
+          <div><dt>Delivery repository</dt><dd>{result.gitHubRepository ? <code>{result.gitHubRepository}</code> : 'Not configured'}</dd></div>
+        </dl>
+      </section>
+      <ProjectSetupLinks project={result} canRecheck inline onUpdated={setResult} />
+    </div> : null}
+  </CreateDialog>
+}

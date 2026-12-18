@@ -3,6 +3,7 @@ import { useId, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { kindLabel, type FeatureKind } from './featureRegistry'
 import type { DeliveryProject } from './ProjectDelivery'
+import { ToggleSwitch } from './ToggleSwitch'
 
 type WorkItem = { key?: string; name: string; description: string; kind?: FeatureKind | null }
 
@@ -67,7 +68,7 @@ export function IssueDelivery({ item, projectId, designUrl, showNextStep = false
             onChange={(event) => { setBase(event.target.value); setReviewed(false) }} /></div>
           <div className="form-field"><label htmlFor={`${id}-head`}>Published branch</label><input id={`${id}-head`} value={head} maxLength={100}
             onChange={(event) => { setHead(event.target.value); setReviewed(false) }} /></div>
-          <div className="form-field"><label className="check-row"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} /> I reviewed the diff and the check results for these branches</label></div>
+           <div className="form-field"><ToggleSwitch checked={reviewed} onChange={setReviewed}>I reviewed the diff and the check results for these branches</ToggleSwitch></div>
           {compareUrl ? <>
             <p><a className="text-link" href={compareUrl} target="_blank" rel="noreferrer">Open branch comparison on GitHub</a></p>
             <p>Select <strong>Create draft pull request</strong> on GitHub. Add <code>Refs #{issueNumber}</code> and your check results to the description.</p>

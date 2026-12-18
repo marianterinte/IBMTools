@@ -3,8 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { CreateDialog, Icon, PageIntro } from './WorkspaceUi'
+import { ToggleSwitch } from './ToggleSwitch'
 import { deliveryPost, featureDeliveryRequest } from './featureDeliveryApi'
 import { useWorkspaceSession } from './workspaceSessionContext'
+import { BranchManager } from './BranchManager'
 
 type Repository = { repository?: string; folderWritesConfigured?: boolean; snapshot: { status: string; commit?: string; truncated: boolean
   files?: { path: string; size: number; previewable: boolean }[]; excerpts?: { path: string; text: string }[] } }
@@ -57,12 +59,14 @@ function RepositoryBrowser({ api, settings, canManage }: { api: string; settings
   const [selected, setSelected] = useState<NonNullable<Repository['snapshot']['files']>[number]>()
   const [filter, setFilter] = useState('')
   const [folderTarget, setFolderTarget] = useState<FolderTarget>()
+  const [managingBranches, setManagingBranches] = useState<{ repository: string; branches: string[]; defaultBranch?: string; truncated: boolean }>()
   const [created, setCreated] = useState<FolderCommit>()
   const branches = useQuery({ queryKey: [api, 'branches'], retry: readRetry, refetchOnWindowFocus: false, gcTime: 0,
     queryFn: ({ signal }) => readRepository<Branches>(`${api}/repository/branches`, signal, value => value.status) })
   const branchItems = branches.data?.items ?? []
   const defaultBranch = branches.data?.defaultBranch
-  const branch = branchChoice ?? (defaultBranch && branchItems.includes(defaultBranch) ? defaultBranch : branchItems[0])
+  const branch = branchChoice && branchItems.includes(branchChoice) ? branchChoice
+    : defaultBranch && branchItems.includes(defaultBranch) ? defaultBranch : branchItems[0]
   const repo = useQuery({ queryKey: [api, 'tree', branch], enabled: branches.isSuccess && branches.data.status === 'Ready',
     retry: readRetry, refetchOnWindowFocus: false, gcTime: 0,
     queryFn: ({ signal }) => readRepository<Repository>(`${api}/repository?${new URLSearchParams(branch ? { branch } : {})}`, signal, value => value.snapshot.status) })
@@ -89,7 +93,7 @@ function RepositoryBrowser({ api, settings, canManage }: { api: string; settings
   const openDirectory = (path: string) => { setDirectory(path); setSelected(undefined); setFilter('') }
   const refresh = async () => {
     const refreshed = await branches.refetch()
-    if (refreshed.data?.status === 'Ready' && branch) await repo.refetch()
+    if (refreshed.data?.status === 'Ready' && branch && refreshed.data.items.includes(branch)) await repo.refetch()
   }
   const branchStatus = branches.data?.status
   const gitHubPath = selected?.path ?? directory
@@ -98,6 +102,9 @@ function RepositoryBrowser({ api, settings, canManage }: { api: string; settings
     <div className="panel-heading"><div><h2>GitHub repository</h2><p>{repo.data?.repository ?? 'Configured repository'}{commit ? <> · <code>{commit.slice(0, 12)}</code></> : null}</p></div>
       <div className="button-row">
         <button type="button" className="button button-secondary" disabled={branches.isFetching || repo.isFetching || file.isFetching} onClick={() => { setSelected(undefined); void refresh() }}><Icon name="refresh" /> Refresh repository</button>
+        {canCommit && branchStatus === 'Ready' && repo.data?.repository ? <button type="button" className="button button-secondary"
+          disabled={branches.isFetching} onClick={() => setManagingBranches({ repository: repo.data!.repository!, branches: branchItems,
+            defaultBranch, truncated: branches.data?.truncated === true })}>Manage branches</button> : null}
         {canCommit && branch && commit && snapshot?.status === 'Ready' && repo.data?.repository ? <button type="button" className="button button-primary"
           disabled={branches.isFetching || repo.isFetching || file.isFetching} onClick={() => { setCreated(undefined); setFolderTarget({ repository: repo.data!.repository!, branch, commit, parent: directory }) }}>
           <Icon name="plus" /> New folder</button> : null}
@@ -110,7 +117,6 @@ function RepositoryBrowser({ api, settings, canManage }: { api: string; settings
     {branchStatus === 'Ready' ? <div className="code-toolbar">
       <div className="form-field"><label htmlFor="code-branch">Branch</label><select id="code-branch" value={branch ?? ''} disabled={repo.isFetching || file.isFetching}
         onChange={event => { setBranchChoice(event.target.value); openDirectory(''); setCreated(undefined) }}>
-        {branch && !branchItems.includes(branch) ? <option value={branch} disabled>{branch} (not listed)</option> : null}
         {branchItems.map(item => <option key={item} value={item}>{item}{item === defaultBranch ? ' (default)' : ''}</option>)}
       </select></div>
       {github && commit ? <a href={`${github}/${selected ? 'blob' : 'tree'}/${commit}${gitHubPath ? `/${gitHubPath.split('/').map(encodeURIComponent).join('/')}` : ''}`}
@@ -156,6 +162,8 @@ function RepositoryBrowser({ api, settings, canManage }: { api: string; settings
     {folderTarget ? <NewFolder api={api} target={folderTarget} onDismiss={() => setFolderTarget(undefined)} onCreated={result => {
       setFolderTarget(undefined); setCreated(result); openDirectory(result.path); void repo.refetch()
     }} /> : null}
+    {managingBranches ? <BranchManager api={api} {...managingBranches} onDismiss={() => setManagingBranches(undefined)}
+      onFinished={() => { openDirectory(''); setCreated(undefined); void refresh() }} /> : null}
   </section>
 }
 
@@ -200,10 +208,10 @@ function CodeRules({ api, canManage }: { api: string; canManage: boolean }) {
     {current && rules.data ? <form onSubmit={event => { event.preventDefault(); if (canManage && draft) save.mutate(draft) }}>
       <fieldset className="feature-design-fields" disabled={!canManage || save.isPending}>
         <legend>Presets</legend>
-        {rules.data.options.map(option => <label key={option.id} className="check-row"><input type="checkbox" checked={current.presets.includes(option.id)}
-          onChange={event => setDraft({ revision: current.revision, instructions: current.instructions,
-            presets: event.target.checked ? [...current.presets, option.id] : current.presets.filter(id => id !== option.id) })} />
-          <span><strong>{option.label}</strong><br /><small>{option.instruction}</small></span></label>)}
+        {rules.data.options.map(option => <ToggleSwitch key={option.id} checked={current.presets.includes(option.id)}
+          onChange={checked => setDraft({ revision: current.revision, instructions: current.instructions,
+            presets: checked ? [...current.presets, option.id] : current.presets.filter(id => id !== option.id) })}>
+          <strong>{option.label}</strong><br /><small>{option.instruction}</small></ToggleSwitch>)}
         <div className="form-field"><label htmlFor="code-agent-instructions">Custom instructions</label>
           <textarea id="code-agent-instructions" rows={6} maxLength={2400} value={current.instructions}
             onChange={event => setDraft({ revision: current.revision, presets: current.presets, instructions: event.target.value })} />

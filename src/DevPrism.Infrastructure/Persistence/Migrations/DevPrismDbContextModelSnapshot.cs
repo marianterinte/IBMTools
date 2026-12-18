@@ -652,6 +652,11 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("owner_id");
 
+                    b.Property<string>("Provisioning")
+                        .IsConcurrencyToken()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("provisioning");
+
                     b.Property<string>("Slug")
                         .IsRequired()
                         .HasMaxLength(80)

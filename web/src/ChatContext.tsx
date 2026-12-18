@@ -5,6 +5,7 @@ import { Link } from 'react-router'
 import { Badge, ContextCard } from './WorkspaceUi'
 import { useFigmaRestToken } from './figmaRestApi'
 import { githubCardStatus, useGitHubStatus } from './githubProjectsApi'
+import { ToggleSwitch } from './ToggleSwitch'
 
 export type ChatContextSelection = { figma: boolean; figmaMode: 'rest' | 'mcp'; figmaSelectionId: string; gitHub: boolean }
 
@@ -17,14 +18,13 @@ async function readSettings<T>(path: string, signal: AbortSignal): Promise<T> {
   return response.json() as Promise<T>
 }
 
-/** Couples each readiness indicator and its explanation to the checkbox it describes. */
+/** Couples each readiness indicator and its explanation to the switch it describes. */
 function ContextToggle({ id, title, status, detail, checked, disabled, onChange }: {
   id: string; title: string; status: Availability; detail: string; checked: boolean; disabled: boolean; onChange?: (checked: boolean) => void
 }) {
   return <>
     <div className="chat-context-toggle">
-      <label className="check-row"><input type="checkbox" checked={checked} disabled={disabled} aria-describedby={`${id} ${id}-detail`}
-        onChange={onChange ? event => onChange(event.target.checked) : undefined} /> {title}</label>
+      <ToggleSwitch checked={checked} disabled={disabled} describedBy={`${id} ${id}-detail`} onChange={onChange}>{title}</ToggleSwitch>
       <span id={id}><Badge tone={status.tone}>{status.label}</Badge></span>
     </div>
     <small id={`${id}-detail`}>{detail}</small>
@@ -59,7 +59,7 @@ export function ChatContext({ projectId, value, onChange, disabled }: {
   let figmaDetail = 'Connect Remote MCP or save a REST token in Connections.'
   if (selections.isError) figmaDetail = 'Could not load saved frames.'
   else if (selections.isSuccess && !frames.length) figmaDetail = 'Save a Figma frame link in Connections.'
-  else if (value.figma && !selectedRouteReady && figmaReady) figmaDetail = 'This connection is unavailable. Choose the available route below or uncheck Figma.'
+  else if (value.figma && !selectedRouteReady && figmaReady) figmaDetail = 'This connection is unavailable. Choose the available route below or turn off Figma.'
   else if (figmaReady) figmaDetail = 'Select a saved frame or paste its link. Access is checked when you send.'
   else if (pat.isError || profiles.isError) figmaDetail = 'Could not verify the connection settings. Check Connections.'
 

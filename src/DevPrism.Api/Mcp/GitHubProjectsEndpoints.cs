@@ -72,7 +72,7 @@ internal static class GitHubProjectsEndpoints
         {
             if (credentials.Current is null) return Results.Problem(statusCode: 409, title: "Set up a GitHub OAuth app on this PC first");
             if (input.ProjectId is Guid project && !await SourceSelectionEndpoints.OwnsProject(db, project, ct)) return Results.NotFound();
-            var (url, state) = auth.Start(input.ProjectId, input.WriteProjects);
+            var (url, state) = auth.Start(input.ProjectId, input.WriteProjects, input.CreateRepository);
             context.Response.Cookies.Append(GitHubAuthorization.Cookie, state, CallbackCookie());
             return Results.Ok(new AuthorizationStart(url));
         }
@@ -93,8 +93,9 @@ internal static class GitHubProjectsEndpoints
             var attempt = state.Count == 1 ? auth.Take(state[0], context.Request.Cookies[GitHubAuthorization.Cookie]) : null;
             if (attempt is null) return Return(null, "expired");
             context.Response.Cookies.Delete(GitHubAuthorization.Cookie, CallbackCookie());
-            if (query.ContainsKey("error")) return Return(attempt.ProjectId, "cancelled");
-            if (query["code"] is not { Count: 1 } codes || codes[0] is not { } code) return Return(attempt.ProjectId, "failed");
+            IResult Finish(string status) => attempt.CreateRepository ? Results.Redirect("/projects?new=1&repositoryAuth=" + status) : Return(attempt.ProjectId, status);
+            if (query.ContainsKey("error")) return Finish("cancelled");
+            if (query["code"] is not { Count: 1 } codes || codes[0] is not { } code) return Finish("failed");
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromSeconds(35));
             try
@@ -102,13 +103,19 @@ internal static class GitHubProjectsEndpoints
                 if (attempt.ProjectId is Guid project && !await WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == project, deadline.Token))
                     return Return(null, "failed");
                 var token = await auth.Exchange(code, attempt, deadline.Token);
-                if (token is null) return Return(attempt.ProjectId, "failed");
+                if (token is null) return Finish("failed");
+                if (attempt.CreateRepository)
+                {
+                    if (await GitHubRepositoryProvisioning.Owner(token, deadline.Token) is not { } owner) return Finish("unverified");
+                    auth.AcceptRepository(token, owner);
+                    return Finish("connected");
+                }
                 var verification = await GitHubProjectsRemote.Read(token, null, logs.CreateLogger("DevPrism.GitHubProjects"), deadline.Token);
                 if (verification.Status != "Connected") return Return(attempt.ProjectId, "unverified");
                 auth.Accept(token);
                 return Return(attempt.ProjectId, "connected");
             }
-            catch (Exception) when (!ct.IsCancellationRequested) { return Return(attempt.ProjectId, "failed"); }
+            catch (Exception) when (!ct.IsCancellationRequested) { return Finish("failed"); }
         }
         finally { auth.Gate.Release(); }
     }
@@ -149,9 +156,10 @@ internal static class GitHubProjectsEndpoints
                 .Select(row => row.ScopeKey).SingleOrDefaultAsync(ct);
             if (scoped is null || !SourceSelection.TryRead(SourceSelection.GitHub, scoped, out var selection)
                 || !GitHubProjectRef.TryParse(new Uri(selection.SourceUrl), out var project)) return (null, Results.NotFound());
-            if (auth.Token is not { } token) return (new("SignInRequired"), null);
+            if (await ProjectEndpoints.BoardGrant(projectId, project, db, auth, ct) is not { } token)
+                return (new("SignInRequired"), null);
             var result = await GitHubProjectsRemote.Read(token, project, logs.CreateLogger("DevPrism.GitHubProjects"), ct);
-            if (result.Status == "SignInRequired") auth.ForgetToken();
+            if (result.Status == "SignInRequired" && token == auth.Token) auth.ForgetToken();
             if (decorate is not null && result is { Status: "Connected", Board: { } board })
                 result = result with { Board = await decorate(board) };
             return (result, null);
@@ -187,6 +195,6 @@ internal static class GitHubProjectsEndpoints
     private static IResult DatabaseUnavailable() => Results.Problem(statusCode: 503, title: "The local project database is unavailable");
     internal sealed record Status(bool Configured, bool CanEdit, string Source, bool Connected, bool CanWriteProjects);
     private sealed record CredentialInput(string? ClientId, string? ClientSecret);
-    private sealed record StartInput(Guid? ProjectId, bool WriteProjects = false);
+    private sealed record StartInput(Guid? ProjectId, bool WriteProjects = false, bool CreateRepository = false);
     private sealed record AuthorizationStart(string AuthorizationUrl);
 }

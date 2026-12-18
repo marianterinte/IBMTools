@@ -3,6 +3,7 @@ namespace DevPrism.Api.Projects;
 
 using System.Text.RegularExpressions;
 using DevPrism.Api.Local;
+using DevPrism.Api.Mcp;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -20,8 +21,11 @@ internal static partial class ProjectEndpoints
         projects.MapPut("/{projectId:guid}/delivery-settings", SaveDelivery).Produces<ProjectSummary>()
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
         projects.MapPost("", Create)
-            .Produces<ProjectSummary>(201).ProducesValidationProblem().ProducesProblem(403)
+            .Produces<ProjectSummary>(201).Produces<ProjectSummary>().ProducesValidationProblem().ProducesProblem(403)
             .ProducesProblem(409).ProducesProblem(503);
+        projects.MapGet("/setup", ReadSetup).WorkstationOnly().Produces<SetupOptions>().ProducesValidationProblem().Produces(403);
+        projects.MapPost("/{projectId:guid}/setup/recheck", RecheckSetup).WorkstationOnly().Produces<ProjectSummary>()
+            .Produces(404).ProducesProblem(409).ProducesProblem(503);
     }
 
     /// <summary>Returns a bounded list of the local operator's projects.</summary>
@@ -41,13 +45,9 @@ internal static partial class ProjectEndpoints
     {
         if (!DatabaseConfigured(configuration)) return DatabaseUnavailable();
         var project = await WorkspaceAccess.Visible(db).AsNoTracking().Where(row => row.Id == projectId)
-            .Select(row => new ProjectSummary(row.Id, row.Slug, row.Name, row.Version, row.BackendStack, row.FrontendStack, row.GitHubRepository)).SingleOrDefaultAsync(ct);
-        return project is null ? Results.NotFound() : Results.Ok(project with
-        {
-            GitHubRepository = GitHubRepoRef.DeliveryTarget(project.GitHubRepository),
-            DemoResetAvailable = DemoResetEndpoints.IsEnabled(projectId, configuration),
-            CanManage = await db.ProjectMemberships.AnyAsync(row => row.ProjectId == projectId && row.UserId == db.WorkspaceUserId && row.CanManageProject, ct),
-        });
+            .SingleOrDefaultAsync(ct);
+        return project is null ? Results.NotFound() : Results.Ok(Summarize(project, configuration,
+            await db.ProjectMemberships.AnyAsync(row => row.ProjectId == projectId && row.UserId == db.WorkspaceUserId && row.CanManageProject, ct)));
     }
 
     /// <summary>Saves local stack preferences and a manual delivery target, without accessing GitHub.</summary>
@@ -55,12 +55,9 @@ internal static partial class ProjectEndpoints
         IConfiguration configuration, CancellationToken ct)
     {
         if (!DatabaseConfigured(configuration)) return DatabaseUnavailable();
-        var backend = string.IsNullOrEmpty(input.BackendStack) ? null : input.BackendStack;
-        var frontend = string.IsNullOrEmpty(input.FrontendStack) ? null : input.FrontendStack;
+        var stack = new TechnologyStack(input.BackendStack, input.FrontendStack);
         var repository = GitHubRepoRef.DeliveryTarget(input.GitHubRepository);
-        var errors = new Dictionary<string, string[]>();
-        if (backend is not (null or ".NET" or "Node.js" or "Python" or "Java" or "Go")) errors["backendStack"] = ["Select a supported backend."];
-        if (frontend is not (null or "React" or "Angular" or "Vue" or "Svelte")) errors["frontendStack"] = ["Select a supported frontend."];
+        var errors = ValidateStack(stack);
         if (!string.IsNullOrWhiteSpace(input.GitHubRepository) && repository is null) errors["gitHubRepository"] = ["Enter owner/repo, a GitHub HTTPS repository link, or the configured local:alias."];
         if (errors.Count != 0) return Results.ValidationProblem(errors);
         try
@@ -68,16 +65,15 @@ internal static partial class ProjectEndpoints
             var project = await WorkspaceAccess.Visible(db).SingleOrDefaultAsync(row => row.Id == projectId, ct);
             if (project is null) return Results.NotFound();
             if (project.Version != input.ExpectedVersion) return StaleDelivery();
-            if (project.BackendStack != backend || project.FrontendStack != frontend || project.GitHubRepository != repository)
+            if (project.BackendStack != stack.Backend || project.FrontendStack != stack.Frontend || project.GitHubRepository != repository)
             {
-                project.BackendStack = backend;
-                project.FrontendStack = frontend;
+                project.BackendStack = stack.Backend;
+                project.FrontendStack = stack.Frontend;
                 project.GitHubRepository = repository;
                 project.Version++;
                 await db.SaveChangesAsync(ct);
             }
-            return Results.Ok(new ProjectSummary(project.Id, project.Slug, project.Name, project.Version, backend, frontend, repository,
-                DemoResetEndpoints.IsEnabled(projectId, configuration), true));
+            return Results.Ok(Summarize(project, configuration, true));
         }
         catch (DbUpdateConcurrencyException) { return StaleDelivery(); }
         catch (Exception error) when (error is NpgsqlException or TimeoutException or DbUpdateException { InnerException: NpgsqlException })
@@ -89,7 +85,7 @@ internal static partial class ProjectEndpoints
     /// <summary>Creates a server-scoped project with validated identity and a unique operator slug.</summary>
     private static async Task<IResult> Create(
         ProjectRequest request, DevPrismDbContext db, IConfiguration configuration,
-        TimeProvider clock, CancellationToken ct)
+        TimeProvider clock, GitHubAuthorization github, PenpotLocalSession penpot, GrafanaLocalSession grafana, CancellationToken ct)
     {
         if (!DatabaseConfigured(configuration)) return DatabaseUnavailable();
         var name = request.Name?.Trim();
@@ -99,9 +95,17 @@ internal static partial class ProjectEndpoints
         if (slug is not { Length: > 0 and <= 80 } || !SlugPattern().IsMatch(slug))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["slug"] = ["Use up to 80 letters, numbers and single hyphens."] });
 
+        var stack = new TechnologyStack(request.BackendStack, request.FrontendStack);
+        var errors = ValidateStack(stack);
+        if (errors.Count != 0) return Results.ValidationProblem(errors);
+
+        if (request.Setup is { } setup)
+            return await CreateWithSetup(request.Operation, name, slug, stack, setup, db, configuration, clock, github, penpot, grafana, ct);
+
         var row = new ProjectRecord
         {
             Id = Guid.NewGuid(), OwnerId = db.WorkspaceUserId!.Value, Name = name, Slug = slug, CreatedAt = clock.GetUtcNow(),
+            BackendStack = stack.Backend, FrontendStack = stack.Frontend,
         };
         db.Projects.Add(row);
         db.ProjectMemberships.Add(new() { ProjectId = row.Id, UserId = row.OwnerId, CanManageProject = true });
@@ -119,7 +123,7 @@ internal static partial class ProjectEndpoints
         }
 
         return Results.CreatedAtRoute("GetProject", new { projectId = row.Id },
-            new ProjectSummary(row.Id, row.Slug, row.Name, row.Version));
+            Summarize(row, configuration, true));
     }
 
     /// <summary>Prevents an unconfigured workspace from looking like an empty database.</summary>
@@ -134,11 +138,28 @@ internal static partial class ProjectEndpoints
     private static partial Regex SlugPattern();
 
     /// <summary>Client-supplied fields for creating a project.</summary>
-    internal sealed record ProjectRequest(string? Name, string? Slug);
+    internal sealed record ProjectRequest(string? Name, string? Slug, Guid? Operation = null, SetupInput? Setup = null,
+        string? BackendStack = null, string? FrontendStack = null);
+
+    private sealed record TechnologyStack(string? BackendSelection, string? FrontendSelection)
+    {
+        internal string? Backend => string.IsNullOrEmpty(BackendSelection) ? null : BackendSelection;
+        internal string? Frontend => string.IsNullOrEmpty(FrontendSelection) ? null : FrontendSelection;
+    }
+
+    /// <summary>Both creation and Delivery settings accept the same technology choices.</summary>
+    private static Dictionary<string, string[]> ValidateStack(TechnologyStack stack)
+    {
+        var errors = new Dictionary<string, string[]>();
+        if (stack.Backend is not (null or ".NET" or "Node.js" or "Python" or "Java" or "Go")) errors["backendStack"] = ["Select a supported backend."];
+        if (stack.Frontend is not (null or "React" or "Angular" or "Vue" or "Svelte")) errors["frontendStack"] = ["Select a supported frontend."];
+        return errors;
+    }
 
     /// <summary>Project metadata returned without its owner or any source credentials.</summary>
     internal sealed record ProjectSummary(Guid Id, string Slug, string Name, long Version, string? BackendStack = null,
-        string? FrontendStack = null, string? GitHubRepository = null, bool DemoResetAvailable = false, bool CanManage = false);
+        string? FrontendStack = null, string? GitHubRepository = null, bool DemoResetAvailable = false, bool CanManage = false,
+        SetupLink[]? Integrations = null);
 
     internal sealed record DeliveryRequest(long ExpectedVersion, string? BackendStack, string? FrontendStack, string? GitHubRepository);
 

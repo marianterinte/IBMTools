@@ -10,6 +10,7 @@ import { type Delivery } from './featureDeliveryApi'
 import { AskPrismSearch } from './AskPrismSearch'
 import { useMonitoringProfile } from './monitoringApi'
 import './ProjectChat.css'
+import { ToggleSwitch } from './ToggleSwitch'
 
 type Draft = { key: string; name: string; description: string; kind?: FeatureKind | null }
 type PlanningSource = { kind: 'work-item' | 'approved-decision'; id: string; featureId: string; label: string; revision: number }
@@ -357,8 +358,8 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     {(turns?.length ?? 0) >= 50 ? <p className="notice">This session reached 50 exchanges. Start a new session to continue.</p> : null}
     <form className="form-divider chat-composer" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); submit() }} aria-label="Send project chat message">
       {ibmModel ? <div className="form-field">
-         <label className="check-row" htmlFor={`${id}-ai`}><input id={`${id}-ai`} type="checkbox" checked={enabled} disabled={checkingAi || send.isPending || changingSession}
-         aria-describedby={`${id}-ai-note`} onChange={(event) => { onConsentChange(event.target.checked); setVerifySources(false); requestId.current = null; send.reset() }} /> Folosește IBM AI în această conversație</label>
+         <ToggleSwitch checked={enabled} disabled={checkingAi || send.isPending || changingSession}
+           describedBy={`${id}-ai-note`} onChange={checked => { onConsentChange(checked); setVerifySources(false); requestId.current = null; send.reset() }}>Folosește IBM AI în această conversație</ToggleSwitch>
       <details className="chat-privacy" id={`${id}-ai-note`}><summary>Ce se trimite la IBM?</summary><p>Pentru explicații: mesajul, descrieri, decizii și dovezi de livrare relevante, plus schimburile eligibile din istoric. Sursele live sunt opționale.</p></details>
       </div> : null}
       <div className="form-field"><label htmlFor={`${id}-text`}>Message</label>
@@ -372,9 +373,8 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
            }}
           onChange={(event) => { setText(event.target.value); evidenceCheck.reset(); requestId.current = null; send.reset() }} /></div>
       <div className="form-field">
-        <label className="check-row" htmlFor={`${id}-verify`}><input id={`${id}-verify`} type="checkbox" checked={verifySources}
-           disabled={!canCompose || evidenceCheck.isPending} aria-describedby={`${id}-verify-note`}
-           onChange={event => { setVerifySources(event.target.checked); requestId.current = null; send.reset() }} /> Verifică surse live</label>
+        <ToggleSwitch checked={verifySources} disabled={!canCompose || evidenceCheck.isPending} describedBy={`${id}-verify-note`}
+          onChange={checked => { setVerifySources(checked); requestId.current = null; send.reset() }}>Verifică surse live</ToggleSwitch>
          <p className="secondary" id={`${id}-verify-note`}>Întrebările factuale pot verifica PR-ul și cardul asociat. O analiză IBM cu această opțiune poate primi și fragmente din repo și board.</p>
         <div className="button-row"><button type="button" className="button button-secondary"
           disabled={!canCompose || !text.trim() || evidenceCheck.isPending} onClick={() => evidenceCheck.mutate(text.trim())}>

@@ -15,4 +15,5 @@ public sealed class ProjectRecord
     public string? GitHubRepository { get; set; }
     public string? CodeRules { get; set; }
     public long? CodeRulesRevision { get; set; }
+    public string? Provisioning { get; set; }
 }

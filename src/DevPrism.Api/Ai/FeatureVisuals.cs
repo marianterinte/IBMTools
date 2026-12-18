@@ -68,7 +68,7 @@ internal static partial class ProjectChatEndpoints
             if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return ClosedFeature();
             if (input.Provider == SourceSelection.Penpot)
             {
-                var found = await PenpotCanvas.Discover(penpot, ct);
+                var found = await DiscoverProjectPenpot(projectId, db, penpot, ct);
                 return Results.Ok(new VisualDestination(found.Status, found.Url, Name: found.PageName, FileName: found.FileName));
             }
             if (input.Provider != SourceSelection.Figma || FigmaCanvas.FileKey(input.Url) is not { } key)
@@ -123,7 +123,7 @@ internal static partial class ProjectChatEndpoints
                 {
                     if (penpotTarget is not null)
                     {
-                        var active = await PenpotCanvas.Discover(penpot, ct);
+                        var active = await DiscoverProjectPenpot(projectId, db, penpot, ct);
                         if (active.Status != "Ready") return PenpotDesignProblem(active.Status);
                         if (active.Url != destination) return PenpotDesignProblem("DifferentTarget");
                         var prior = await PenpotCanvas.Observe(penpotTarget, input.Operation, null, null, ct);

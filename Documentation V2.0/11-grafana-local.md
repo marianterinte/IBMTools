@@ -23,7 +23,9 @@ Autentifică-te în Grafana ca `admin`, cu parola inițială copiată în clipbo
 
 **Check Grafana MCP** reface proba inclusiv după restart. **Disconnect** elimină tokenul din Prism; revocarea lui se face în Grafana. Într-un alt client MCP, configurează `http://127.0.0.1:8000/mcp` cu transport Streamable HTTP și antetul `X-Grafana-Service-Account-Token`, furnizat din stocarea de secrete a clientului.
 
-Conexiunea de bază este pentru citirea dashboardurilor. Endpointurile Prism pentru credențiale sunt sub `/api/v1/mcp/grafana`, numai pentru Manager.
+Conexiunea de bază este pentru citirea dashboardurilor. Pentru **New project → Create Grafana folder**, conectează un cont de serviciu cu permisiune de creare la rădăcină (de exemplu **Editor**, dacă politica locală permite). Prism verifică dreptul înainte de submit, creează și confirmă folderul prin API-ul HTTP local Grafana și salvează linkul. Nu configurează automat datasource-uri sau dashboarduri pentru proiectul nou. Endpointurile Prism pentru credențiale sunt sub `/api/v1/mcp/grafana`, numai pentru Manager.
+
+În **New project**, **Ready · Grafana organization #…** confirmă că tokenul salvat are dreptul de a crea folderul. **Create project** creează folderul, iar **Project integrations** afișează linkul după confirmare. Dacă butonul rămâne dezactivat, consultă lista de condiții rămasă în formular. Verificarea GitHub sau alegerea unei echipe Penpot nu ascunde rezultatul Grafana.
 
 **Verificat live:** health pentru Grafana și MCP, autentificarea administratorului inițial și căutarea prin MCP cu token Viewer temporar. În Chrome, pe o instanță Prism izolată, formularul a respins tokenul invalid și a confirmat verificarea, salvarea protejată, reverificarea și deconectarea. Un cont Developer a primit `403` la status. Contul Grafana de test a fost eliminat după probă.
 

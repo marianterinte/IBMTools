@@ -26,8 +26,8 @@ export async function githubRequest<T>(path: string, options?: RequestInit, isKn
   return response.json()
 }
 
-export function useGitHubStatus() {
-  return useQuery({ queryKey: githubStatusKey, queryFn: ({ signal }) => githubRequest<GitHubStatus>(`${githubApi}/status`, { signal }),
+export function useGitHubStatus(enabled = true) {
+  return useQuery({ queryKey: githubStatusKey, enabled, queryFn: ({ signal }) => githubRequest<GitHubStatus>(`${githubApi}/status`, { signal }),
     retry: false, refetchInterval: (query) => query.state.data?.connected ? 60_000 : false })
 }
 

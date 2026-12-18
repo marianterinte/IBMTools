@@ -35,8 +35,20 @@ async function signIn(page, email, password, name) {
 }
 
 /** Verifies the sign-out UI and that protected project data now requires a new session. */
-async function signOut(page, projectApi) {
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+async function signOut(page, projectApi, name) {
+  const profile = page.getByRole('button', { name: 'Profile', exact: true })
+  const menu = page.getByRole('group', { name: 'Profile menu', exact: true })
+  const header = page.getByRole('banner')
+  assert.equal(await header.getByText('PostgreSQL connected', { exact: true }).count(), 0)
+  assert.equal(await header.locator('.workspace-status-led[data-tone="good"]:visible').count(), 1)
+  await menu.waitFor({ state: 'hidden' })
+  await profile.click()
+  await menu.getByText(name, { exact: true }).waitFor()
+  await menu.getByText('Online', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+  await profile.click()
+  await menu.getByRole('button', { name: 'Sign out', exact: true }).click()
   await page.getByRole('heading', { name: 'Sign in to Prism' }).waitFor()
   assert.equal((await workspaceRequest(page, projectApi)).status, 401)
 }
@@ -66,7 +78,7 @@ test('seeded manager and developer sign in, see only their controls, and sign ou
     const membership = await workspaceRequest(page, `${projectApi}/admin/members`)
     assert.equal(membership.status, 200)
     assert.ok(membership.data.items.some(member => member.email === 'developer@prism.demo'))
-    await signOut(page, projectApi)
+    await signOut(page, projectApi, 'Demo Manager')
 
     await page.goto(features)
     await signIn(page, 'developer@prism.demo', developerPassword, 'Demo Developer')
@@ -84,7 +96,7 @@ test('seeded manager and developer sign in, see only their controls, and sign ou
       expectedVersion: version, backendStack, frontendStack, gitHubRepository,
     })
     assert.equal(denied.status, 403)
-    await signOut(page, projectApi)
+    await signOut(page, projectApi, 'Demo Developer')
   } finally {
     await browser.close()
   }

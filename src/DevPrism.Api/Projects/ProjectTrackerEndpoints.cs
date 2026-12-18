@@ -16,6 +16,7 @@ internal static class ProjectTrackerEndpoints
     {
         var tracker = api.MapGroup("/projects/{projectId:guid}/tracker");
         tracker.MapGet("", Get).Produces<Settings>().Produces(404).ProducesProblem(503);
+        tracker.MapGet("/github-access", ReadGitHubAccess).Produces<GitHubAccess>().Produces(404).ProducesProblem(503);
         tracker.MapGet("/{version:guid}/board/revision", BoardRevision).Produces<BoardCheckpoint>().Produces(404).ProducesProblem(409).ProducesProblem(503);
         tracker.MapPut("", Save).Produces<Settings>().ProducesValidationProblem().Produces(404)
             .ProducesProblem(409).ProducesProblem(503);
@@ -24,6 +25,22 @@ internal static class ProjectTrackerEndpoints
             .Produces<GitHubProjectsRemote.Observation>(404).ProducesProblem(409).Produces<GitHubProjectsRemote.Observation>(429)
             .Produces<GitHubProjectsRemote.Observation>(500).ProducesProblem(501).Produces<GitHubProjectsRemote.Observation>(502)
             .ProducesProblem(503).Produces<GitHubProjectsRemote.Observation>(504);
+    }
+
+    /// <summary>Reports whether the active GitHub tracker has an eligible local grant, without calling GitHub.</summary>
+    private static async Task<IResult> ReadGitHubAccess(Guid projectId, DevPrismDbContext db, IConfiguration configuration,
+        GitHubAuthorization auth, CancellationToken ct)
+    {
+        if (!Configured(configuration)) return Unavailable();
+        try
+        {
+            var active = await LoadActive(projectId, db, ct);
+            var grant = active?.Provider == SourceSelection.GitHub && SourceSelection.TryRead(SourceSelection.GitHub, active.ScopeKey, out var source)
+                && GitHubProjectRef.TryParse(new Uri(source.SourceUrl), out var board)
+                ? await ProjectEndpoints.BoardGrant(projectId, board, db, auth, ct) : null;
+            return Results.Ok(new GitHubAccess(grant is not null));
+        }
+        catch (Exception error) when (DatabaseError(error)) { return Unavailable(); }
     }
 
     /// <summary>Lets an open board detect local delivery changes without polling GitHub on every tick.</summary>
@@ -177,6 +194,7 @@ internal static class ProjectTrackerEndpoints
     internal sealed record Active(Guid SelectionId, Guid Version, string Provider, string SourceUrl, bool BoardReadSupported);
     internal sealed record Settings(Active? Active);
     internal sealed record BoardCheckpoint(string Revision);
+    internal sealed record GitHubAccess(bool Connected);
     private sealed record DeliveredCard(Guid FeatureId, string IssueUrl);
     internal sealed record ActiveRow(Guid Id, Guid Version, string Provider, string ScopeKey);
 }

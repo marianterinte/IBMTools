@@ -15,7 +15,14 @@ internal static partial class ProjectChatEndpoints
     /// <summary>Shows the destination for review without editing Penpot or calling IBM.</summary>
     private static Task<IResult> DiscoverPenpotDestination(Guid projectId, DevPrismDbContext db, IConfiguration configuration,
         PenpotLocalSession penpot, CancellationToken ct) => InProject(projectId, db, configuration, ct,
-        async () => Results.Ok(await PenpotCanvas.Discover(penpot, ct)));
+        async () => Results.Ok(await DiscoverProjectPenpot(projectId, db, penpot, ct)));
+
+    private static async Task<PenpotCanvas.Destination> DiscoverProjectPenpot(Guid projectId, DevPrismDbContext db, PenpotLocalSession penpot, CancellationToken ct)
+    {
+        var destination = await PenpotCanvas.Discover(penpot, ct);
+        return destination.Status == "Ready" && PenpotCanvas.TryTarget(destination.Url, out var target) && target is not null
+            && !await ProjectEndpoints.AllowsPenpotTarget(projectId, target, db, penpot, ct) ? new("OutsideDesignSpace") : destination;
+    }
 
     /// <summary>Creates one reviewed frame, or reconciles a previous attempt using the same operation marker.</summary>
     private static Task<IResult> CreatePenpotDesign(Guid projectId, PenpotCreateInput input, DevPrismDbContext db,
@@ -52,7 +59,7 @@ internal static partial class ProjectChatEndpoints
                 if (input.SelectionId is not null) return Conflict("Choose the destination through the Penpot MCP plugin, then start a new review.");
                 if (input.FeatureId is Guid featureId && await EditableDesignBrief(projectId, featureId, input.ExpectedRevision, db, ct) is null)
                     return Conflict("The brief changed or delivery has begun. Open the current feature before creating another frame.");
-                var destination = await PenpotCanvas.Discover(penpot, ct);
+                var destination = await DiscoverProjectPenpot(projectId, db, penpot, ct);
                 if (destination.Status != "Ready") return PenpotDesignProblem(destination.Status);
                 if (!string.Equals(destination.Url, target.Url, StringComparison.Ordinal)) return PenpotDesignProblem("DifferentTarget");
                 var checkedTarget = await PenpotCanvas.Observe(target, input.RequestId, null, null, ct);
@@ -85,6 +92,7 @@ internal static partial class ProjectChatEndpoints
     private static IResult PenpotDesignProblem(string status) => status switch
     {
         "DifferentTarget" => Conflict("The Penpot file or page changed after review. Check the destination again before creating a frame."),
+        "OutsideDesignSpace" => Conflict("Open a file in this Prism project's Penpot design space and connect the plugin there."),
         "PluginNotConnected" or "EditorRequired" => Conflict("Open the target page in Penpot and connect the Penpot MCP plugin there."),
         "MultipleSessions" => Conflict("More than one Penpot MCP session is connected. Leave only the target tab connected and retry."),
         "ConnectPenpotAccount" => Conflict("Connect the local Penpot account in Connectivity to resolve the editor link."),

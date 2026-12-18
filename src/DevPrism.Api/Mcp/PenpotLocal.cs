@@ -1,4 +1,4 @@
-// Fixed loopback Penpot RPC reader. No browser cookies, redirects, provider writes, or AI forwarding.
+// Fixed loopback Penpot RPC transport. No browser cookies, redirects, or AI forwarding.
 namespace DevPrism.Api.Mcp;
 
 using System.Net;
@@ -7,7 +7,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using DevPrism.Api.Projects;
 
-internal static class PenpotLocal
+internal static partial class PenpotLocal
 {
     private static readonly HttpClient Http = new(new SocketsHttpHandler
     {
@@ -61,7 +61,7 @@ internal static class PenpotLocal
     private static int? Count(JsonElement obj, string field) => obj.TryGetProperty(field, out var value)
         && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var count) && count >= 0 ? count : null;
 
-    private static async Task<(string Status, JsonElement Data)> Read(string command, object body, string? token, CancellationToken ct)
+    private static async Task<(string Status, JsonElement Data)> Read(string command, object body, string? token, CancellationToken ct, bool array = false)
     {
         try
         {
@@ -81,7 +81,8 @@ internal static class PenpotLocal
             }, default);
             if (response.Content.Headers.ContentType?.MediaType != "application/json") return ("InvalidResponse", default);
             using var result = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(ct), new JsonDocumentOptions { MaxDepth = 32 });
-            return result.RootElement.ValueKind == JsonValueKind.Object ? ("Ready", result.RootElement.Clone()) : ("InvalidResponse", default);
+            return result.RootElement.ValueKind == (array ? JsonValueKind.Array : JsonValueKind.Object)
+                ? ("Ready", result.RootElement.Clone()) : ("InvalidResponse", default);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return ("TimedOut", default); }
         catch (HttpRequestException) { return ("Unavailable", default); }

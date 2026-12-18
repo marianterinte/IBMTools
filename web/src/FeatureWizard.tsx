@@ -4,6 +4,7 @@ import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { Icon } from './WorkspaceUi'
 import { ThemeToggle } from './ThemeToggle'
+import { ToggleSwitch } from './ToggleSwitch'
 import { deliveryCheckProfiles, deliveryPost, featureDeliveryRequest, useFeatureWizard, type FeatureProposal } from './featureDeliveryApi'
 import { FeatureActivity } from './FeatureActivity'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
@@ -219,7 +220,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
                      {Object.entries(deliveryCheckProfiles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                    </select></div>
                 {savedBrief.data?.hasPenpotFrame && account?.account.canManageWorkstation ? <div className="wizard-field">
-                  <label className="check-row"><input type="checkbox" checked={usePenpot} disabled={pending} onChange={event => setUsePenpot(event.target.checked)} /> Use the reviewed Penpot design in code</label>
+                   <ToggleSwitch checked={usePenpot} disabled={pending} onChange={setUsePenpot}>Use the reviewed Penpot design in code</ToggleSwitch>
                   {usePenpot ? <small>Keep the attached frame’s page as the only Penpot tab connected to MCP. Prism reads the frame for your review; starting implementation sends that snapshot to IBM.</small> : null}
                 </div> : null}
               </> : <>

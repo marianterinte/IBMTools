@@ -171,7 +171,8 @@ internal static partial class ProjectChatEndpoints
         if (row.State == "BriefPending" && (!string.Equals(snapshot.Repo, repo, StringComparison.OrdinalIgnoreCase) || snapshot.Board != board.Url))
             return new("An earlier attempt targeted a different repository or board. Restore that destination before checking the publication.");
         if (!runner.IsFeatureConfigured(row.ProjectId, repo)) return new("GitHub publication is only enabled for the configured delivery repository on this PC.");
-        if (github.Token?.CanWriteProjects != true) return new("Connect GitHub Projects with write access before publishing. Repository issue access is checked separately.");
+        if ((await ProjectEndpoints.BoardGrant(row.ProjectId, board, db, github, ct))?.CanWriteProjects != true)
+            return new("Connect GitHub Projects with write access before publishing. Repository issue access is checked separately.");
         var view = WizardView(row);
         var operation = view.Publication?.IssueUrl is not null ? "VerifyAndLink" : view.Publication?.Status is "BriefWriteStarted" or "IssueUnconfirmed" ? "ReconcileAndLink" : "CreateAndLink";
         // Use a short server-derived approval window; replay still requires the identical stored brief and target.
@@ -208,7 +209,7 @@ internal static partial class ProjectChatEndpoints
                 var review = await BuildBriefPublicationReview(row, db, runner, github, clock, ct);
                 if (review.Approval is not { } current) return Conflict(review.Reason!);
                 if (current != input.Review || !GitHubProjectRef.TryParse(new Uri(current.Board), out var verified)
-                    || github.Token is not { CanWriteProjects: true } granted)
+                    || await ProjectEndpoints.BoardGrant(projectId, verified, db, github, ct) is not { CanWriteProjects: true } granted)
                     return Conflict("The brief, destination or permission changed. Refresh and review before publishing.");
                 approval = current;
                 board = verified;
@@ -226,7 +227,8 @@ internal static partial class ProjectChatEndpoints
             var targetCurrent = await WizardTargetCurrent(projectId, ReadWizardSnapshot(row), db, ct);
             var result = targetCurrent && approval.ExpiresAt > clock.GetUtcNow()
                 ? await runner.PrepareFeatureTask(projectId, approval.Repository, featureId, proposal, board,
-                    github.Token == token ? token : null, approval.Column, ct, expectedIssue: approval.IssueUrl, includeAssumptions: true,
+                     await ProjectEndpoints.BoardGrant(projectId, board, db, github, ct) == token ? token : null,
+                     approval.Column, ct, expectedIssue: approval.IssueUrl, includeAssumptions: true,
                     reconcileOnly: approval.Operation != "CreateAndLink", reviewedBrief: true)
                 : new DotNetReactBootstrap.DeliveryResult("ReviewRequired", "The target changed or approval expired before dispatch. Review publication again.");
             if (approval.Operation == "ReconcileAndLink" && result.IssueUrl is null)

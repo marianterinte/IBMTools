@@ -9,6 +9,8 @@ import { ThemeToggle } from './ThemeToggle'
 import { useWorkspaceSession } from './workspaceSessionContext'
 
 const icons = {
+  profile: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2',
+  signOut: 'M14 8l4 4-4 4m4-4H8m3-8H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6',
   monitoring: 'M3 3v18h18M6 15l4-5 4 3 6-7',
   prism: 'M12 2 3 7v10l9 5 9-5V7L12 2Z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5v10',
   grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
@@ -118,9 +120,11 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
           <div className="topbar-heading" ref={setHeading} />
           <div className="topbar-status">
             <ThemeToggle />
-            {session ? <button className="button button-secondary" type="button" disabled={session.pending} onClick={session.signOut}>Sign out</button> : null}
-            <span role="status"><Badge tone={health.tone}>{health.label}</Badge></span>
-            <button className="icon-button" type="button" aria-label="Check database status" title="Check database status" disabled={health.checking} onClick={health.refresh}><Icon name="refresh" /></button>
+            <span className="workspace-status" role="status" title={workspaceStatus(health)}>
+              <StatusLed tone={health.tone} />
+              <span className="visually-hidden">Workspace: {workspaceStatus(health)}</span>
+            </span>
+            {session ? <ProfileMenu session={session} health={health} /> : null}
           </div>
         </header>
         <main id="workspace-main" tabIndex={-1} className="workspace-main">
@@ -130,6 +134,41 @@ export function WorkspaceFrame({ health, projects = [], project, projectsLoading
       </div>
     </div>
   )
+}
+
+/** Keeps technical diagnostics on the setup screen while showing workspace availability in the header. */
+function workspaceStatus(health: WorkspaceHealth) {
+  if (health.tone === 'good') return 'Online'
+  return health.checking ? 'Checking status…' : 'Offline'
+}
+
+/** Renders the color indicator; the caller provides the matching status text. */
+function StatusLed({ tone }: { tone: WorkspaceHealth['tone'] }) {
+  return <span className="workspace-status-led" data-tone={tone} aria-hidden="true" />
+}
+
+/** Uses the native popover for keyboard access, Escape and click-away dismissal. */
+function ProfileMenu({ session, health }: { session: NonNullable<ReturnType<typeof useWorkspaceSession>>; health: WorkspaceHealth }) {
+  const profileId = useId()
+  return <>
+    <button className="icon-button profile-trigger" type="button" popoverTarget={profileId} aria-label="Profile" title="Profile">
+      <Icon name="profile" />
+    </button>
+    <div className="profile-menu" id={profileId} popover="auto" role="group" aria-label="Profile menu">
+      <div className="profile-identity">
+        <strong>{session.account.name}</strong>
+        <small>{session.account.canManageWorkstation ? 'Manager' : 'Developer'}</small>
+      </div>
+      <div className="profile-availability">
+        <span><StatusLed tone={health.tone} />{workspaceStatus(health)}</span>
+        <button className="icon-button" type="button" aria-label="Refresh workspace status" title="Refresh workspace status"
+          disabled={health.checking} onClick={health.refresh}><Icon name="refresh" /></button>
+      </div>
+      <button className="profile-sign-out" type="button" disabled={session.pending} onClick={session.signOut}>
+        <Icon name="signOut" />{session.pending ? 'Signing out…' : 'Sign out'}
+      </button>
+    </div>
+  </>
 }
 
 /** Links to the verified method, using the same scoped status as the provider cards. */
@@ -181,10 +220,11 @@ export function PageIntro({ eyebrow, title, accent, description, action }: {
 }
 
 /** A mounted form opens modally and uses the browser's focus and background isolation. */
-export function CreateDialog({ title, description, submitLabel, cancelLabel = 'Cancel', pendingLabel, pending, error, onSubmit, onDismiss, children, destructive = false, submitDisabled = false }: {
+export function CreateDialog({ title, description, submitLabel, cancelLabel = 'Cancel', pendingLabel, pending, error, onSubmit, onDismiss, children, destructive = false, submitDisabled = false, className, actions, submitIcon = 'plus' }: {
   title: string; description: string; submitLabel: string; pendingLabel: string; pending: boolean; error: Error | null
   cancelLabel?: string; destructive?: boolean; submitDisabled?: boolean
   onSubmit: (event: FormEvent<HTMLFormElement>) => void; onDismiss: () => void; children: ReactNode
+  className?: string; actions?: ReactNode; submitIcon?: IconName | false
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -198,7 +238,7 @@ export function CreateDialog({ title, description, submitLabel, cancelLabel = 'C
   }, [])
 
   return (
-    <dialog ref={dialogRef} className="panel create-dialog" aria-labelledby={titleId} aria-describedby={descriptionId}
+    <dialog ref={dialogRef} className={`panel create-dialog${className ? ` ${className}` : ''}`} aria-labelledby={titleId} aria-describedby={descriptionId}
       onCancel={(event) => {
         event.preventDefault()
         if (!pending) onDismiss()
@@ -215,8 +255,9 @@ export function CreateDialog({ title, description, submitLabel, cancelLabel = 'C
         {error ? <p className="notice error" role="alert">{error.message}</p> : null}
         <div className="create-dialog-actions">
           <button type="button" className="button button-secondary" disabled={pending} onClick={onDismiss}>{cancelLabel}</button>
+          {actions}
           <button type="submit" className={`button ${destructive ? 'button-danger' : 'button-primary'}`} disabled={pending || submitDisabled}>
-            {!destructive ? <Icon name="plus" /> : null}{pending ? pendingLabel : submitLabel}
+            {!destructive && submitIcon ? <Icon name={submitIcon} /> : null}{pending ? pendingLabel : submitLabel}
           </button>
         </div>
       </form>

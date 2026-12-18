@@ -19,12 +19,20 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
 
     private Attempt? pending;
     private McpSessionState.AccessToken? signedIn = store.Load(credentials.Current, clock.GetUtcNow());
+    private SetupGrant? repositoryGrant;
     internal SemaphoreSlim Gate { get; } = new(1, 1);
     internal McpSessionState.AccessToken? Token => Volatile.Read(ref signedIn) is { } token && token.ExpiresAt > clock.GetUtcNow() ? token : null;
+    internal McpSessionState.AccessToken? RepositoryGrant => CurrentSetupGrant?.Token;
+
+    private SetupGrant? CurrentSetupGrant => Volatile.Read(ref repositoryGrant) is { } grant && grant.Token.ExpiresAt > clock.GetUtcNow() ? grant : null;
+
+    internal McpSessionState.AccessToken? SetupGrantFor(string owner) => CurrentSetupGrant is { } grant
+        && string.Equals(grant.Owner, owner, StringComparison.OrdinalIgnoreCase) ? grant.Token : null;
 
     internal void Clear()
     {
         pending = null;
+        Volatile.Write(ref repositoryGrant, null);
         ForgetToken();
     }
 
@@ -34,15 +42,15 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
         store.Clear();
     }
 
-    internal (string Url, string State) Start(Guid? projectId, bool writeProjects)
+    internal (string Url, string State) Start(Guid? projectId, bool writeProjects, bool createRepository = false)
     {
         var credential = credentials.Current ?? throw new InvalidOperationException();
         var state = RandomValue();
         var verifier = RandomValue();
-        pending = new(state, verifier, projectId, clock.GetUtcNow().AddMinutes(10), writeProjects);
+        pending = new(state, verifier, projectId, clock.GetUtcNow().AddMinutes(10), writeProjects, createRepository);
         return (QueryHelpers.AddQueryString(AuthorizeUrl, new Dictionary<string, string?>
         {
-            ["client_id"] = credential.ClientId, ["redirect_uri"] = Redirect, ["scope"] = writeProjects ? "project" : Scope,
+            ["client_id"] = credential.ClientId, ["redirect_uri"] = Redirect, ["scope"] = createRepository ? "repo project" : writeProjects ? "project" : Scope,
             ["state"] = state, ["response_type"] = "code",
             ["code_challenge"] = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))),
             ["code_challenge_method"] = "S256",
@@ -81,15 +89,21 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
             || McpJson.Text(root, "access_token") is not { Length: > 0 and <= 4096 } token
             || token.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))) return null;
         var scopes = McpJson.Text(root, "scope")?.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (attempt.WriteProjects ? scopes is not ["project"] : scopes is not [Scope]) return null;
+        // GitHub may include the existing Projects scope when the user adds repository access.
+        if (attempt.CreateRepository)
+        {
+            if (scopes is null || !scopes.Contains("repo") || !scopes.Contains("project")
+                || scopes.Any(scope => scope is not ("repo" or "project" or Scope))) return null;
+        }
+        else if (attempt.WriteProjects ? scopes is not ["project"] : scopes is not [Scope]) return null;
         // GitHub OAuth apps can issue non-expiring tokens. Use a local lease without extending a provider expiry.
-        var lifetime = 30 * 24 * 60 * 60;
+        var lifetime = attempt.CreateRepository ? 30 * 60 : 30 * 24 * 60 * 60;
         if (McpJson.Property(root, "expires_in", out var duration))
         {
             if (duration.ValueKind != JsonValueKind.Number || !duration.TryGetInt32(out var seconds) || seconds <= 0) return null;
             lifetime = Math.Min(lifetime, seconds);
         }
-        return new(token, clock.GetUtcNow().AddSeconds(lifetime), attempt.WriteProjects);
+        return new(token, clock.GetUtcNow().AddSeconds(lifetime), attempt.WriteProjects || attempt.CreateRepository);
     }
 
     internal void Accept(McpSessionState.AccessToken token)
@@ -101,5 +115,9 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
     private static bool Matches(string? value, string expected) => value?.Length == expected.Length
         && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(value), Encoding.ASCII.GetBytes(expected));
     private static string RandomValue() => WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-    internal sealed record Attempt(string State, string Verifier, Guid? ProjectId, DateTimeOffset ExpiresAt, bool WriteProjects);
+    /// <summary>Keeps broader repository authorization in memory, separately from board access.</summary>
+    internal void AcceptRepository(McpSessionState.AccessToken token, string owner) => Volatile.Write(ref repositoryGrant, new SetupGrant(token, owner));
+
+    private sealed record SetupGrant(McpSessionState.AccessToken Token, string Owner);
+    internal sealed record Attempt(string State, string Verifier, Guid? ProjectId, DateTimeOffset ExpiresAt, bool WriteProjects, bool CreateRepository);
 }

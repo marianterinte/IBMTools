@@ -3,11 +3,13 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { Link } from 'react-router'
 import { DemoReset } from './DemoReset'
+import { TechnologyStackFields } from './TechnologyStackFields'
 import { ContextCard, PageIntro, WorkspaceColumns, type ProjectOption } from './WorkspaceUi'
 
 export type DeliveryProject = ProjectOption & {
   version: number; backendStack?: string | null; frontendStack?: string | null; gitHubRepository?: string | null
   demoResetAvailable?: boolean
+  integrations?: { provider: string; state: string; target: string; url?: string | null; boardViewUrl?: string | null }[] | null
 }
 
 /** Edits non-secret project settings; the saved repo pre-fills manual GitHub handoff. */
@@ -44,16 +46,8 @@ export function ProjectDelivery({ project }: { project: DeliveryProject }) {
     </ContextCard>}>
       <form className="panel" onSubmit={event => { event.preventDefault(); save.mutate() }} aria-label="Project delivery settings">
         <h2>Technology stack</h2>
-        <div className="field-grid">
-          <div className="form-field"><label htmlFor={`${id}-backend`}>Backend</label>
-            <select id={`${id}-backend`} disabled={save.isPending} value={backendStack} onChange={event => { setBackend(event.target.value); save.reset() }}>
-              <option value="">Not configured</option>{['.NET', 'Node.js', 'Python', 'Java', 'Go'].map(value => <option key={value}>{value}</option>)}
-            </select></div>
-          <div className="form-field"><label htmlFor={`${id}-frontend`}>Frontend</label>
-            <select id={`${id}-frontend`} disabled={save.isPending} value={frontendStack} onChange={event => { setFrontend(event.target.value); save.reset() }}>
-              <option value="">Not configured</option>{['React', 'Angular', 'Vue', 'Svelte'].map(value => <option key={value}>{value}</option>)}
-            </select></div>
-        </div>
+        <TechnologyStackFields backend={backendStack} frontend={frontendStack} disabled={save.isPending}
+          onBackend={value => { setBackend(value); save.reset() }} onFrontend={value => { setFrontend(value); save.reset() }} />
         <div className="form-field"><label htmlFor={`${id}-repo`}>Delivery repository</label>
           <input id={`${id}-repo`} disabled={save.isPending} value={gitHubRepository} maxLength={170} placeholder="owner/repo or local:alias"
             autoComplete="off" spellCheck={false} onChange={event => { setRepository(event.target.value); save.reset() }} /></div>

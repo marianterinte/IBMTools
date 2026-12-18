@@ -10,6 +10,7 @@ import { ProviderSourceLinks } from './ProviderConnections'
 import { PenpotLocalPanel } from './PenpotLocalPanel'
 import { penpotCardStatus, usePenpotStatus } from './penpotLocalApi'
 import { Badge, Icon, type ProjectOption } from './WorkspaceUi'
+import { ToggleSwitch } from './ToggleSwitch'
 import { credentialInputType } from './credentialInput'
 import { GrafanaLocalPanel } from './GrafanaLocalPanel'
 import { grafanaCardStatus, useGrafanaStatus } from './grafanaLocalApi'
@@ -389,7 +390,7 @@ function McpProfileForm({ profile, projectId, expanded }: { profile: Profile; pr
           onChange={(event) => setEndpoint(event.target.value)} aria-describedby={`${id}-hint`} />
         <small id={`${id}-hint`} className="secondary">{figma ? 'This profile uses the official Figma Remote MCP endpoint.' : 'Use the official MCP URL for your Azure DevOps organization, not the Boards web link.'}</small>
       </div>
-      <label className="mcp-enabled"><input type="checkbox" checked={enabled} disabled={busy} onChange={(event) => setEnabled(event.target.checked)} /> Enable MCP profile</label>
+      <ToggleSwitch checked={enabled} disabled={busy} onChange={setEnabled}>Enable MCP profile</ToggleSwitch>
       <div className="button-row">
         <button className="button button-primary" type="submit" disabled={busy}>{projectId ? 'Save project override' : 'Save global settings'}</button>
         {profile.ownVersion ? <button className="button button-secondary" type="button" disabled={busy}

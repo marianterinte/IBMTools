@@ -73,18 +73,20 @@ internal static partial class ProjectChatEndpoints
             var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
             var main = repo is null ? null : await reader.CheckMain(repo, ct);
             var boardStatus = "NotConfigured";
+            var boardWritable = false;
             string[] columns = [];
-            if (tracker is not null && TryWizardBoard(tracker, out _))
+            if (tracker is not null && TryWizardBoard(tracker, out var board))
             {
                 var observation = await GitHubProjectsEndpoints.ObserveSelection(projectId, tracker.Id, github, db, logs, ct);
                 boardStatus = observation.Observation?.Board is not null ? "ReadSucceeded" : observation.Observation?.Status
                     ?? (observation.Error is IStatusCodeHttpResult { StatusCode: 409 } ? "Busy" : "Unavailable");
                 columns = observation.Observation?.Board?.Statuses.ToArray() ?? [];
+                boardWritable = (await ProjectEndpoints.BoardGrant(projectId, board, db, github, ct))?.CanWriteProjects == true;
             }
             if (tracker != await ProjectTrackerEndpoints.LoadActive(projectId, db, ct)
                 || repo != GitHubRepoRef.Parse(await Repository(projectId, db, ct))) return Conflict("Project setup changed. Check it again.");
             return Results.Ok(new WizardSetup(main?.Status ?? "RepositoryRequired", main?.Commit, boardStatus,
-                github.Token?.CanWriteProjects == true, columns, clock.GetUtcNow()));
+                 boardWritable, columns, clock.GetUtcNow()));
         });
 
     /// <summary>Projects the exact inputs consulted and the pinned target; a design link is not AI evidence.</summary>
