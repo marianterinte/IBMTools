@@ -9,7 +9,7 @@ using DevPrism.Api.Ai;
 using DevPrism.Api.Mcp;
 
 /// <summary>Runs and observes one operator-configured preview without inheriting Prism credentials.</summary>
-internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationLifetime lifetime, GitHubRepoReader reader, DotNetReactBootstrap runner)
+internal sealed partial class DishRatingPreview(IConfiguration config, IHostApplicationLifetime lifetime, GitHubRepoReader reader, DotNetReactBootstrap runner)
 {
     private const string OwnerLabel = "devprism.app-preview";
     private const string RevisionLabel = "devprism.preview-main";
@@ -259,21 +259,27 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
     }
 
     /// <summary>Builds an offline source snapshot and starts its two services on an isolated network.</summary>
-    private async Task Start(Profile profile, string? repository, CancellationToken ct, BranchSource? branch = null, Guid? featureId = null)
+    private async Task Start(Profile profile, string? repository, CancellationToken ct, BranchSource? branch = null, Guid? featureId = null,
+        (string Slug, string Name)? starterProject = null)
     {
+        var starter = starterProject is not null;
+        var app = starter ? "starter" : "DishRating";
+        var apiProject = starter ? ProjectStarter.ApiProject : "DishRating.Api.csproj";
         var existing = await FindPod(profile, ct);
         if (repository is null && existing is not null)
         {
-            if (existing.State == "Running" && await IsReady(profile, ct)) return;
+            var running = starter ? await ResolveStarterPort(profile, existing.Id, ct) : profile;
+            if (existing.State == "Running" && await IsReady(running, ct, starter)) return;
             throw new PreviewFailure("Stop the existing preview before starting it again.");
         }
 
-        var context = Directory.CreateTempSubdirectory("prism-dishrating-");
+        var context = Directory.CreateTempSubdirectory("prism-preview-");
         string? podId = null;
         try
         {
             string? revision = null;
-            if (repository is null) StageCheckout(profile, context.FullName);
+            if (starterProject is { } source) ProjectStarter.Stage(context.FullName, source.Slug, source.Name);
+            else if (repository is null) StageCheckout(profile, context.FullName);
             else
             {
                 var snapshot = branch switch
@@ -295,31 +301,36 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
                 }
                 revision = commit;
             }
-            if (featureId is null && MonitoringDemo.Enabled(config, profile.ProjectId)) StageMonitoringDemo(context.FullName);
-            WriteBuildFiles(profile, context.FullName);
+            if (!starter && featureId is null && MonitoringDemo.Enabled(config, profile.ProjectId)) StageMonitoringDemo(context.FullName);
+            WriteBuildFiles(profile, context.FullName, apiProject);
+            string[] imageLabel = starter ? ["--label", profile.Label] : [];
             await Require(profile, ["build", "--pull=never", "--network=none", "--http-proxy=false", "--memory=640m",
-                "--target", "api", "--tag", profile.Name + "-api", context.FullName], "The DishRating .NET API build failed.", ct);
+                .. imageLabel, "--target", "api", "--tag", profile.Name + "-api", context.FullName], $"The {app} .NET API build failed.", ct);
             await Require(profile, ["build", "--pull=never", "--network=none", "--http-proxy=false", "--memory=640m",
-                "--target", "web", "--tag", profile.Name + "-web", context.FullName], "The DishRating React frontend build failed.", ct);
+                .. imageLabel, "--target", "web", "--tag", profile.Name + "-web", context.FullName], $"The {app} React frontend build failed.", ct);
             await EnsureNetwork(profile, ct);
             // Keep the working preview until both replacements have built successfully.
             if (existing is not null) await Remove(profile, existing.Id, ct);
             string[] revisionLabel = revision is null ? [] : ["--label", $"{RevisionLabel}={revision}"];
             string[] featureLabel = featureId is null ? [] : ["--label", $"{FeatureLabel}={featureId:D}"];
+            var port = starter ? "127.0.0.1::8080" : $"127.0.0.1:{profile.Port}:8080";
             podId = await Require(profile, ["pod", "create", "--name", profile.Name, "--label", profile.Label,
-                .. revisionLabel, .. featureLabel, "--network", profile.Name, "--publish", $"127.0.0.1:{profile.Port}:8080"], "Could not create the isolated DishRating pod.", ct);
+                .. revisionLabel, .. featureLabel, "--network", profile.Name, "--publish", port], $"Could not create the isolated {app} pod.", ct);
             if (!IsId(podId)) throw new PreviewFailure("Podman did not return a valid preview pod ID.");
+            var running = starter ? await ResolveStarterPort(profile, podId, ct) : profile;
+            string[] projectEnv = starter ? ["--env", $"PRISM_STARTER_PROJECT={profile.ProjectId:D}"] : [];
             await Require(profile, ["create", "--pod", podId, "--name", profile.Name + "-api", .. Restricted,
                 "--memory=300m", "--cpus=1", "--workdir=/tmp", "--env=ASPNETCORE_URLS=http://127.0.0.1:5080",
-                "--entrypoint=dotnet", "localhost/" + profile.Name + "-api", "/app/DishRating.Api.dll"], "Could not prepare the DishRating API container.", ct);
+                .. projectEnv, "--entrypoint=dotnet", "localhost/" + profile.Name + "-api",
+                "/app/" + Path.GetFileNameWithoutExtension(apiProject) + ".dll"], $"Could not prepare the {app} API container.", ct);
             await Require(profile, ["create", "--pod", podId, "--name", profile.Name + "-web", .. Restricted,
                 "--memory=240m", "--cpus=1", "--workdir=/app", "--entrypoint=node", "localhost/" + profile.Name + "-web",
                 "/starter/node_modules/vite/bin/vite.js", "preview", "--config", "/app/preview.config.mjs", "--configLoader", "native", "--host", "0.0.0.0",
-                "--port", "8080", "--strictPort"], "Could not prepare the DishRating frontend container.", ct);
-            await Require(profile, ["pod", "start", podId], $"Could not start DishRating. Check whether local port {profile.Port} is in use.", ct);
+                "--port", "8080", "--strictPort"], $"Could not prepare the {app} frontend container.", ct);
+            await Require(profile, ["pod", "start", podId], $"Could not start the {app} preview. Check whether local port {running.Port} is in use.", ct);
             for (var attempt = 0; attempt < 15; attempt++)
             {
-                if (await IsReady(profile, ct)) return;
+                if (await IsReady(running, ct, starter)) return;
                 await Task.Delay(TimeSpan.FromSeconds(1), ct);
             }
             throw new PreviewFailure("The frontend and API did not both become ready. Start the preview again to retry.");
@@ -364,7 +375,7 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
     }
 
     /// <summary>Uses only Prism's build recipe and offline images for either source.</summary>
-    private static void WriteBuildFiles(Profile profile, string destination)
+    private static void WriteBuildFiles(Profile profile, string destination, string apiProject)
     {
         File.WriteAllText(Path.Combine(destination, "Containerfile"), $$"""
             FROM {{profile.DotNetImage}} AS api
@@ -373,7 +384,7 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
             RUN chown 1000:1000 /src && mkdir /app && chown 1000:1000 /app
             USER 1000:1000
             ENV HOME=/tmp DOTNET_CLI_HOME=/tmp DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_PROCESSOR_COUNT=2
-            RUN dotnet publish DishRating.Api.csproj -c Release -o /app --disable-build-servers -p:NuGetAudit=false
+            RUN dotnet publish {{apiProject}} -c Release -o /app --disable-build-servers -p:NuGetAudit=false
 
             FROM {{profile.NodeImage}} AS web
             WORKDIR /app
@@ -389,7 +400,7 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
     }
 
     /// <summary>Confirms the fixed loopback route serves HTML and returns DishRating's health shape through the frontend.</summary>
-    private static async Task<bool> IsReady(Profile profile, CancellationToken ct)
+    private static async Task<bool> IsReady(Profile profile, CancellationToken ct, bool starter = false)
     {
         try
         {
@@ -399,7 +410,9 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
             if (!backend.IsSuccessStatusCode || backend.Content.Headers.ContentType?.MediaType != "application/json") return false;
             using var body = JsonDocument.Parse(await backend.Content.ReadAsByteArrayAsync(ct));
             return body.RootElement.ValueKind == JsonValueKind.Object && body.RootElement.TryGetProperty("status", out var status)
-                && status.ValueKind == JsonValueKind.String && status.GetString() == "ok";
+                && status.ValueKind == JsonValueKind.String && status.GetString() == "ok"
+                && (!starter || body.RootElement.TryGetProperty("projectId", out var project) && project.ValueKind == JsonValueKind.String
+                    && project.TryGetGuid(out var id) && id == profile.ProjectId);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException or JsonException)
         { return false; }
@@ -484,7 +497,7 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
 
     /// <summary>Removes only the already verified pod by its immutable ID, allowing graceful container shutdown.</summary>
     private static async Task Remove(Profile profile, string id, CancellationToken ct) =>
-        _ = await Require(profile, ["pod", "rm", "--force", "--time", "5", id], "Could not stop the DishRating preview.", ct);
+        _ = await Require(profile, ["pod", "rm", "--force", "--time", "5", id], "Could not stop the preview pod.", ct);
 
     /// <summary>Resolves the explicitly enabled project and pre-provisioned offline build images.</summary>
     private Profile? ProfileFor(Guid id)
@@ -611,5 +624,6 @@ internal sealed class DishRatingPreview(IConfiguration config, IHostApplicationL
 
     /// <summary>Safe preview state and available actions for the workspace; a URL is returned only when ready.</summary>
     internal sealed record Status(string State, string Message, string? Url = null, bool CanStart = false, bool CanStop = false,
-        bool CanRestartFromMain = false, string? Revision = null, bool RefreshFailed = false, Guid? FeatureId = null);
+        bool CanRestartFromMain = false, string? Revision = null, bool RefreshFailed = false, Guid? FeatureId = null,
+        string? Source = null, bool CanInitialize = false);
 }

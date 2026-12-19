@@ -3,12 +3,15 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { Link } from 'react-router'
 import { DemoReset } from './DemoReset'
+import { DeleteProject } from './DeleteProject'
 import { TechnologyStackFields } from './TechnologyStackFields'
 import { ContextCard, PageIntro, WorkspaceColumns, type ProjectOption } from './WorkspaceUi'
 
 export type DeliveryProject = ProjectOption & {
   version: number; backendStack?: string | null; frontendStack?: string | null; gitHubRepository?: string | null
   demoResetAvailable?: boolean
+  starterTemplate?: string | null
+  canDelete?: boolean
   integrations?: { provider: string; state: string; target: string; url?: string | null; boardViewUrl?: string | null }[] | null
 }
 
@@ -56,6 +59,7 @@ export function ProjectDelivery({ project }: { project: DeliveryProject }) {
         {save.error ? <p className="notice error" role="alert">{save.error.message}</p> : null}
       </form>
       <DemoReset key={project.id} projectId={project.id} projectName={project.name} configured={project.demoResetAvailable === true} />
+      {project.canDelete ? <DeleteProject project={project} /> : null}
     </WorkspaceColumns>
   </>
 }

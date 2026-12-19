@@ -16,4 +16,5 @@ public sealed class ProjectRecord
     public string? CodeRules { get; set; }
     public long? CodeRulesRevision { get; set; }
     public string? Provisioning { get; set; }
+    public string? StarterTemplate { get; set; }
 }

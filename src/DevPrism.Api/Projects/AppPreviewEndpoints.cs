@@ -22,27 +22,79 @@ internal static class AppPreviewEndpoints
             .ProducesProblem(403).ProducesProblem(409).ProducesProblem(503);
         preview.MapPost("/restart", Restart).Produces<DishRatingPreview.Status>(202).Produces(404)
             .ProducesProblem(403).ProducesProblem(409).ProducesProblem(503);
+        preview.MapPost("/initialize", Initialize).Produces<DishRatingPreview.Status>().Produces(404)
+            .ProducesProblem(403).ProducesProblem(409).ProducesProblem(503);
+        preview.MapGet("/starter.zip", DownloadStarter).Produces(200, contentType: "application/zip")
+            .Produces(404).ProducesProblem(503);
     }
 
     /// <summary>Reads current Podman and HTTP readiness after verifying the workspace.</summary>
     private static Task<IResult> Get(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, CancellationToken ct) =>
-        ForProject(projectId, db, async project => Results.Ok(await preview.Read(projectId, project.GitHubRepository, ct)), ct);
+        ForProject(projectId, db, async project => Results.Ok(preview.IsDemoProject(projectId)
+            ? await preview.Read(projectId, project.GitHubRepository, ct) : await preview.ReadStarter(project, ct)), ct);
 
     /// <summary>Accepts an explicit start of the configured project preview.</summary>
     private static Task<IResult> Start(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, CancellationToken ct) =>
-        ForProject(projectId, db, _ => Task.FromResult(Receipt(projectId, preview.Request(projectId, true))), ct);
+        RequestLifecycle(projectId, preview, db, "start", ct);
 
     /// <summary>Accepts an explicit stop of the configured project preview.</summary>
     private static Task<IResult> Stop(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, CancellationToken ct) =>
-        ForProject(projectId, db, _ => Task.FromResult(Receipt(projectId, preview.Request(projectId, false))), ct);
+        RequestLifecycle(projectId, preview, db, "stop", ct);
 
     /// <summary>Explicitly starts the existing fixed Podman machine for the configured project.</summary>
     private static Task<IResult> StartPodman(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, CancellationToken ct) =>
-        ForProject(projectId, db, _ => Task.FromResult(Receipt(projectId, preview.RequestPodmanStart(projectId))), ct);
+        RequestLifecycle(projectId, preview, db, "podman/start", ct);
+
+    private static async Task<IResult> RequestLifecycle(Guid id, DishRatingPreview preview, DevPrismDbContext db, string action, CancellationToken ct)
+    {
+        if (preview.IsDemoProject(id))
+            return await ForProject(id, db, _ => Task.FromResult(Receipt(id, action == "podman/start"
+                ? preview.RequestPodmanStart(id) : preview.Request(id, action == "start"))), ct);
+
+        try
+        {
+            // Hold the row until admission so deletion cannot race a request holding an old project snapshot.
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout = '3s'", ct);
+            var project = await db.Projects.FromSqlInterpolated($"SELECT * FROM projects WHERE id = {id} FOR KEY SHARE")
+                .AsNoTracking().ToListAsync(ct);
+            if (project.Count == 0) return Results.NotFound();
+            return Receipt(id, preview.RequestStarter(project[0], action));
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.LockNotAvailable)
+        { return Results.Problem(statusCode: 409, title: "Another project operation is in progress. Try again."); }
+        catch (Exception error) when (error is NpgsqlException or TimeoutException)
+        { return Results.Problem(statusCode: 503, title: "Local project data is unavailable."); }
+    }
 
     /// <summary>Rebuilds the configured project's preview from its saved delivery repository.</summary>
     private static Task<IResult> Restart(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, CancellationToken ct) =>
         ForProject(projectId, db, project => Task.FromResult(Receipt(projectId, preview.RestartFromMain(projectId, project.GitHubRepository))), ct);
+
+    private static Task<IResult> Initialize(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, CancellationToken ct) =>
+        ForProject(projectId, db, async project =>
+        {
+            if (preview.IsDemoProject(projectId) || !ProjectStarter.IsInitialized(project)
+                && (project.StarterTemplate is not null || !ProjectStarter.Supports(project.BackendStack, project.FrontendStack)))
+                return Results.Problem(statusCode: 409, title: "Starter initialization requires a .NET + React project without an existing preview source.");
+
+            if (!ProjectStarter.IsInitialized(project))
+            {
+                db.Projects.Attach(project);
+                project.StarterTemplate = ProjectStarter.DotNetReact;
+                project.Version++;
+                try { await db.SaveChangesAsync(ct); }
+                catch (DbUpdateConcurrencyException)
+                { return Results.Problem(statusCode: 409, title: "Project settings changed. Check preview status and retry."); }
+                catch (DbUpdateException error) when (error.InnerException is NpgsqlException or TimeoutException)
+                { return Results.Problem(statusCode: 503, title: "Local project data is unavailable."); }
+            }
+            return Results.Ok(await preview.ReadStarter(project, ct));
+        }, ct);
+
+    private static Task<IResult> DownloadStarter(Guid projectId, DevPrismDbContext db, CancellationToken ct) =>
+        ForProject(projectId, db, project => Task.FromResult(ProjectStarter.IsInitialized(project)
+            ? Results.File(ProjectStarter.Download(project.Slug, project.Name), "application/zip", project.Slug + "-starter.zip") : Results.NotFound()), ct);
 
     /// <summary>Maps operation admission to an accepted receipt or an actionable problem.</summary>
     private static IResult Receipt(Guid projectId, DishRatingPreview.Status status) => status.State switch

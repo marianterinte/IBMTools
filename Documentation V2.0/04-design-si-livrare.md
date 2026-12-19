@@ -51,7 +51,13 @@ Un timeout la încercarea obișnuită pe linii lasă disponibilă ultima încerc
 
 **Verificare după refactorul `c8ad3f7`:** pe o instanță de test cu PostgreSQL în mod doar-citire, Chrome a deschis un feature existent din registru și a afișat **Overview**, **Delivery** și **Design**. Dovezile de livrare au rămas identice; API-ul a respins o revizie de design veche (`409`), publicarea neaprobată (`400`) și accesul Developer la operația de design rezervată Managerului (`403`). Cu răspunsuri simulate, deschiderea review-ului de publicare nu a trimis comanda, iar confirmarea unui board valid a trimis destinația și commitul revizuite. Un head GitHub schimbat a dezactivat confirmarea deja deschisă. Nu s-au efectuat scrieri la furnizori în această probă.
 
-## App preview: rulezi aplicația demo
+## App preview: rulezi aplicația locală
+
+Pentru un starter **.NET + React**, alege **Start preview**, apoi **View live** după ce React și `/api/health` răspund. Numele proiectului apare în titlul paginii și în mesajul „Bun venit la: …”, inclusiv în sursa obținută cu **Download starter code**. Pentru un preview pornit înainte de această schimbare, oprește-l și pornește-l din nou. Dacă proiectul există, dar nu a fost inițializat, salvează `.NET` și `React` în **Delivery settings** și alege **App preview → Initialize starter app**. Buildul refolosește imaginile offline din profilul `AppPreview` și fiecare starter rulează pe un port loopback propriu. Starterul rulează șablonul Prism, fără acces la repo sau la credentiale.
+
+**Verificare starter:** Chrome și Podman rootless au pornit frontendul React și API-ul .NET pentru un proiect creat din wizard. Sursa ZIP și inițializarea unui proiect existent au fost verificate separat. Oprirea starterului nu a întrerupt preview-ul DishRating de pe `5181`.
+
+**DishRating:**
 
 - **Start Podman** pornește, la cerere, mașina Windows existentă și verifică legătura rootless; nu construiește aplicația.
 - **Start from checkout** construiește fișierele din clona locală configurată, inclusiv modificările locale, fără `git pull`. **Restart from main** citește `main` din GitHub, afișează commitul rulat și reconstruiește în Podman fără să modifice clona sau să apeleze IBM. Dacă o schimbare este doar într-un branch, PR deschis sau pe alt calculator, ea nu apare în preview-ul din `main`. Un build nou nereușit poate lăsa preview-ul anterior în funcțiune.

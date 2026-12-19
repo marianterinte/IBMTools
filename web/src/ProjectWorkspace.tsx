@@ -13,7 +13,7 @@ import { SyncHistory } from './SyncHistory'
 import { FeatureWorkspace } from './FeatureWorkspace'
 import { McpProfilesPanel } from './McpSettings'
 import { Badge, ContextCard, EmptyState, Icon, PageIntro, WorkspaceColumns, WorkspaceFrame, type ProjectOption, type WorkspaceHealth } from './WorkspaceUi'
-import { projectReturn, rememberedProject, rememberProject } from './workspaceContext'
+import { projectReturn, projectsKey, rememberedProject, rememberProject } from './workspaceContext'
 import { useWorkspaceSession } from './workspaceSessionContext'
 
 import { ProjectDelivery, type DeliveryProject } from './ProjectDelivery'
@@ -22,7 +22,6 @@ import { ProjectCode } from './ProjectCode'
 type Project = DeliveryProject
 type ProjectList = { items: Project[] }
 const api = '/api/v1/projects'
-const projectsKey = ['operator-projects'] as const
 const FeatureWizard = lazy(() => import('./FeatureWizard').then(module => ({ default: module.FeatureWizard })))
 const FeatureDesigner = lazy(() => import('./FeatureDesigner').then(module => ({ default: module.FeatureDesigner })))
 
@@ -199,7 +198,7 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
            penpotSpaceUrl={project.data.integrations?.find(item => item.provider === 'Penpot' && item.state === 'Created')?.url ?? undefined} />
       </Suspense> : null}
       {current === 'chat' ? <ProjectChat key={project.data.id} projectId={project.data.id} /> : null}
-       {current === 'preview' ? <AppPreview key={project.data.id} projectId={project.data.id} canManage={project.data.canManage === true} /> : null}
+       {current === 'preview' ? <AppPreview key={project.data.id} projectId={project.data.id} projectName={project.data.name} canManage={project.data.canManage === true} /> : null}
        {current === 'monitoring' ? <ProjectMonitoring key={project.data.id} projectId={project.data.id} canManage={project.data.canManage === true} /> : null}
       {current === 'delivery' ? <ProjectDelivery key={project.data.id} project={project.data} /> : null}
       {current === 'sync' ? <>

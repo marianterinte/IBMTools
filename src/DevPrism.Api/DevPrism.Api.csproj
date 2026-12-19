@@ -25,6 +25,8 @@
   <ItemGroup>
     <Content Remove="Scaffold\DotNetReact\**\*" />
     <EmbeddedResource Include="Scaffold\DotNetReact\**\*" LogicalName="DishRatingStarter/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Content Remove="Scaffold\ProjectStarter\*" />
+    <EmbeddedResource Include="Scaffold\ProjectStarter\*" WithCulture="false" LogicalName="ProjectStarter/%(Filename)%(Extension)" />
     <Content Remove="Scaffold\Monitoring\*" />
     <EmbeddedResource Include="Scaffold\Monitoring\*" WithCulture="false" LogicalName="MonitoringDemo/%(Filename)%(Extension)" />
   </ItemGroup>

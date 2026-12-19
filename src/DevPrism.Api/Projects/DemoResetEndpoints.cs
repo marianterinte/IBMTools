@@ -85,7 +85,6 @@ internal static partial class DemoResetEndpoints
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 SELECT 1 FROM feature_delivery_plans WHERE "ProjectId" = {projectId} FOR UPDATE
                 """, token);
-            var plans = db.FeatureDeliveryPlans.Where(row => row.ProjectId == projectId);
             if (await HasActiveWork(projectId, db, token)) return Busy();
             if (reviewedTarget is not null)
             {
@@ -100,13 +99,7 @@ internal static partial class DemoResetEndpoints
                     return Results.Problem(statusCode: 409, title: "The local workspace changed during the reset. Review it again.");
             }
 
-            // Receipts, decisions and board links restrict feature deletion. Sessions cascade to turns.
-            await db.ChatPlanReceipts.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(token);
-            await db.Decisions.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(token);
-            await db.FeatureBoardLinks.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(token);
-            await plans.ExecuteDeleteAsync(token);
-            await db.Features.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(token);
-            await db.ChatSessions.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(token);
+            await ClearWork(projectId, db, token);
             if (reviewedTarget is not null) await db.SyncRuns.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(token);
             await transaction.CommitAsync(token);
             return Results.NoContent();
@@ -123,8 +116,20 @@ internal static partial class DemoResetEndpoints
         }
     }
 
-    /// <summary>Checks the persisted work that must finish before resetting this project.</summary>
-    private static async Task<bool> HasActiveWork(Guid projectId, DevPrismDbContext db, CancellationToken ct)
+    /// <summary>Removes local work within the caller's transaction, preserving project settings.</summary>
+    internal static async Task ClearWork(Guid projectId, DevPrismDbContext db, CancellationToken ct)
+    {
+        // Receipts, decisions and board links restrict feature deletion. Sessions cascade to turns.
+        await db.ChatPlanReceipts.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
+        await db.Decisions.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
+        await db.FeatureBoardLinks.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
+        await db.FeatureDeliveryPlans.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
+        await db.Features.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
+        await db.ChatSessions.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
+    }
+
+    /// <summary>Checks persisted work that must finish before local cleanup.</summary>
+    internal static async Task<bool> HasActiveWork(Guid projectId, DevPrismDbContext db, CancellationToken ct)
     {
         var implementation = FeatureDeliveryRecords.WizardImplementationStates;
         var publication = FeatureDeliveryRecords.WizardPublicationStates;

@@ -5,6 +5,25 @@ const guid = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}'
 const projectPattern = new RegExp(`^${guid}$`, 'i')
 const routePattern = new RegExp(`^/projects/(${guid})/(?:features(?:/${guid})?|code|preview|chat|delivery|connections|sync)/?$`, 'i')
 const wizardPattern = new RegExp(`^/projects/(${guid})/features/(?:new|design)/?$`, 'i')
+export const projectsKey = ['operator-projects'] as const
+
+/** Forget only a deleted project; another tab may have already selected a different one. */
+export function forgetProject(id: string) {
+  try {
+    for (const store of [sessionStorage, localStorage]) {
+      if (store.getItem(selectionKey) === id) store.removeItem(selectionKey)
+    }
+    const path = sessionStorage.getItem(returnKey)?.split('?', 1)[0]
+    if (path && routePattern.exec(path)?.[1] === id) sessionStorage.removeItem(returnKey)
+    for (const key of Object.keys(sessionStorage)) {
+      if ((key.startsWith('devprism.wizard.') || key.startsWith('devprism.penpot.review.')) && key.split('.').includes(id))
+        sessionStorage.removeItem(key)
+    }
+    for (const key of Object.keys(localStorage)) {
+      if (key === `devprism.chat.active.${id}` || key.startsWith(`devprism.chat.sources.${id}.`)) localStorage.removeItem(key)
+    }
+  } catch { /* Navigation still works without browser storage. */ }
+}
 
 /** Restore only a project identifier; the project API must still resolve it. */
 export function rememberedProject() {

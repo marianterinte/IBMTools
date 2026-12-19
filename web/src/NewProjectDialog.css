@@ -54,6 +54,7 @@
   background: var(--surface-low);
 }
 .project-integration-card[data-selected='true'] { background: color-mix(in srgb, var(--accent) 4%, var(--surface)); }
+.project-starter-note { margin: .45rem 0 0; }
 .project-integration-heading { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .8rem; align-items: center; }
 .project-integration-heading h3 { margin: 0; }
 .project-integration-heading p { margin: .15rem 0 0; font-size: .83rem; color: var(--muted); }

@@ -18,6 +18,8 @@ internal static partial class ProjectEndpoints
         projects.MapGet("", List).Produces<ProjectList>().ProducesProblem(503);
         projects.MapGet("/{projectId:guid}", Get).WithName("GetProject")
             .Produces<ProjectSummary>().Produces(404).ProducesProblem(503);
+        projects.MapDelete("/{projectId:guid}", Delete).Produces(204).ProducesValidationProblem()
+            .Produces(403).Produces(404).ProducesProblem(409).ProducesProblem(503);
         projects.MapPut("/{projectId:guid}/delivery-settings", SaveDelivery).Produces<ProjectSummary>()
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
         projects.MapPost("", Create)
@@ -97,15 +99,29 @@ internal static partial class ProjectEndpoints
 
         var stack = new TechnologyStack(request.BackendStack, request.FrontendStack);
         var errors = ValidateStack(stack);
+        if (request.InitializeStarter && !ProjectStarter.Supports(stack.Backend, stack.Frontend))
+            errors["initializeStarter"] = ["Starter initialization requires .NET and React."];
+        if (request.InitializeStarter && request.Operation == Guid.Empty)
+            errors["operation"] = ["Use a valid operation ID."];
         if (errors.Count != 0) return Results.ValidationProblem(errors);
 
+        var starter = request.InitializeStarter ? ProjectStarter.DotNetReact : null;
         if (request.Setup is { } setup)
-            return await CreateWithSetup(request.Operation, name, slug, stack, setup, db, configuration, clock, github, penpot, grafana, ct);
+            return await CreateWithSetup(request.Operation, name, slug, stack, starter, setup, db, configuration, clock, github, penpot, grafana, ct);
+
+        if (starter is not null && request.Operation is Guid operation)
+        {
+            var prior = await db.Projects.AsNoTracking().SingleOrDefaultAsync(item => item.Id == operation && item.OwnerId == db.WorkspaceUserId, ct);
+            if (prior is not null)
+                return prior.Name == name && prior.Slug == slug && prior.StarterTemplate == starter && prior.Provisioning is null
+                    ? Results.Ok(Summarize(prior, configuration, true)) : SetupConflict("This create request was already used for a different project.");
+        }
 
         var row = new ProjectRecord
         {
-            Id = Guid.NewGuid(), OwnerId = db.WorkspaceUserId!.Value, Name = name, Slug = slug, CreatedAt = clock.GetUtcNow(),
-            BackendStack = stack.Backend, FrontendStack = stack.Frontend,
+            Id = starter is null ? Guid.NewGuid() : request.Operation ?? Guid.NewGuid(),
+            OwnerId = db.WorkspaceUserId!.Value, Name = name, Slug = slug, CreatedAt = clock.GetUtcNow(),
+            BackendStack = stack.Backend, FrontendStack = stack.Frontend, StarterTemplate = starter,
         };
         db.Projects.Add(row);
         db.ProjectMemberships.Add(new() { ProjectId = row.Id, UserId = row.OwnerId, CanManageProject = true });
@@ -120,6 +136,10 @@ internal static partial class ProjectEndpoints
         })
         {
             return Results.Problem(statusCode: 409, title: "Project slug already exists");
+        }
+        catch (DbUpdateException error) when (starter is not null && error.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            return SetupConflict("This create request was already used. Open the project list before retrying.");
         }
 
         return Results.CreatedAtRoute("GetProject", new { projectId = row.Id },
@@ -139,7 +159,7 @@ internal static partial class ProjectEndpoints
 
     /// <summary>Client-supplied fields for creating a project.</summary>
     internal sealed record ProjectRequest(string? Name, string? Slug, Guid? Operation = null, SetupInput? Setup = null,
-        string? BackendStack = null, string? FrontendStack = null);
+        string? BackendStack = null, string? FrontendStack = null, bool InitializeStarter = false);
 
     private sealed record TechnologyStack(string? BackendSelection, string? FrontendSelection)
     {
@@ -159,7 +179,7 @@ internal static partial class ProjectEndpoints
     /// <summary>Project metadata returned without its owner or any source credentials.</summary>
     internal sealed record ProjectSummary(Guid Id, string Slug, string Name, long Version, string? BackendStack = null,
         string? FrontendStack = null, string? GitHubRepository = null, bool DemoResetAvailable = false, bool CanManage = false,
-        SetupLink[]? Integrations = null);
+        SetupLink[]? Integrations = null, string? StarterTemplate = null, bool CanDelete = false);
 
     internal sealed record DeliveryRequest(long ExpectedVersion, string? BackendStack, string? FrontendStack, string? GitHubRepository);
 

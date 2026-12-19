@@ -1,0 +1,10 @@
+var builder = WebApplication.CreateBuilder(args);
+var app = builder.Build();
+
+app.MapGet("/api/health", () => new
+{
+    status = "ok",
+    projectId = Environment.GetEnvironmentVariable("PRISM_STARTER_PROJECT"),
+});
+
+app.Run();

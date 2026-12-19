@@ -8,18 +8,20 @@ import type { DeliveryProject } from './ProjectDelivery'
 import { ProjectIntegrationCard } from './ProjectIntegrationCard'
 import { ProjectSetupLinks } from './ProjectSetupLinks'
 import { TechnologyStackFields } from './TechnologyStackFields'
+import { ToggleSwitch } from './ToggleSwitch'
 import { CreateDialog, Icon } from './WorkspaceUi'
 import './NewProjectDialog.css'
 
 type Setup = { gitHubOwner: string | null; penpotTeams: { id: string; name: string }[]; grafanaOrganization: number | null; grafanaStatus?: string }
 type Provider = 'github' | 'penpot' | 'grafana'
-type Draft = { name: string; slug: string; backend: string; frontend: string; github: boolean; penpot: boolean; grafana: boolean; team: string; operation: string }
+type Draft = { name: string; slug: string; backend: string; frontend: string; initializeStarter: boolean; github: boolean; penpot: boolean; grafana: boolean; team: string; operation: string }
 const draftKey = 'prism.new-project.setup'
 const steps = ['Project details', 'Integrations', 'Summary']
 
 /** Restores only the form draft after GitHub's OAuth round trip. */
 function initialDraft(resuming: boolean, github: boolean): Draft {
-  const defaults: Draft = { name: '', slug: '', backend: '', frontend: '', github, penpot: false, grafana: false, team: '', operation: crypto.randomUUID() }
+  const defaults: Draft = { name: '', slug: '', backend: '', frontend: '', initializeStarter: false,
+    github, penpot: false, grafana: false, team: '', operation: crypto.randomUUID() }
   if (resuming) {
     try {
       const saved = sessionStorage.getItem(draftKey)
@@ -76,6 +78,8 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
   const team = teams.find(item => item.id === draft.team) ?? (draft.team === '' && teams.length === 1 ? teams[0] : undefined)
   const organization = grafana.isSuccess ? grafana.data.grafanaOrganization : null
   const external = draft.github || draft.penpot || draft.grafana
+  const supportsStarter = draft.backend === '.NET' && draft.frontend === 'React'
+  const initializeStarter = supportsStarter && draft.initializeStarter
   const slug = draft.slug.trim().toLowerCase()
   const validIdentity = Boolean(draft.name.trim()) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)
   const blockers = [draft.github && (!owner || github.isFetching) ? 'GitHub authorization' : null,
@@ -83,7 +87,7 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
     draft.grafana && (!organization || grafana.isFetching) ? 'Grafana folder permission' : null].filter(Boolean)
   const create = useMutation({ mutationFn: () => featureDeliveryRequest<DeliveryProject>('/api/v1/projects', deliveryPost({
     name: draft.name, slug, backendStack: draft.backend || null, frontendStack: draft.frontend || null,
-    operation: external ? draft.operation : undefined,
+    initializeStarter, operation: external || initializeStarter ? draft.operation : undefined,
     setup: external ? { gitHubOwner: draft.github ? owner : null, penpotTeam: draft.penpot ? team?.id : null,
       grafanaOrganization: draft.grafana ? organization : null } : undefined,
   })), onSuccess: async project => {
@@ -108,7 +112,7 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
     setDraft(current => ({ ...current, ...fields }))
     if (create.isError) create.reset()
   }
-  function openProject(section: 'features' | 'delivery') {
+  function openProject(section: 'features' | 'delivery' | 'preview') {
     if (result) void navigate(`/projects/${result.id}/${section}`)
   }
 
@@ -121,7 +125,9 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
     submitIcon="arrow" submitLabel={result ? 'Open project' : step === 0 ? 'Continue to integrations' : 'Create project'}
     cancelLabel={result ? 'Close' : 'Cancel'} pendingLabel={authorize.isPending ? 'Opening GitHub…' : 'Creating project…'} pending={busy}
     submitDisabled={!result && (!validIdentity || (configuring && blockers.length > 0))}
-    actions={result ? <button type="button" className="button button-secondary" onClick={() => openProject('delivery')}>Delivery settings</button>
+    actions={result ? <>{result.starterTemplate ? <button type="button" className="button button-secondary" onClick={() => openProject('preview')}>
+        <Icon name="play" /> App preview</button> : null}
+        <button type="button" className="button button-secondary" onClick={() => openProject('delivery')}>Delivery settings</button></>
       : configuring ? <button type="button" className="button button-secondary" disabled={busy} onClick={() => setStep(0)}><Icon name="back" /> Back</button> : null}
     error={configuring ? create.error ?? authorize.error : null} onDismiss={() => { clearDraft(); onDismiss() }}
     onSubmit={event => {
@@ -151,7 +157,16 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
       <section aria-labelledby="project-stack-heading">
         <h3 id="project-stack-heading">Technology stack</h3>
         <p className="secondary">Optional. These choices carry over to Delivery settings.</p>
-        <TechnologyStackFields backend={draft.backend} frontend={draft.frontend} onBackend={backend => update({ backend })} onFrontend={frontend => update({ frontend })} />
+        <TechnologyStackFields backend={draft.backend} frontend={draft.frontend}
+          onBackend={backend => update({ backend, ...(backend === '.NET' ? {} : { initializeStarter: false }) })}
+          onFrontend={frontend => update({ frontend, ...(frontend === 'React' ? {} : { initializeStarter: false }) })} />
+        <div className="project-integration-card" data-selected={initializeStarter}>
+          <ToggleSwitch checked={initializeStarter} disabled={!supportsStarter} describedBy="project-starter-note"
+            onChange={value => update({ initializeStarter: value })}>Initialize starter app</ToggleSwitch>
+          <p id="project-starter-note" className="secondary project-starter-note">{supportsStarter
+            ? 'Create a minimal ASP.NET Core API and React frontend for local App preview. You can download the source from Prism.'
+            : 'Select .NET and React to initialize a starter app. Other stacks can be saved without a starter.'}</p>
+        </div>
       </section>
     </div> : null}
 
@@ -187,7 +202,8 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
       </ProjectIntegrationCard>
       <div className="project-setup-note">
         <p className="secondary" role="status">{!validIdentity ? 'Complete the project name and slug in Project details.' : blockers.length ? `Still required: ${blockers.join(', ')}.`
-          : external ? 'The selected resources will be created when you confirm.' : 'Continue with a local Prism workspace.'}</p>
+          : external ? `The selected resources${initializeStarter ? ' and local starter' : ''} will be created when you confirm.`
+            : initializeStarter ? 'Create a local Prism workspace with a .NET + React starter.' : 'Continue with a local Prism workspace.'}</p>
         {external ? <button className="button button-secondary" type="button" disabled={github.isFetching || penpot.isFetching || grafana.isFetching}
           onClick={() => {
             if (draft.github) { void github.refetch(); void githubConnection.refetch() }
@@ -206,6 +222,7 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
           <div><dt>Frontend</dt><dd>{result.frontendStack || 'Not configured'}</dd></div>
           <div><dt>Delivery repository</dt><dd>{result.gitHubRepository ? <code>{result.gitHubRepository}</code> : 'Not configured'}</dd></div>
         </dl>
+        {result.starterTemplate ? <p className="notice">Your .NET + React starter is initialized. Open <strong>App preview</strong> to run it or download the source.</p> : null}
       </section>
       <ProjectSetupLinks project={result} canRecheck inline onUpdated={setResult} />
     </div> : null}

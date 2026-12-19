@@ -1,6 +1,7 @@
 // ADR-42. Check selected destinations, journal approved provisioning, and attach confirmed provider resources.
 namespace DevPrism.Api.Projects;
 
+using System.Collections.Concurrent;
 using System.Text.Json;
 using DevPrism.Api.Local;
 using DevPrism.Api.Mcp;
@@ -14,6 +15,7 @@ internal static partial class ProjectEndpoints
     internal sealed record SetupOptions(string? GitHubOwner, PenpotLocal.DesignTeam[] PenpotTeams, long? GrafanaOrganization, string? GrafanaStatus = null);
     internal sealed record SetupLink(string Provider, string State, string Target, string? Url = null, Guid? ResourceId = null, string? BoardViewUrl = null);
     private const string GitHubBoard = "GitHubBoard";
+    private static readonly ConcurrentDictionary<Guid, byte> SetupInProgress = new();
     private sealed record SetupJournal(SetupInput Approved, SetupLink[] Links, string? BackendStack = null, string? FrontendStack = null);
 
     /// <summary>Each selected integration can be checked independently; the unfiltered route remains available.</summary>
@@ -46,20 +48,21 @@ internal static partial class ProjectEndpoints
     }
 
     /// <summary>Persists the local project before any external command; the same operation never dispatches twice.</summary>
-    private static async Task<IResult> CreateWithSetup(Guid? operation, string name, string slug, TechnologyStack stack, SetupInput input,
+    private static async Task<IResult> CreateWithSetup(Guid? operation, string name, string slug, TechnologyStack stack, string? starter, SetupInput input,
         DevPrismDbContext db, IConfiguration config, TimeProvider clock, GitHubAuthorization github, PenpotLocalSession penpot,
         GrafanaLocalSession grafana, CancellationToken ct)
     {
         if (operation is not Guid id || id == Guid.Empty || name.Any(char.IsControl)
             || input is { GitHubOwner: null, PenpotTeam: null, GrafanaOrganization: null })
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["setup"] = ["Review at least one integration and use a valid operation ID and name."] });
+        if (!SetupInProgress.TryAdd(id, 0)) return SetupConflict("Project setup is still in progress. Check the project list before retrying.");
 
         try
         {
             var prior = await db.Projects.SingleOrDefaultAsync(row => row.Id == id && row.OwnerId == db.WorkspaceUserId, ct);
             if (prior is not null)
                 return prior.Name == name && prior.Slug == slug && Journal(prior) is { } saved && saved.Approved == input
-                    && saved.BackendStack == stack.Backend && saved.FrontendStack == stack.Frontend
+                    && saved.BackendStack == stack.Backend && saved.FrontendStack == stack.Frontend && prior.StarterTemplate == starter
                     ? Results.Ok(Summarize(prior, config, true)) : SetupConflict("This create request was already used for a different project.");
 
             var grant = github.RepositoryGrant;
@@ -84,7 +87,8 @@ internal static partial class ProjectEndpoints
             if (input.GrafanaOrganization is not null) links.Add(new("Grafana", "Unconfirmed", ProvisionedTitle(name, id)));
             var journal = new SetupJournal(input, [.. links], stack.Backend, stack.Frontend);
             var row = new ProjectRecord { Id = id, OwnerId = db.WorkspaceUserId!.Value, Name = name, Slug = slug,
-                CreatedAt = clock.GetUtcNow(), Provisioning = JsonSerializer.Serialize(journal), BackendStack = stack.Backend, FrontendStack = stack.Frontend };
+                CreatedAt = clock.GetUtcNow(), Provisioning = JsonSerializer.Serialize(journal), BackendStack = stack.Backend,
+                FrontendStack = stack.Frontend, StarterTemplate = starter };
             db.Projects.Add(row);
             db.ProjectMemberships.Add(new() { ProjectId = id, UserId = row.OwnerId, CanManageProject = true });
             await db.SaveChangesAsync(ct);
@@ -112,6 +116,7 @@ internal static partial class ProjectEndpoints
         { return SetupConflict("A project already uses this slug or create request. Open it from the project list."); }
         catch (Exception error) when (error is NpgsqlException or TimeoutException or OperationCanceledException or DbUpdateException { InnerException: NpgsqlException })
         { return Results.Problem(statusCode: 503, title: "Project setup could not be saved. Check the project list before trying again."); }
+        finally { SetupInProgress.TryRemove(id, out _); }
     }
 
     /// <summary>Dispatches board creation only for the repo just confirmed for this operation, under the same account.</summary>
@@ -256,5 +261,6 @@ internal static partial class ProjectEndpoints
 
     private static ProjectSummary Summarize(ProjectRecord row, IConfiguration config, bool canManage) => new(row.Id, row.Slug, row.Name,
         row.Version, row.BackendStack, row.FrontendStack, GitHubRepoRef.DeliveryTarget(row.GitHubRepository),
-        DemoResetEndpoints.IsEnabled(row.Id, config), canManage, Journal(row)?.Links);
+        DemoResetEndpoints.IsEnabled(row.Id, config), canManage, Journal(row)?.Links, row.StarterTemplate,
+        canManage && !IsProtectedDemo(row.Id, config));
 }

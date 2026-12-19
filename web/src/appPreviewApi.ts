@@ -5,6 +5,7 @@ type PreviewState = 'NotConfigured' | 'PodmanStopped' | 'StartingPodman' | 'Stop
 type PreviewStatus = {
   state: PreviewState; message: string; url: string | null; canStart: boolean; canStop: boolean
   canRestartFromMain: boolean; revision?: string | null; refreshFailed: boolean
+  source?: 'Starter' | null; canInitialize?: boolean
 }
 
 export const appPreviewKey = (projectId: string) => ['project', projectId, 'app-preview'] as const
@@ -32,12 +33,17 @@ export function useAppPreview(projectId: string) {
   const status = useQuery({ queryKey: key, queryFn: ({ signal }) => previewRequest(path, { signal }),
     retry: false, refetchInterval: query => previewInProgress(query.state.data?.state) ? 1200 : 15000 })
   const change = useMutation({
-    mutationFn: (action: 'podman/start' | 'start' | 'stop' | 'restart') => previewRequest(`${path}/${action}`, { method: 'POST' }),
+    mutationFn: (action: 'podman/start' | 'start' | 'stop' | 'restart' | 'initialize') => previewRequest(`${path}/${action}`, { method: 'POST' }),
     onMutate: () => cache.cancelQueries({ queryKey: key, exact: true }),
-    onSuccess: result => { cache.setQueryData(key, result) },
+    onSuccess: (result, action) => {
+      cache.setQueryData(key, result)
+      if (action === 'initialize') void cache.invalidateQueries({ queryKey: ['project', projectId], exact: true })
+    },
   })
   const data = status.isSuccess ? status.data : undefined
   const active = previewInProgress(data?.state) || change.isPending
-  const appUrl = !active && data?.state === 'Ready' && data.url === 'http://127.0.0.1:5181/' ? data.url : null
+  const port = data?.source === 'Starter' && data.url ? Number(/^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/$/.exec(data.url)?.[1]) : 0
+  const safeUrl = data?.source === 'Starter' ? port >= 1024 && port <= 65535 : data?.url === 'http://127.0.0.1:5181/'
+  const appUrl = !active && data?.state === 'Ready' && safeUrl ? data.url : null
   return { status, change, data, active, appUrl }
 }
