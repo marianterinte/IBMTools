@@ -369,7 +369,7 @@ test('Existing design handoff explains a missing runner and retains the brief', 
       await page.getByRole('link', { name: 'Open Team review', exact: true }).waitFor()
       assert.equal(await page.getByLabel('Automated verification', { exact: true }).count(), 0)
       assert.equal(await page.getByText(/Create dish checks|Delete dish checks/).count(), 0)
-      assert.equal(await page.getByRole('button', { name: 'Review plan', exact: true }).isDisabled(), true)
+      assert.equal(await page.getByRole('button', { name: 'Review plan', exact: true }).count(), 0)
       const blocked = await api(page, `${path}/features/${savedId}/implementation-plan`, 'POST', {})
       assert.equal(blocked.status, 409)
       assert.equal(blocked.data.code, 'RunnerProfile')

@@ -1,5 +1,6 @@
 // Spec: Documentation/dev-prism-ai-specs/03_UI_UX_SPEC.md (local workspace).
 import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { ProjectWorkspace } from './ProjectWorkspace'
 import { WorkspaceSession } from './WorkspaceSession'
 import { ContextCard, Icon, PageIntro, WorkspaceColumns, WorkspaceFrame, type WorkspaceHealth } from './WorkspaceUi'
@@ -31,9 +32,11 @@ async function readDatabaseStatus(signal: AbortSignal): Promise<DatabaseState> {
 
 /** Opens the single-operator workspace directly when the local database is ready. */
 export default function App() {
+  const [openedWorkspace, setOpenedWorkspace] = useState(false)
   const database = useQuery({ queryKey: ['database-health'], queryFn: ({ signal }) => readDatabaseStatus(signal) })
   const packagedOrigin = window.location.origin === 'https://localhost:5081'
   const ready = database.isSuccess && database.data === 'ready'
+  if (ready && packagedOrigin && !openedWorkspace) setOpenedWorkspace(true)
   const health: WorkspaceHealth = {
     label: database.isPending ? 'Checking PostgreSQL…' : database.isSuccess ? statusLabel[database.data] : 'Local API unavailable',
     tone: ready ? 'good' : database.isPending ? 'neutral' : 'warning',
@@ -41,7 +44,9 @@ export default function App() {
     refresh: () => void database.refetch(),
   }
 
-  if (packagedOrigin && ready) return <WorkspaceSession><ProjectWorkspace health={health} /></WorkspaceSession>
+  if (packagedOrigin && (ready || openedWorkspace)) return <WorkspaceSession availability={ready ? undefined : health}>
+    <ProjectWorkspace health={health} />
+  </WorkspaceSession>
 
   return (
     <WorkspaceFrame health={health}>

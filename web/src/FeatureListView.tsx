@@ -3,13 +3,13 @@ import { type FormEvent, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { FeatureEntryActions } from './FeatureEntryActions'
 import { FeatureLifecycleActions, FeatureLifecycleDialog, FeatureStatus, type LifecycleAction } from './FeatureLifecycle'
-import { useFeatureList } from './featureRegistryApi'
+import { FeatureAccessError, useFeatureList } from './featureRegistryApi'
 import { kindLabel, registryParams, type Feature, type RegistryFilter, type RegistryStatus } from './featureRegistry'
-import { Badge, ContextCard, EmptyState, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
+import { Badge, EmptyState, Icon, PageIntro } from './WorkspaceUi'
 
 /** Lists the PostgreSQL registry and provides explicitly confirmed work item actions. */
-export function FeatureListView({ projectId, page, showBoard, canManage }: {
-  projectId: string; page: string; showBoard: boolean; canManage: boolean
+export function FeatureListView({ projectId, page, canManage }: {
+  projectId: string; page: string; canManage: boolean
 }) {
   const [params, setParams] = useSearchParams()
   const search = params.get('search') ?? ''
@@ -22,6 +22,7 @@ export function FeatureListView({ projectId, page, showBoard, canManage }: {
   const filter: RegistryFilter = { search, kind, status, mine }
   const [changing, setChanging] = useState<{ item: Feature; action: LifecycleAction }>()
   const features = useFeatureList(projectId, filter, after)
+  const visible = features.error instanceof FeatureAccessError ? undefined : features.data
 
   /** Keeps search and pagination inside the Prism registry, including when a remote tracker is active. */
   function showLocal(next: URLSearchParams) {
@@ -38,19 +39,13 @@ export function FeatureListView({ projectId, page, showBoard, canManage }: {
       kind: value === 'feature' || value === 'user-story' ? value : null }))
   }
 
-  const base = `/projects/${projectId}`
   const count = features.data?.items.length ?? 0
   const countLabel = count === 1 ? 'item on this page' : 'items on this page'
   return (
     <>
       <PageIntro eyebrow="Project / Features" title="Features" description="Manage Prism work items independently of your remote tracker."
-        action={<div className="button-row"><FeatureEntryActions page={page} projectId={projectId} canManage={canManage} />
-        {showBoard ? <Link className="button button-secondary" to={page}>Back to tracker</Link> : null}
-        {canManage ? <Link className="button button-secondary" to={`${page}?view=tracker`}><Icon name="plug" /> Tracker settings</Link> : null}</div>} />
-      <WorkspaceColumns context={<>
-        <ContextCard title="Decision memory" icon="book"><p>Open a feature to draft an operator decision, review its exact wording, and approve it locally.</p></ContextCard>
-        <ContextCard title="Project activity" icon="history"><p>Review any attempts recorded in this project's local sync journal.</p><Link className="text-link" to={`${base}/sync`}>View sync history <Icon name="arrow" /></Link></ContextCard>
-      </>}>
+        action={<div className="button-row"><FeatureEntryActions page={page} />
+        <Link className="button button-secondary" to={`${page}?view=board`}><Icon name="boards" /> Board</Link></div>} />
         <section className="panel" aria-labelledby="feature-list-title">
           <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="feature-list-title">Prism features</h2><p>Features and user stories stored in this workspace’s PostgreSQL database, not in your browser.</p></div>
             {features.isSuccess ? <Badge tone="accent">{count} {countLabel}</Badge> : null}
@@ -72,19 +67,18 @@ export function FeatureListView({ projectId, page, showBoard, canManage }: {
           {features.isPending ? <p role="status">Loading features…</p> : null}
           {features.isError ? <p className="notice error" role="alert">{features.error.message}</p> : null}
           {features.isSuccess && features.data.items.length === 0 ? <EmptyState title={search || kind || after || status ? 'No matching work items on this page' : 'No Prism work items yet'}>{after ? 'Return to the first page.' : search || kind || status ? 'Try a different filter.' : 'Open New feature to save a record or plan implementation.'}</EmptyState> : null}
-          {features.isSuccess && features.data.items.length > 0 ? <ul className="entity-list" aria-label="Prism features">
-            {features.data.items.map((feature) => <li className="feature-registry-row" key={feature.id}>
+          {visible && visible.items.length > 0 ? <ul className="entity-list" aria-label="Prism features">
+            {visible.items.map((feature) => <li className="feature-registry-row" key={feature.id}>
                <Link className="entity-link" to={`${page}/${feature.id}`} state={{ featureListSearch: params.toString() }}><span className="icon-tile"><Icon name="layers" /></span><span className="entity-label"><strong>{feature.name}</strong><small>{kindLabel(feature.kind)} · {feature.key}</small></span><Icon name="chevron" /></Link>
               <div className="button-row"><FeatureStatus item={feature} />
                 {canManage ? <FeatureLifecycleActions item={feature} onAction={action => setChanging({ item: feature, action })} /> : null}</div>
             </li>)}
           </ul> : null}
-          {after || features.data?.nextCursor ? <nav className="button-row" aria-label="Registry pages">
+          {after || visible?.nextCursor ? <nav className="button-row" aria-label="Registry pages">
             {after ? <button type="button" className="button button-secondary" onClick={() => showLocal(registryParams(filter))}>First page</button> : null}
-            {features.data?.nextCursor ? <button type="button" className="button button-secondary" onClick={() => showLocal(registryParams(filter, features.data?.nextCursor))}>Next page</button> : null}
+            {visible?.nextCursor ? <button type="button" className="button button-secondary" onClick={() => showLocal(registryParams(filter, visible.nextCursor))}>Next page</button> : null}
           </nav> : null}
         </section>
-      </WorkspaceColumns>
       {changing ? <FeatureLifecycleDialog projectId={projectId} {...changing} onDismiss={() => setChanging(undefined)}
         onChanged={() => setChanging(undefined)} /> : null}
     </>

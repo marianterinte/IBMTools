@@ -50,7 +50,7 @@ const grafanaMessages: Record<string, string> = {
 }
 
 /** Keeps both navigation and provider authorization separate from the final creation command. */
-export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => void; onCreated: (project: DeliveryProject) => Promise<void> }) {
+export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => void; onCreated: (project: DeliveryProject) => void }) {
   const { search } = useLocation()
   const navigate = useNavigate()
   const params = new URLSearchParams(search)
@@ -90,11 +90,11 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
     initializeStarter, operation: external || initializeStarter ? draft.operation : undefined,
     setup: external ? { gitHubOwner: draft.github ? owner : null, penpotTeam: draft.penpot ? team?.id : null,
       grafanaOrganization: draft.grafana ? organization : null } : undefined,
-  })), onSuccess: async project => {
+  })), onSuccess: project => {
     clearDraft()
     setResult(project)
     setStep(2)
-    await onCreated(project)
+    onCreated(project)
   } })
   const authorize = useMutation({ mutationFn: async () => {
     const response = await featureDeliveryRequest<{ authorizationUrl: string }>('/api/v1/mcp/github/connect', deliveryPost({ createRepository: true }))
@@ -201,7 +201,8 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
         <p className="secondary">{organization ? `Organization #${organization}` : grafanaMessages[grafana.data?.grafanaStatus ?? 'Unavailable'] ?? grafanaMessages.Unavailable}</p>
       </ProjectIntegrationCard>
       <div className="project-setup-note">
-        <p className="secondary" role="status">{!validIdentity ? 'Complete the project name and slug in Project details.' : blockers.length ? `Still required: ${blockers.join(', ')}.`
+        <p className="secondary" role="status">{create.isPending ? external ? 'Prism is creating the project and checking the requested integrations. Confirmed results will appear separately.' : 'Prism is saving the local project.'
+          : !validIdentity ? 'Complete the project name and slug in Project details.' : blockers.length ? `Still required: ${blockers.join(', ')}.`
           : external ? `The selected resources${initializeStarter ? ' and local starter' : ''} will be created when you confirm.`
             : initializeStarter ? 'Create a local Prism workspace with a .NET + React starter.' : 'Continue with a local Prism workspace.'}</p>
         {external ? <button className="button button-secondary" type="button" disabled={github.isFetching || penpot.isFetching || grafana.isFetching}

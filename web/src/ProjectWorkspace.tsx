@@ -26,9 +26,11 @@ const api = '/api/v1/projects'
 const FeatureWizard = lazy(() => import('./FeatureWizard').then(module => ({ default: module.FeatureWizard })))
 const FeatureDesigner = lazy(() => import('./FeatureDesigner').then(module => ({ default: module.FeatureDesigner })))
 
+class ProjectAccessError extends Error {}
+
 async function readJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { cache: 'no-store', ...init })
-  if (response.status === 404) throw new Error('Project unavailable.')
+  if ([401, 403, 404].includes(response.status)) throw new ProjectAccessError('Project unavailable.')
   if (response.status === 409) throw new Error('A project already uses that slug.')
   if (response.status === 400) throw new Error('Check the project name and slug.')
   if (!response.ok) throw new Error('Local project data is unavailable. Check the database setup.')
@@ -52,7 +54,7 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
   const projectId = routeProjectId ?? adminProjectId ?? (keepProject ? rememberedProject() : undefined)
   const project = useQuery({ queryKey: ['project', projectId], enabled: !!projectId,
     queryFn: ({ signal }) => readJson<Project>(`${api}/${encodeURIComponent(projectId ?? '')}`, { signal }) })
-  const active = project.data
+  const active = project.error instanceof ProjectAccessError ? undefined : project.data
   useEffect(() => {
     if (active?.id === routeProjectId && active) rememberProject(active.id, location.pathname, location.search)
   }, [active, routeProjectId, location.pathname, location.search])
@@ -161,9 +163,9 @@ function ProjectPicker({ projects, activeId, canCreate }: { projects: { data?: P
           })}
         </ul> : null}
       </section>
-      {creating && canCreate ? <NewProjectDialog onDismiss={() => setCreating(false)} onCreated={async project => {
-         client.setQueryData(['project', project.id], project)
-         await client.invalidateQueries({ queryKey: projectsKey })
+       {creating && canCreate ? <NewProjectDialog onDismiss={() => setCreating(false)} onCreated={project => {
+          client.setQueryData(['project', project.id], project)
+          void client.invalidateQueries({ queryKey: projectsKey })
       }} /> : null}
     </>
   )
@@ -178,38 +180,45 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
     queryKey: ['project', projectId],
     queryFn: ({ signal }) => readJson<Project>(`${api}/${encodeURIComponent(projectId ?? '')}`, { signal }),
   })
-  if (!project.isSuccess) return <WorkspaceFrame {...frame}>
+  const active = project.error instanceof ProjectAccessError ? undefined : project.data
+  if (!active) return <WorkspaceFrame {...frame}>
     <PageIntro eyebrow="Workspace / Projects" title={project.isPending ? 'Opening project…' : 'Project unavailable'} description="Only projects stored in the local workspace can be opened here." />
     {project.isError ? <p className="notice error" role="alert">{project.error.message} <Link to="/projects">Back to projects</Link></p> : <p role="status">Loading project…</p>}
   </WorkspaceFrame>
 
-  const base = `/projects/${project.data.id}`
-  if (((wizard && (params.has('brief') || state?.boardCard)) || designer || section === 'delivery') && !project.data.canManage) return <Navigate to={`${base}/features`} replace />
-  if (wizard) return <Suspense fallback={<main className="workspace-main"><p role="status">Opening the feature wizard…</p></main>}>
-    <FeatureWizard key={`${project.data.id}:${params.get('brief') ?? 'new'}`} projectId={project.data.id} projectName={project.data.name} canManage={project.data.canManage === true} />
-  </Suspense>
+  const base = `/projects/${active.id}`
+  if (((wizard && (params.has('brief') || state?.boardCard)) || designer || section === 'delivery') && !active.canManage) return <Navigate to={`${base}/features`} replace />
+  const projectWarning = project.isError ? <div className="notice workspace-project-warning" role="status">The project could not be refreshed. Your current work is still here.{' '}
+    <button type="button" className="button button-secondary" disabled={project.isFetching} onClick={() => void project.refetch()}>Refresh project</button></div> : null
+  if (wizard) return <>
+    {projectWarning}
+    <Suspense fallback={<main className="workspace-main"><p role="status">Opening the feature wizard…</p></main>}>
+      <FeatureWizard key={`${active.id}:${params.get('brief') ?? 'new'}`} projectId={active.id} projectName={active.name} canManage={active.canManage === true} />
+    </Suspense>
+  </>
   const current = designer ? 'design-feature' : featureId ? 'features' : section
   if (!current) return <Navigate to={`${base}/features`} replace />
-  const penpotSpaceUrl = project.data.integrations?.find(item => item.provider === 'Penpot' && item.state === 'Created')?.url ?? undefined
+  const penpotSpaceUrl = active.integrations?.find(item => item.provider === 'Penpot' && item.state === 'Created')?.url ?? undefined
   return (
-    <WorkspaceFrame {...frame} project={project.data}>
-      {current === 'features' && !featureId ? <ProjectSetupLinks project={project.data} canRecheck={project.data.canManage === true && session?.account.canManageWorkstation === true} /> : null}
-      {current === 'features' ? <FeatureWorkspace projectId={project.data.id} featureId={featureId} canManage={project.data.canManage === true} penpotSpaceUrl={penpotSpaceUrl} /> : null}
-      {current === 'code' ? <ProjectCode key={project.data.id} projectId={project.data.id} canManage={project.data.canManage === true} /> : null}
+    <WorkspaceFrame {...frame} project={active}>
+      {projectWarning}
+      {current === 'features' && !featureId && active.integrations?.length ? <details className="workspace-project-integrations"><summary>Project integrations</summary><ProjectSetupLinks inline project={active} canRecheck={active.canManage === true && session?.account.canManageWorkstation === true} /></details> : null}
+      {current === 'features' ? <FeatureWorkspace projectId={active.id} featureId={featureId} canManage={active.canManage === true} penpotSpaceUrl={penpotSpaceUrl} /> : null}
+      {current === 'code' ? <ProjectCode key={active.id} projectId={active.id} canManage={active.canManage === true} /> : null}
       {designer ? <Suspense fallback={<p role="status">Opening Design feature…</p>}>
-         <FeatureDesigner key={`${project.data.id}:${search}`} projectId={project.data.id} revise={params.get('revise') ?? undefined}
+         <FeatureDesigner key={`${active.id}:${params.get('revise') ?? 'new'}`} projectId={active.id} revise={params.get('revise') ?? undefined}
             penpotSpaceUrl={penpotSpaceUrl} />
       </Suspense> : null}
-      {current === 'chat' ? <ProjectChat key={project.data.id} projectId={project.data.id} /> : null}
-       {current === 'preview' ? <AppPreview key={project.data.id} projectId={project.data.id} projectName={project.data.name} canManage={project.data.canManage === true} /> : null}
-       {current === 'monitoring' ? <ProjectMonitoring key={project.data.id} projectId={project.data.id} canManage={project.data.canManage === true} /> : null}
-       {current === 'delivery' ? <ProjectDelivery key={project.data.id} project={project.data} /> : null}
-       {current === 'details' ? <ProjectDetails key={project.data.id} project={project.data} canManageWorkstation={session?.account.canManageWorkstation === true} /> : null}
+      {current === 'chat' ? <ProjectChat key={active.id} projectId={active.id} /> : null}
+       {current === 'preview' ? <AppPreview key={active.id} projectId={active.id} projectName={active.name} canManage={active.canManage === true} /> : null}
+       {current === 'monitoring' ? <ProjectMonitoring key={active.id} projectId={active.id} canManage={active.canManage === true} /> : null}
+       {current === 'delivery' ? <ProjectDelivery key={active.id} project={active} /> : null}
+       {current === 'details' ? <ProjectDetails key={active.id} project={active} canManageWorkstation={session?.account.canManageWorkstation === true} /> : null}
       {current === 'sync' ? <>
         <PageIntro eyebrow="Project / Activity" title="Sync" accent="history" />
-        <section className="panel" aria-labelledby="sync-attempts-title"><div className="panel-heading"><span className="icon-tile"><Icon name="history" /></span><div><h2 id="sync-attempts-title">Synchronization attempts</h2><p>Run status and timestamps, from the local database.</p></div></div><SyncHistory projectId={project.data.id} /></section>
+        <section className="panel" aria-labelledby="sync-attempts-title"><div className="panel-heading"><span className="icon-tile"><Icon name="history" /></span><div><h2 id="sync-attempts-title">Synchronization attempts</h2><p>Run status and timestamps, from the local database.</p></div></div><SyncHistory projectId={active.id} /></section>
       </> : null}
-      {current === 'connections' ? session?.account.canManageWorkstation ? <ConnectivityPage project={project.data} scoped /> : <p>Ask a manager to configure connections.</p> : null}
+      {current === 'connections' ? session?.account.canManageWorkstation ? <ConnectivityPage project={active} scoped /> : <p>Ask a manager to configure connections.</p> : null}
        {!['features', 'code', 'design-feature', 'preview', 'monitoring', 'chat', 'delivery', 'details', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}
     </WorkspaceFrame>
   )

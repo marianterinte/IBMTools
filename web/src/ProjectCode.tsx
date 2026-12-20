@@ -101,7 +101,7 @@ function RepositoryBrowser({ api, settings, canManage }: { api: string; settings
   return <section className="panel" aria-label="GitHub repository">
     <div className="panel-heading"><div><h2>GitHub repository</h2><p>{repo.data?.repository ?? 'Configured repository'}{commit ? <> · <code>{commit.slice(0, 12)}</code></> : null}</p></div>
       <div className="button-row">
-        <button type="button" className="button button-secondary" disabled={branches.isFetching || repo.isFetching || file.isFetching} onClick={() => { setSelected(undefined); void refresh() }}><Icon name="refresh" /> Refresh repository</button>
+        <button type="button" className="button button-secondary" disabled={branches.isFetching || repo.isFetching} onClick={() => void refresh()}><Icon name="refresh" /> Refresh repository</button>
         {canCommit && branchStatus === 'Ready' && repo.data?.repository ? <button type="button" className="button button-secondary"
           disabled={branches.isFetching} onClick={() => setManagingBranches({ repository: repo.data!.repository!, branches: branchItems,
             defaultBranch, truncated: branches.data?.truncated === true })}>Manage branches</button> : null}
@@ -115,7 +115,7 @@ function RepositoryBrowser({ api, settings, canManage }: { api: string; settings
     {branchStatus && branchStatus !== 'Ready' ? <p className="notice" role="status">{messages[branchStatus] ?? `Branches unavailable (${branchStatus}).`}
       {branchStatus === 'RepositoryRequired' && canManage ? <> <Link to={settings}>Delivery settings</Link></> : null}</p> : null}
     {branchStatus === 'Ready' ? <div className="code-toolbar">
-      <div className="form-field"><label htmlFor="code-branch">Branch</label><select id="code-branch" value={branch ?? ''} disabled={repo.isFetching || file.isFetching}
+      <div className="form-field"><label htmlFor="code-branch">Branch</label><select id="code-branch" value={branch ?? ''}
         onChange={event => { setBranchChoice(event.target.value); openDirectory(''); setCreated(undefined) }}>
         {branchItems.map(item => <option key={item} value={item}>{item}{item === defaultBranch ? ' (default)' : ''}</option>)}
       </select></div>
@@ -140,7 +140,7 @@ function RepositoryBrowser({ api, settings, canManage }: { api: string; settings
           <ul className="code-files" aria-label="Repository files">
             {!search && directory ? <li><button type="button" onClick={() => openDirectory(crumbs.slice(0, -1).join('/'))} aria-label="Parent folder"><Icon name="back" /> ..</button></li> : null}
             {!search ? folders.map(folder => <li key={folder}><button type="button" onClick={() => openDirectory(prefix + folder)}><Icon name="folder" /> {folder}</button></li>) : null}
-            {available.map(item => <li key={item.path}><button type="button" aria-pressed={selected?.path === item.path} disabled={file.isFetching && selected?.path !== item.path} onClick={() => {
+             {available.map(item => <li key={item.path}><button type="button" aria-pressed={selected?.path === item.path} onClick={() => {
               setDirectory(item.path.split('/').slice(0, -1).join('/')); setSelected(item)
             }}><Icon name="file" /> {search ? item.path : item.path.slice(prefix.length)}</button></li>)}
           </ul>

@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { chromium } from 'playwright-core'
+
+const origin = 'https://localhost:5081'
+const projectId = '11111111-1111-4111-8111-111111111111'
+const featureId = '22222222-2222-4222-8222-222222222222'
+const sessionId = '33333333-3333-4333-8333-333333333333'
+const projectPath = `/projects/${projectId}`
+const featurePath = `${projectPath}/features/${featureId}`
+const api = `/api/v1${projectPath}`
+const featureApi = `/api/v1${featurePath}`
+const feature = { id: featureId, name: 'Avoid double booking', key: 'avoid-double-booking', kind: 'feature', description: 'Reject overlapping reservations.', version: 1 }
+const project = { id: projectId, name: 'Room booking', slug: 'room-booking', canManage: true }
+const account = { id: 'manager', name: 'Fixture manager', canManageWorkstation: true }
+const boardUrl = 'https://github.com/orgs/example/projects/1'
+const tracker = { selectionId: projectId, version: 'v1', provider: 'GitHubProjects', sourceUrl: boardUrl, boardReadSupported: true }
+const board = { title: 'Fixture board', url: boardUrl, statuses: ['Todo', 'In Progress'], truncated: false,
+  items: [{ id: 'card-test', title: 'Fixture card', status: 'Todo', kind: 'Issue', detailsUnavailable: false, linkProof: 'fixture-proof' }] }
+const featureList = { items: [feature], nextCursor: null, truncated: false }
+const stamp = '2026-12-01T10:00:00Z'
+const delivery = { state: 'Published', repository: 'example/rooms', base: 'a'.repeat(40), board: '', updatedAt: stamp, hasDesign: false,
+  publication: { status: 'Delivered', message: 'PR published', pullRequest: { url: 'https://github.com/example/rooms/pull/1', number: 1, head: 'b'.repeat(40), merged: false } },
+  proposal: { kind: 'feature', title: feature.name, description: feature.description, acceptanceCriteria: [], assumptions: [], tasks: [] } }
+
+const defaults = {
+  '/api/v1/health': { database: 'ready' }, '/api/v1/auth/session': account,
+  '/api/v1/projects': { items: [project] }, [api]: project, [featureApi]: feature,
+  [`${api}/features`]: featureList, [`${api}/tracker`]: { active: tracker },
+  [`${api}/tracker/github-access`]: { connected: true, canWrite: true },
+  [`${api}/tracker/v1/board/revision`]: { revision: '1' },
+  [`${api}/tracker/v1/board/read`]: { status: 'Connected', board },
+  [`${featureApi}/delivery`]: delivery, [`${api}/feature-plans/availability`]: { enabled: false },
+  [`${api}/source-selections`]: { items: [], truncated: false }, '/api/v1/ai/profiles': [],
+}
+
+function gate() {
+  let release
+  const result = new Promise(resolve => { release = resolve })
+  return { result, release }
+}
+
+async function withPage(run, handle = async () => {}, viewport = { width: 1366, height: 768 }) {
+  const browser = await chromium.launch({ channel: 'chrome' })
+  try {
+    const page = await browser.newPage({ viewport })
+    page.setDefaultTimeout(6_000)
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url())
+      if (url.origin !== origin) return route.abort()
+      const { pathname } = url
+      if (pathname.startsWith('/api/')) {
+        const override = await handle(pathname, route.request())
+        if (override) return route.fulfill(override)
+        const json = Object.hasOwn(defaults, pathname) ? defaults[pathname] : undefined
+        return json ? route.fulfill({ json }) : route.fulfill({ status: 404, json: {} })
+      }
+      const isAsset = /^\/assets\/[\w.-]+$/.test(pathname)
+      const file = isAsset ? pathname.slice(1) : 'index.html'
+      const contentType = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html'
+      return route.fulfill({ contentType, body: await readFile(new URL(`../../web/dist/${file}`, import.meta.url)) })
+    })
+    await run(page)
+  } finally {
+    await browser.close()
+  }
+}
+
+test('Features stays local and a delayed delivery does not change the active tab', async () => {
+  const pending = gate()
+  let boardReads = 0
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/features`)
+    await page.getByRole('link', { name: new RegExp(feature.name) }).waitFor()
+    assert.equal(boardReads, 0)
+    await page.goto(`${origin}${featurePath}`)
+    const nav = page.getByRole('navigation', { name: 'Feature views' })
+    const overview = nav.getByRole('link', { name: 'Overview', exact: true })
+    await overview.focus()
+    assert.equal(await overview.getAttribute('aria-current'), 'page')
+    await page.getByText('Feature context', { exact: true }).click()
+    await page.getByRole('heading', { name: 'Feature record' }).waitFor()
+    for (const width of [1920, 1366, 1280, 1024]) {
+      await page.setViewportSize({ width, height: 720 })
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `overflow at ${width}px`)
+    }
+    await overview.focus()
+    const response = page.waitForResponse(res => res.url() === `${origin}${featureApi}/delivery`)
+    pending.release({ json: delivery })
+    await response
+    await page.getByRole('link', { name: 'View delivery', exact: true }).waitFor()
+    assert.equal(await overview.getAttribute('aria-current'), 'page')
+    assert.equal(await overview.evaluate(element => element === document.activeElement), true)
+    assert.equal(new URL(page.url()).search, '')
+  }, async path => {
+    if (path.endsWith('/board/read')) boardReads++
+    if (path === `${featureApi}/delivery`) return pending.result
+  })
+})
+
+test('New feature passes the request to optional design and restores it on return', async () => {
+  await withPage(async page => {
+    const features = `${projectPath}/features`
+    await page.goto(`${origin}${features}`)
+    await page.getByRole('link', { name: 'New feature', exact: true }).click()
+    const request = 'Room overlap rule. '.padEnd(2050, 'x')
+    await page.getByLabel('Describe the feature').fill(request)
+    await page.getByRole('link', { name: 'Add a design before saving' }).click()
+    assert.equal(await page.getByLabel('Specification', { exact: true }).inputValue(), request.slice(0, 2000))
+    await page.getByRole('button', { name: 'Back to request' }).click()
+    assert.equal(await page.getByLabel('Describe the feature').inputValue(), request)
+  })
+})
+
+test('Board preserves card actions during refresh, retains read-only data after timeout, and hides revoked data', async () => {
+  const pending = gate()
+  let reads = 0
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/features?view=board`)
+    const card = page.getByText('Fixture card', { exact: true })
+    const move = page.getByRole('button', { name: 'Move Fixture card to another status' })
+    const link = page.getByRole('button', { name: 'Link existing feature' })
+    await move.waitFor()
+    await page.getByRole('button', { name: 'Refresh board', exact: true }).click()
+    await page.getByText(/Refreshing the GitHub board/).waitFor()
+    assert.equal(await move.isEnabled(), true)
+    assert.equal(await link.isEnabled(), true)
+    await move.click()
+    const dialog = page.getByRole('dialog', { name: 'Move Fixture card' })
+    await dialog.waitFor()
+    pending.release({ status: 503, json: { status: 'ReadTimedOut' } })
+    await dialog.getByText(/latest board read could not be confirmed/).waitFor()
+    assert.equal(await dialog.getByRole('button', { name: 'Move card' }).isDisabled(), true)
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await card.waitFor()
+    assert.equal(await move.isDisabled(), true)
+    assert.equal(await link.isDisabled(), true)
+    await page.getByRole('button', { name: 'Refresh board', exact: true }).click()
+    await page.getByText('GitHub denied access to the selected board.', { exact: true }).waitFor()
+    await card.waitFor({ state: 'hidden' })
+    await page.getByRole('button', { name: 'Check board access' }).click()
+    await page.getByText('GitHub did not finish the board read in time.', { exact: true }).waitFor()
+    assert.equal(await card.count(), 0, 'a later timeout must not resurrect the revoked snapshot')
+  }, async path => {
+    if (!path.endsWith('/board/read')) return
+    reads++
+    if (reads === 2) return pending.result
+    if (reads === 3) return { status: 403, json: { status: 'AccessDenied' } }
+    if (reads === 4) return { status: 503, json: { status: 'ReadTimedOut' } }
+  })
+})
+
+test('temporary session failure keeps the editor; confirmed expiry conceals protected content', async () => {
+  let sessionStatus = 200
+  await withPage(async page => {
+    await page.clock.install()
+    await page.goto(`${origin}${projectPath}/features/design`)
+    const specification = page.getByLabel('Specification', { exact: true })
+    await specification.fill('Keep this unfinished text.')
+    sessionStatus = 503
+    await page.clock.fastForward(61_000)
+    const interruption = page.getByRole('dialog', { name: 'Workspace temporarily unavailable' })
+    await interruption.waitFor()
+    assert.equal(new URL(page.url()).pathname, `${projectPath}/features/design`)
+    assert.equal(await page.getByRole('heading', { name: 'Sign in to Prism' }).count(), 0)
+    sessionStatus = 200
+    await interruption.getByRole('button', { name: 'Check again' }).click()
+    await interruption.waitFor({ state: 'hidden' })
+    assert.equal(await specification.inputValue(), 'Keep this unfinished text.')
+    assert.equal(await specification.evaluate(element => element === document.activeElement), true)
+    sessionStatus = 401
+    await page.clock.fastForward(61_000)
+    await page.getByRole('heading', { name: 'Sign in to Prism' }).waitFor()
+    assert.equal(await specification.count(), 0)
+  }, async path => path === '/api/v1/auth/session' && sessionStatus !== 200 ? { status: sessionStatus, json: {} } : undefined,
+  { width: 1280, height: 720 })
+})
+
+test('temporary database readiness failure keeps the save dialog mounted', async () => {
+  let database = 'ready'
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/features/new`)
+    await page.getByLabel('Describe the feature').fill('A local feature without a runner.')
+    await page.getByRole('button', { name: 'Save local record' }).click()
+    const save = page.getByRole('dialog', { name: 'Save local feature' })
+    await save.getByRole('textbox', { name: 'Name', exact: true }).fill('My unfinished feature')
+    database = 'unreachable'
+    const health = page.waitForResponse(res => res.url() === `${origin}/api/v1/health` && res.status() === 503)
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    await health
+    const interruption = page.getByRole('dialog', { name: 'Workspace temporarily unavailable' })
+    await interruption.waitFor()
+    assert.equal(await page.evaluate(() => {
+      const button = [...document.querySelectorAll('dialog button')].find(element => element.textContent.trim() === 'Save feature')
+      const { x, y, width, height } = button.getBoundingClientRect()
+      const top = document.elementFromPoint(x + width / 2, y + height / 2)
+      return top === button || button.contains(top)
+    }), false, 'the interruption dialog must intercept clicks to the save dialog')
+    database = 'ready'
+    await interruption.getByRole('button', { name: 'Check again' }).click()
+    await interruption.waitFor({ state: 'hidden' })
+    assert.equal(await save.getByRole('textbox', { name: 'Name', exact: true }).inputValue(), 'My unfinished feature')
+  }, async path => path === '/api/v1/health' && database !== 'ready' ? { status: 503, json: { database } } : undefined)
+})
+
+test('an incomplete publication is checked before a retry is offered', async () => {
+  let writes = 0
+  let verifications = 0
+  const incomplete = { ...delivery, state: 'PublishUnknown', publication: { status: 'PullUnconfirmed', message: 'Pull request not confirmed.' },
+    evidence: { run: { status: 'Passed', branch: 'feature/rooms', commit: 'b'.repeat(40), message: 'Checks passed' }, diff: 'diff --git a/file.txt b/file.txt\n@@ -1 +1 @@\n-old\n+new' } }
+  await withPage(async page => {
+    await page.goto(`${origin}${featurePath}?tab=delivery`)
+    const verify = page.getByRole('button', { name: 'Verify publication' })
+    const retry = page.getByRole('button', { name: 'Review and retry publishing' })
+    await verify.waitFor()
+    assert.equal(await retry.count(), 0)
+    await verify.click()
+    await retry.waitFor()
+    await retry.click()
+    await page.getByRole('dialog', { name: 'Review tested changes' }).waitFor()
+    assert.equal(verifications, 1)
+    assert.equal(writes, 0)
+  }, async path => {
+    if (path === `${featureApi}/delivery`) return { json: incomplete }
+    if (path.endsWith('/delivery/publish')) writes++
+    if (path.endsWith('/delivery/reconcile')) {
+      verifications++
+      return { json: { ...incomplete, updatedAt: '2026-12-01T10:01:00Z' } }
+    }
+  })
+})
+
+test('a delayed specification is a suggestion and never overwrites the current editor', async () => {
+  const pending = gate()
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/features/design`)
+    const idea = page.getByLabel('Your idea', { exact: true })
+    const specification = page.getByLabel('Specification', { exact: true })
+    await idea.fill('Draft A')
+    await page.getByRole('button', { name: 'Generate specification with AI' }).click()
+    await page.getByRole('button', { name: /Generating specification/ }).waitFor()
+    await idea.fill('Draft B')
+    await specification.fill('My latest specification')
+    pending.release({ json: { specification: { title: 'Suggested title', description: 'Suggested description', criteria: [] } } })
+    await page.getByText(/This suggestion uses your earlier idea/).waitFor()
+    assert.equal(await specification.inputValue(), 'My latest specification')
+    await page.getByRole('button', { name: 'Use suggested specification' }).click()
+    assert.equal(await specification.inputValue(), 'Suggested description')
+  }, async path => path === `${api}/feature-briefs/generate` ? pending.result : undefined)
+})
+
+test('Ask Prism preserves the next draft and retries the failed message with the same identity', async () => {
+  const sessions = `${api}/chat/sessions`
+  const current = { id: sessionId, createdAt: stamp, updatedAt: stamp, turnCount: 0 }
+  const pending = gate()
+  const requests = []
+  let turns = []
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/chat`)
+    const message = page.getByRole('textbox', { name: 'Message', exact: true })
+    await message.fill('What was verified?')
+    await page.getByRole('button', { name: 'Get feature facts' }).click()
+    await page.getByText('Reading feature evidence in Prism…', { exact: true }).waitFor()
+    await message.fill('What remains to do?')
+    assert.equal(await page.getByRole('button', { name: /Sending/ }).isDisabled(), true)
+    pending.release({ status: 503, json: {} })
+    await page.getByRole('button', { name: 'Retry this message' }).click()
+    await page.getByText('Fixture response', { exact: true }).waitFor()
+    assert.equal(await message.inputValue(), 'What remains to do?')
+    assert.equal(requests.length, 2)
+    assert.deepEqual(requests[0], requests[1])
+  }, async (path, request) => {
+    if (path === sessions) return { json: { items: [current] } }
+    if (path === `${sessions}/${sessionId}`) return { json: { session: current, turns, receipts: [] } }
+    if (path === `${sessions}/${sessionId}/messages`) {
+      const input = request.postDataJSON()
+      requests.push(input)
+      if (requests.length === 1) return pending.result
+      const turn = { id: input.requestId, createdAt: stamp, text: input.text, reply: { origin: 'FeatureFacts', guidance: 'Fixture response' } }
+      turns = [turn]
+      return { json: turn }
+    }
+  })
+})

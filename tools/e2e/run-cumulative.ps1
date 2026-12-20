@@ -135,7 +135,7 @@ try {
     $env:PRISM_E2E_PROJECT_ID = $seed
     $env:PRISM_E2E_MANAGER_PASSWORD = $manager
     $env:PRISM_E2E_DEVELOPER_PASSWORD = $developer
-    $tests = @('tools/e2e/core-features.test.mjs', 'tools/e2e/team-auth.test.mjs', 'tools/e2e/team-v3.test.mjs')
+    $tests = @('tools/e2e/core-features.test.mjs', 'tools/e2e/team-auth.test.mjs', 'tools/e2e/team-v3.test.mjs', 'tools/e2e/desktop-responsiveness.test.mjs')
     if (!$RegressionOnly) { $tests += 'tools/e2e/cumulative-delivery.test.mjs' }
     node --test --test-concurrency=1 @tests
     Checked

@@ -2,6 +2,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { registryParams, type Feature, type RegistryFilter, type RegistryPage } from './featureRegistry'
 
+export class FeatureAccessError extends Error {}
+
 /** Shares the registry prefix across reads and lifecycle mutations. */
 export const featureRegistryKey = (projectId: string) => ['project', projectId, 'features'] as const
 
@@ -15,7 +17,7 @@ export const featureRecordKey = (projectId: string, featureId: string) => [...fe
 /** Distinguishes a missing feature or invalid filter from an unavailable registry. */
 async function requestFeature<T>(path: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(path, { cache: 'no-store', signal })
-  if (response.status === 404) throw new Error('Feature unavailable.')
+  if ([401, 403, 404].includes(response.status)) throw new FeatureAccessError('Feature data is not available to this session.')
   if (response.status === 400) throw new Error('Enter a search term of at most 120 characters.')
   if (!response.ok) throw new Error('Local feature data is unavailable.')
   return response.json()

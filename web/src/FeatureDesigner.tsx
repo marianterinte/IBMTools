@@ -68,6 +68,9 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
   const api = `/api/v1${base}`
   const location = useLocation()
   const back = new URLSearchParams(typeof location.state?.featureListSearch === 'string' ? location.state.featureListSearch : '')
+  const sourceRequest = typeof location.state?.featureRequest === 'string' ? location.state.featureRequest : ''
+  const initialRequest = sourceRequest.slice(0, 2000)
+  const fromNewFeature = location.state?.fromNewFeature === true
   const navigate = useNavigate()
   const cache = useQueryClient()
   const providers = useDesignProviders(projectId)
@@ -79,9 +82,9 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
   const [mode, setMode] = useState<DesignMode>(recovered || revision ? 'penpot-ai' : 'none')
   const [provider, setProvider] = useState<DesignProvider>()
   const [attachment, setAttachment] = useState('paste')
-  const [idea, setIdea] = useState('')
+  const [idea, setIdea] = useState(initialRequest)
   const [title, setTitle] = useState(recovered?.visual.brief.title ?? revision?.brief.title ?? '')
-  const [description, setDescription] = useState(recovered?.visual.brief.description ?? revision?.brief.description ?? '')
+  const [description, setDescription] = useState(recovered?.visual.brief.description ?? revision?.brief.description ?? initialRequest)
   const [criteria, setCriteria] = useState((recovered?.visual.brief.criteria ?? revision?.brief.criteria)?.join('\n') ?? '')
   const [publish, setPublish] = useState(false)
   const [lockedUrl, setLockedUrl] = useState(recovered?.url ?? '')
@@ -92,6 +95,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
   const [created, setCreated] = useState(recovered?.created)
   const [canvasSaveId, setCanvasSaveId] = useState(recovered?.saveId)
   const [confirmExit, setConfirmExit] = useState(false)
+  const [suggestion, setSuggestion] = useState<Specification>()
   const attempt = useRef<{ content: string; requestId: string }>(undefined)
   const active = providers.find(item => item.id === provider) ?? connected[0] ?? providers[0]
   const saved = useQuery({ queryKey: ['project', projectId, 'source-selections'], enabled: mode === 'existing', retry: false,
@@ -105,12 +109,10 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
     mutationFn: (input: { idea: string } | { brief: Specification }) => featureDeliveryRequest<{ specification?: Specification; layout?: PenpotLayout }>(
       `${api}/feature-briefs/generate`, deliveryPost('idea' in input ? { allowIbm: true, visual: false, idea: input.idea, usageGroup }
         : { allowIbm: true, visual: true, ...input.brief, usageGroup })),
+    onMutate: () => setSuggestion(undefined),
     onSuccess: (result, input) => {
       if (result.specification) {
-        setTitle(result.specification.title)
-        setDescription(result.specification.description)
-        setCriteria(result.specification.criteria.join('\n'))
-        if (!dispatched) setVisual(undefined)
+        setSuggestion(result.specification)
       } else if (result.layout && 'brief' in input) {
         setVisual({ brief: input.brief, layout: result.layout, requestId: crypto.randomUUID(), usageGroup })
         setCreated(undefined)
@@ -147,20 +149,24 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
   const brief = { title: title.trim(), description: description.trim(), criteria: criteria.split(/\r?\n/).map(line => line.trim()).filter(Boolean) }
   const readyBrief = Boolean(brief.title && brief.description && brief.criteria.length <= 4 && brief.criteria.every(line => line.length <= 140))
   const currentVisual = visual && JSON.stringify(visual.brief) === JSON.stringify(brief) ? visual : undefined
-  const busy = save.isPending || generation.isPending || createDesign.isPending
+  const writing = save.isPending || createDesign.isPending
+  const busy = writing || generation.isPending
   const destination = dispatched ? lockedUrl : target.data?.status === 'Ready' && !target.isError ? target.data.url : undefined
   const destinationLabel = dispatched ? lockedLabel : target.data?.fileName && target.data.pageName ? `${target.data.fileName} / ${target.data.pageName}` : undefined
   const manifestUrl = 'http://localhost:4400/manifest.json'
   const showSave = mode !== 'penpot-ai' || Boolean(currentVisual && (created || !dispatched && !revision))
   const saveLabel = mode !== 'penpot-ai' ? 'Save feature' : created ? 'Retry saving feature' : 'Save feature and preview in Prism'
-  const exit = revision ? `${page}/${revision.featureId}?tab=design` : { pathname: page, search: back.toString() }
+  const exit = revision ? `${page}/${revision.featureId}?tab=design` : { pathname: fromNewFeature ? `${page}/new` : page, search: fromNewFeature ? '' : back.toString() }
+  function leave() {
+    void navigate(exit, { state: fromNewFeature ? { featureListSearch: back.toString(), featureRequest: sourceRequest } : undefined })
+  }
 
   /** Closing a generated preview is explicit; an in-flight or recoverable canvas write is kept intact. */
   function closeDesigner() {
     if (busy) return
-    if (!dispatched && (visual || (!revision && (idea || title || description || criteria))
+    if (!dispatched && (visual || (!revision && (idea !== initialRequest || title || description !== initialRequest || criteria))
       || (revision && JSON.stringify(revision.brief) !== JSON.stringify(brief)))) setConfirmExit(true)
-    else void navigate(exit)
+    else leave()
   }
 
   useEffect(() => {
@@ -211,7 +217,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
   return <>
     <PageIntro eyebrow="Project / Features" title={revision ? 'Recreate design' : 'Design feature'} description={revision
       ? 'Edit the specification and review a new frame. The previous frame stays in Penpot.' : 'Shape an idea, attach a design, and save it for implementation later.'}
-      action={<button type="button" className="button button-secondary" disabled={busy} onClick={closeDesigner}><Icon name="back" /> {revision ? 'Back to design' : 'Back to features'}</button>} />
+      action={<button type="button" className="button button-secondary" disabled={busy} onClick={closeDesigner}><Icon name="back" /> {revision ? 'Back to design' : fromNewFeature ? 'Back to request' : 'Back to features'}</button>} />
     <WorkspaceColumns context={<>
       <ContextCard title="Brainstorm" icon="chat"><ul className="compact-list"><li>Who needs this, and what gets in their way today?</li><li>What should change for them? What is out of scope?</li><li>Which outcomes would show that it works?</li></ul></ContextCard>
       <ContextCard title="What gets saved" icon="database"><p>The reviewed specification and any design link stay in this Prism project. GitHub publication and code implementation each have their own approval.</p></ContextCard>
@@ -219,14 +225,26 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
       <form className="feature-designer" onSubmit={submit}>
         <section className="panel" aria-labelledby="design-brief-heading">
           <div className="panel-heading"><span className="icon-tile"><Icon name="file" /></span><div><h2 id="design-brief-heading">Feature brief</h2><p>Describe the problem, the desired behavior, and how to recognize success.</p></div></div>
-          <fieldset className="feature-design-fields" disabled={busy || (mode === 'penpot-ai' && dispatched)}>
+          {sourceRequest.length > initialRequest.length ? <p className="notice">This brief starts with the first 2,000 characters of your request. The full text is still available under Back to request.</p> : null}
+          <fieldset className="feature-design-fields" disabled={writing || (mode === 'penpot-ai' && dispatched)}>
             <div className="form-field"><label htmlFor="design-feature-idea">Your idea</label>
               <textarea id="design-feature-idea" rows={4} maxLength={2000} value={idea} onChange={event => setIdea(event.target.value)}
                 placeholder="What should change, and what should stay the same?" />
               <small>Generate specification sends this idea to the configured IBM model. You can also write the specification yourself.</small>
-               <button type="button" className="button button-generate-spec" disabled={!idea.trim()} onClick={() => generation.mutate({ idea: idea.trim() })}>
+                <button type="button" className="button button-generate-spec" disabled={busy || !idea.trim()} onClick={() => generation.mutate({ idea: idea.trim() })}>
                  {generation.isPending && generation.variables && 'idea' in generation.variables ? 'Generating specification…' : 'Generate specification with AI'}</button></div>
-            {generation.error && generation.variables && 'idea' in generation.variables ? <p className="notice error" role="alert">{generation.error.message}</p> : null}
+             {generation.error && generation.variables && 'idea' in generation.variables ? <p className="notice error" role="alert">{generation.error.message}</p> : null}
+             {suggestion ? <section className="notice" aria-label="Suggested specification">
+               <p role="status">Specification ready to review. Your edits have not changed.{generation.variables && 'idea' in generation.variables && generation.variables.idea !== idea.trim() ? ' This suggestion uses your earlier idea.' : ''}</p>
+               <strong>{suggestion.title}</strong><p className="record-text">{suggestion.description}</p>
+               {suggestion.criteria.length ? <ul className="compact-list">{suggestion.criteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul> : null}
+               <button className="button button-secondary" type="button" onClick={() => {
+                 setTitle(suggestion.title)
+                 setDescription(suggestion.description)
+                 setCriteria(suggestion.criteria.join('\n'))
+                 setSuggestion(undefined)
+               }}>Use suggested specification</button>
+             </section> : null}
             <div className="form-field"><label htmlFor="design-feature-title">Feature name</label>
               <input id="design-feature-title" name="title" required maxLength={120} value={title} onChange={event => setTitle(event.target.value)} placeholder="e.g. Save dishes to a favorites list" /></div>
             <div className="form-field"><label htmlFor="design-feature-description">Specification</label>
@@ -348,6 +366,6 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
     </WorkspaceColumns>
     {confirmExit ? <CreateDialog title="Close without saving?" description="Any unsaved changes on this page will be discarded."
       submitLabel="Close without saving" cancelLabel="Keep editing" pendingLabel="Closing…" pending={false} error={null} submitIcon={false}
-      onDismiss={() => setConfirmExit(false)} onSubmit={event => { event.preventDefault(); void navigate(exit) }}>{null}</CreateDialog> : null}
+       onDismiss={() => setConfirmExit(false)} onSubmit={event => { event.preventDefault(); leave() }}>{null}</CreateDialog> : null}
   </>
 }

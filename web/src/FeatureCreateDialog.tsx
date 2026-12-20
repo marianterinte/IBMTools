@@ -1,7 +1,7 @@
 // Spec: 03_UI_UX_SPEC and 09_CHAT_AND_ACTIONS. One reviewed local create flow for manual and chat requests.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useId } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { CreateDialog } from './WorkspaceUi'
 import { saveBoardLink } from './boardLinkApi'
 import { type FeatureKind } from './featureRegistry'
@@ -15,6 +15,7 @@ export function FeatureCreateDialog({ projectId, draft, boardProof, description,
 }) {
   const id = useId()
   const navigate = useNavigate()
+  const { state } = useLocation()
   const cache = useQueryClient()
   const page = `/projects/${projectId}/features`
   const create = useMutation({
@@ -29,11 +30,11 @@ export function FeatureCreateDialog({ projectId, draft, boardProof, description,
       if (!response.ok) throw new Error('The save could not be confirmed. Check Feature Explorer before retrying.')
       return response.json()
     },
-    onSuccess: async (feature) => {
-      await cache.invalidateQueries({ queryKey: ['project', projectId, 'features'] })
+    onSuccess: (feature) => {
+      void cache.invalidateQueries({ queryKey: ['project', projectId, 'features'] })
       onDismiss()
       onCompleted?.()
-      void navigate(`${page}/${feature.id}`)
+      void navigate(`${page}/${feature.id}`, { state: { featureListSearch: state?.featureListSearch, savedLocalRecord: true } })
     },
   })
 

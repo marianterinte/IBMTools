@@ -15,8 +15,8 @@ async function read<T>(url: string, signal: AbortSignal): Promise<T> {
 }
 
 /** Approves an association to a named existing feature without changing its fields. */
-export function LinkExistingFeatureDialog({ projectId, proof, title, onDismiss }: {
-  projectId: string; proof: string; title: string; onDismiss: () => void
+export function LinkExistingFeatureDialog({ projectId, proof, title, blocked, onDismiss }: {
+  projectId: string; proof: string; title: string; blocked?: boolean; onDismiss: () => void
 }) {
   const id = useId()
   const cache = useQueryClient()
@@ -41,8 +41,9 @@ export function LinkExistingFeatureDialog({ projectId, proof, title, onDismiss }
   }
 
   return <CreateDialog title="Link to feature" description="Review the card and choose its local feature. This does not edit the feature or the tracker."
-    submitLabel="Save local link" pendingLabel="Saving link…" pending={save.isPending} error={save.error ?? features.error} onSubmit={submit} onDismiss={onDismiss}>
+    submitLabel="Save local link" pendingLabel="Saving link…" pending={save.isPending} submitDisabled={blocked} error={save.error ?? features.error} onSubmit={submit} onDismiss={onDismiss}>
     <p className="record-text">Card: {title}</p>
+    {blocked ? <p className="notice" role="status">Refresh the board before saving this link.</p> : null}
     {features.isPending ? <p role="status">Loading local features…</p> : null}
     {after || features.data?.nextCursor ? <div className="button-row">
       {after ? <button type="button" className="button button-secondary" disabled={save.isPending} onClick={() => setAfter(null)}>First page</button> : null}

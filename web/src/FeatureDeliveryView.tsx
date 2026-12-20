@@ -87,12 +87,12 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
   const implementing = implementationStages.includes(delivery.state)
   const publishing = publicationStages.includes(delivery.state)
   const active = implementing || publishing || publish.isPending
-  const publishTitle = publishing ? deliveryStatusLabels[delivery.state] : 'Waiting to publish'
+  const publishTitle = publishing ? deliveryStatusLabels[delivery.state] : 'Submitting approval'
   const boardOnly = delivery.state === 'BoardUpdating' || confirmBoard || (publish.isPending && publish.variables?.mode === 'board')
   const pendingSteps = boardOnly ? ['Verify linked PR', 'Sync board'] : publicationSteps
   const pendingStep = boardOnly ? (delivery.state === 'BoardUpdating' ? 1 : 0) : Math.max(0, publicationStages.indexOf(delivery.state))
   const publishDetail = publishing ? 'Prism is verifying each GitHub step. You can return to this feature later.'
-    : 'Prism is waiting for the runner or verifying the reviewed commit. Leave this dialog open to see the result.'
+    : 'Prism is verifying the reviewed target. The external changes are not yet confirmed.'
   const codeChanged = codeReview != null && (!tested || tested.repository !== codeReview.repository || tested.base !== codeReview.base
     || tested.head !== codeReview.head || tested.diff !== codeReview.diff)
   const canPublish = Boolean(ready && !pull)
@@ -117,12 +117,17 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
     {publication ? <p className={['PublishPartial', 'PublishUnknown'].includes(delivery.state) ? 'notice' : undefined}>{publication.message}</p> : null}
     {canManage && account?.account.canManageWorkstation && tested && !integration && (previewLocal || pull) ? <FeatureBranchPreview projectId={projectId}
       featureId={featureId} number={pull?.number} branch={evidence?.run.branch} head={tested.head} canStart={!active && (previewLocal || previewPull)} /> : null}
-    {canManage && canPublish && tested ? <div className="delivery-next">
+     {canManage && ['PublishUnknown', 'PublishPartial'].includes(delivery.state) && !active ? <div className="delivery-next">
+       <div><h3>Verify the publication outcome</h3><p>Some changes may already exist in GitHub. Check the original branch, issue and pull request before repeating a write.</p></div>
+       <button type="button" className="button button-primary" disabled={reconcile.isPending} onClick={() => reconcile.mutate()}>{reconcile.isPending ? 'Checking GitHub…' : 'Verify publication'}</button>
+       {canPublish && tested && reconcile.isSuccess && reconcile.data.updatedAt === delivery.updatedAt ?
+         <button type="button" className="button button-secondary" onClick={() => { publish.reset(); setCodeReview({ ...tested, mode: 'publish' }) }}>Review and retry publishing</button> : null}
+     </div> : canManage && canPublish && tested ? <div className="delivery-next">
       <span className="icon-tile"><Icon name="code" /></span><div><span className="eyebrow">Next step</span><h3>Review the tested changes</h3>
       <p>Try the local preview, then review the diff and checks before opening the pull request.</p></div>
       <button type="button" className="button button-primary" aria-haspopup="dialog" disabled={active || review.isPending || merge.isPending}
         onClick={() => { publish.reset(); setCodeReview({ ...tested, mode: 'publish' }) }}>
-        {delivery.state === 'ReadyToPublish' ? 'Review changes and publish' : 'Review and retry publishing'} <Icon name="arrow" />
+         Review changes and publish <Icon name="arrow" />
       </button>
     </div> : canManage && target && !merged ? <div className="delivery-next">
       <span className="icon-tile"><Icon name="branch" /></span><div><span className="eyebrow">Next step</span><h3>Merge the pull request</h3>
@@ -136,8 +141,6 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
     {evidence?.run.output ? <details><summary>Build and test output</summary><pre className="delivery-diff" tabIndex={0}>{evidence.run.output}</pre></details> : null}
     {evidence?.diff && !tested ? <details><summary>Recorded diff</summary><pre className="delivery-diff" tabIndex={0}>{evidence.diff}</pre></details> : null}
      <div className="button-row form-divider">
-       {canManage && ['PublishUnknown', 'PublishPartial'].includes(delivery.state) && !active
-         ? <button type="button" className="button button-secondary" disabled={reconcile.isPending} onClick={() => reconcile.mutate()}>{reconcile.isPending ? 'Checking GitHub…' : 'Verify publication'}</button> : null}
        {tested && (!canManage || !canPublish) ? <button type="button" className="button button-secondary" aria-haspopup="dialog"
         onClick={() => setCodeReview({ ...tested, mode: 'inspect' })}><Icon name="code" /> View tested diff</button> : null}
        {canManage && (delivery.state === 'Interrupted' || (canRetry && !canFix)) ? <button type="button" className="button button-primary" disabled={resume.isPending}

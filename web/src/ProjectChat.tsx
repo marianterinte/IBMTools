@@ -137,7 +137,7 @@ function Conversation({ projectId, fullPage = false, focusFeatureId, monitoringP
     queryFn: ({ signal }) => chatRequest<{ name: string; key: string }>(`/api/v1/projects/${projectId}/features/${focusFeatureId}`, { signal }) })
   const [sending, setSending] = useState(false)
   const [consent, setConsent] = useState<{ sessionId: string; modelId: string }>()
-  const enabled = list.isSuccess && !!ibmModel && consent?.modelId === ibmModel && consent.sessionId === active?.id
+  const enabled = Boolean(list.data) && !!ibmModel && consent?.modelId === ibmModel && consent.sessionId === active?.id
   // Do not restore consent automatically after changing sessions or losing the approved model.
   if (consent && !enabled) setConsent(undefined)
   const checkingAi = settings.isFetching || settings.isPending
@@ -201,7 +201,7 @@ function Conversation({ projectId, fullPage = false, focusFeatureId, monitoringP
     {list.isPending ? <p role="status">Loading saved sessions…</p> : null}
     {list.error || change.error ? <p className="notice error" role="alert">{(change.error ?? list.error)?.message}</p> : null}
     {list.isSuccess && !active ? <p>Start a new session to use project chat.</p> : null}
-    {active && list.isSuccess ? <SessionTranscript key={active.id} path={`${api}/${active.id}`} projectId={projectId} queryKey={[...key, active.id]} focusFeatureId={focusFeatureId}
+     {active ? <SessionTranscript key={active.id} path={`${api}/${active.id}`} projectId={projectId} queryKey={[...key, active.id]} focusFeatureId={focusFeatureId}
        listKey={key} onSending={setSending} ibmModel={ibmModel} enabled={enabled} checkingAi={checkingAi} changingSession={change.isPending} monitoringPrompt={monitoringPrompt}
       onConsentChange={(value) => setConsent(value && ibmModel ? { sessionId: active.id, modelId: ibmModel } : undefined)} /> : null}
   </section>
@@ -238,6 +238,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     }),
   })
   const requestId = useRef<{ signature: string; id: string }>(null)
+  const sending = useRef(false)
   const log = useRef<HTMLDivElement>(null)
   const messages = useRef<HTMLDivElement>(null)
   const followLatest = useRef(true)
@@ -245,7 +246,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
   const history = useQuery({ queryKey, queryFn: ({ signal }) => chatRequest<History>(path, { signal }), retry: false, gcTime: 0 })
   const turns = history.data?.turns
   const send = useMutation({
-    mutationFn: ({ message }: { message: SendMessage; draft: string }) => chatRequest<Turn>(`${path}/messages`, {
+    mutationFn: (message: SendMessage) => chatRequest<Turn>(`${path}/messages`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(message),
     }),
     onSuccess: async (turn) => {
@@ -257,10 +258,9 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
       void cache.invalidateQueries({ queryKey, exact: true })
       void cache.invalidateQueries({ queryKey: listKey, exact: true })
     },
-    onError: (_error, input) => setText(input.draft),
-    onSettled: () => onSending(false),
+    onSettled: () => { sending.current = false; onSending(false) },
   })
-  const outgoing = send.variables?.message
+  const outgoing = send.variables
   const pending = send.isPending && !turns?.some(turn => turn.id === outgoing?.requestId) ? outgoing : undefined
   useLayoutEffect(() => {
     if (log.current && followLatest.current) log.current.scrollTop = log.current.scrollHeight
@@ -274,8 +274,9 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     observer.observe(messages.current)
     return () => observer.disconnect()
   }, [])
-  const canCompose = history.isSuccess && !changingSession && !send.isPending && (turns?.length ?? 0) < 50
-  const canSubmit = canCompose && !evidenceCheck.isPending && (!enabled || (!checkingAi && !!ibmModel))
+  const canCompose = Boolean(history.data) && !changingSession && (turns?.length ?? 0) < 50
+  const canSendRequest = canCompose && !send.isPending && !evidenceCheck.isPending
+  const canSubmit = canSendRequest && (!enabled || (!checkingAi && !!ibmModel))
   const canSend = canSubmit && !!text.trim()
 
   function jumpToLatest() {
@@ -287,9 +288,17 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     }
   }
 
+  function sendMessage(message: SendMessage) {
+    if (sending.current) return
+    sending.current = true
+    onSending(true)
+    send.mutate(message)
+  }
+
   /** Sends an informational message; the server resolves any approved sources from this project. */
   function submit(monitoringIntent = false) {
-    if (monitoringIntent ? !canCompose || !monitoring.data?.configured : !canSubmit) return
+    if (sending.current) return
+    if (monitoringIntent ? !canSendRequest || !monitoring.data?.configured : !canSubmit) return
     const draft = text
     const message = draft.trim() || (monitoringIntent ? 'Ce erori recente apar în Grafana pentru DishRating?' : '')
     if (!message) return
@@ -302,10 +311,9 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     followLatest.current = true
     setShowLatest(false)
     setText('')
-    onSending(true)
     evidenceCheck.reset()
-    send.mutate({ draft, message: { intent, text: message, requestId: requestId.current.id,
-       ...(useModel ? { allowIbm: true, expectedModel: ibmModel } : {}), verifySources: sourceCheck, focusFeatureId: focus } })
+    sendMessage({ intent, text: message, requestId: requestId.current.id,
+       ...(useModel ? { allowIbm: true, expectedModel: ibmModel } : {}), verifySources: sourceCheck, focusFeatureId: focus })
   }
 
   return <>
@@ -328,7 +336,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
          {turn.reply.evidence?.length ? <details className="chat-source-details" open={turn.reply.origin === 'FeatureFacts' || turn.reply.origin === 'MonitoringErrors' || undefined}><summary>Dovezi și limite · {turn.reply.evidence.length}</summary>
           <EvidenceList sources={turn.reply.evidence} />
         </details> : null}
-         {turn.reply.origin === 'WizardHandoff' ? <Link className="text-link" to={`/projects/${projectId}/features/new`}>Open New feature</Link> : null}
+         {turn.reply.origin === 'WizardHandoff' ? <Link className="text-link" to={`/projects/${projectId}/features/new`} state={{ featureRequest: turn.text }}>Open New feature</Link> : null}
         {turn.reply.sources?.length ? <details className="chat-source-details"><summary>Sources used · {turn.reply.sources.length}</summary>
           <ul aria-label="Provider context shared with IBM">{turn.reply.sources.map(source => <li key={source.url ?? source.label}>
             {source.url ? <a href={source.url} target="_blank" rel="noreferrer">{source.label}</a> : source.label}
@@ -350,7 +358,14 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
       </article>)}
       {pending ? <article className="chat-turn" key={pending.requestId}>
         <ChatUserMessage text={pending.text} />
-         <ChatWaiting drafting={false} />
+          <ChatWaiting intent={pending.intent} verifySources={pending.verifySources} />
+       </article> : null}
+      {send.error && outgoing && !turns?.some(turn => turn.id === outgoing.requestId) ? <article className="chat-turn" key={outgoing.requestId}>
+        <ChatUserMessage text={outgoing.text} />
+        <ChatAssistantMessage label="Prism"><p role="alert">{send.error.message}</p>
+          <button className="button button-secondary" type="button" disabled={!canSendRequest || outgoing.intent === 'ai-chat' && (!enabled || ibmModel !== outgoing.expectedModel)}
+            onClick={() => sendMessage(outgoing)}>Retry this message</button>
+        </ChatAssistantMessage>
       </article> : null}
     </div></div>
     {showLatest ? <button className="button button-secondary chat-latest" type="button" onClick={jumpToLatest}>↓ Latest messages</button> : null}
@@ -359,11 +374,11 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     <form className="form-divider chat-composer" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); submit() }} aria-label="Send project chat message">
       {ibmModel ? <div className="form-field">
          <ToggleSwitch checked={enabled} disabled={checkingAi || send.isPending || changingSession}
-           describedBy={`${id}-ai-note`} onChange={checked => { onConsentChange(checked); setVerifySources(false); requestId.current = null; send.reset() }}>Folosește IBM AI în această conversație</ToggleSwitch>
+            describedBy={`${id}-ai-note`} onChange={checked => { onConsentChange(checked); setVerifySources(false); requestId.current = null }}>Folosește IBM AI în această conversație</ToggleSwitch>
       <details className="chat-privacy" id={`${id}-ai-note`}><summary>Ce se trimite la IBM?</summary><p>Pentru explicații: mesajul, descrieri, decizii și dovezi de livrare relevante, plus schimburile eligibile din istoric. Sursele live sunt opționale.</p></details>
       </div> : null}
       <div className="form-field"><label htmlFor={`${id}-text`}>Message</label>
-         <textarea id={`${id}-text`} value={text} rows={2} maxLength={2200} required placeholder={pending ? 'Waiting for Prism…' : 'Ask about this project…'}
+          <textarea id={`${id}-text`} value={text} rows={2} maxLength={2200} required placeholder={pending ? 'Draft your next message…' : 'Ask about this project…'}
            disabled={!canCompose} aria-describedby={!enabled ? `${id}-send-note` : undefined}
            onKeyDown={(event) => {
              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
@@ -371,13 +386,13 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
                 submit()
              }
            }}
-          onChange={(event) => { setText(event.target.value); evidenceCheck.reset(); requestId.current = null; send.reset() }} /></div>
+           onChange={(event) => { setText(event.target.value); evidenceCheck.reset() }} /></div>
       <div className="form-field">
-        <ToggleSwitch checked={verifySources} disabled={!canCompose || evidenceCheck.isPending} describedBy={`${id}-verify-note`}
-          onChange={checked => { setVerifySources(checked); requestId.current = null; send.reset() }}>Verifică surse live</ToggleSwitch>
+         <ToggleSwitch checked={verifySources} disabled={!canSendRequest} describedBy={`${id}-verify-note`}
+           onChange={checked => { setVerifySources(checked); requestId.current = null }}>Verifică surse live</ToggleSwitch>
          <p className="secondary" id={`${id}-verify-note`}>Întrebările factuale pot verifica PR-ul și cardul asociat. O analiză IBM cu această opțiune poate primi și fragmente din repo și board.</p>
         <div className="button-row"><button type="button" className="button button-secondary"
-          disabled={!canCompose || !text.trim() || evidenceCheck.isPending} onClick={() => evidenceCheck.mutate(text.trim())}>
+           disabled={!canSendRequest || !text.trim()} onClick={() => evidenceCheck.mutate(text.trim())}>
           {evidenceCheck.isPending ? 'Verific sursele…' : 'Verifică sursele fără IBM'}</button></div>
         {evidenceCheck.error ? <p role="alert" className="notice error">{evidenceCheck.error.message}</p> : null}
         {evidenceCheck.data ? <details open className="chat-source-details"><summary>Surse găsite (nimic trimis la IBM)</summary>
@@ -386,11 +401,10 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
       {!enabled ? <p id={`${id}-send-note`} className="secondary">Prism afișează dovezile feature-ului fără a trimite mesajul la IBM.</p> : null}
       <div className="button-row chat-composer-actions">
          <button type="submit" className="button button-primary" disabled={!canSend}><Icon name="send" /> {send.isPending ? 'Sending…' : enabled ? 'Send' : 'Get feature facts'}</button>
-        {monitoring.data?.configured ? <button type="button" className="button button-secondary" disabled={!canCompose || evidenceCheck.isPending}
+         {monitoring.data?.configured ? <button type="button" className="button button-secondary" disabled={!canSendRequest}
           onClick={() => submit(true)}><Icon name="monitoring" /> Verifică erorile Grafana</button> : null}
         <Link to={`/projects/${projectId}/features/new`} className="text-link">New feature</Link>
       </div>
-      {send.error ? <p role="alert" className="notice error">{send.error.message} Your message is back in the composer.</p> : null}
     </form>
   </>
 }

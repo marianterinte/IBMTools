@@ -65,15 +65,16 @@ function boardColumns(board: Board, layout: Exclude<BoardLayout, 'list'>, status
 const cardKinds: ReadonlyMap<string, string> = new Map([['issue', 'Issue'], ['pullrequest', 'Pull request'], ['draftissue', 'Draft']])
 
 /** Uses the existing Prism link when linked; keeps provider links and actions in every view. */
-function BoardCard({ card, featurePath, actions, showStatus, move, drag }: {
+function BoardCard({ card, featurePath, actions, showStatus, move, drag, moveDisabled }: {
   card: Card; featurePath?: string; actions?: ReactNode; showStatus: boolean; move?: () => void;
+  moveDisabled?: boolean;
   drag?: { active: boolean; start: (event: DragEvent) => void; end: () => void }
 }) {
   return <li className="github-board-card" data-status-tone={workflowGroup(card.status)} data-dragging={drag?.active || undefined}>
     <div className="github-board-card-meta"><span>{cardKinds.get(card.kind.toLowerCase().replace(/_/g, '')) ?? 'Work item'}</span>
       {showStatus ? <span className="github-board-card-status">{card.status || 'No status'}</span> : null}
       {move ? <button className="github-board-move" type="button" aria-label={`Move ${card.title} to another status`}
-        aria-haspopup="dialog" onClick={move} draggable={Boolean(drag)} onDragStart={drag?.start} onDragEnd={drag?.end}
+        aria-haspopup="dialog" disabled={moveDisabled} onClick={move} draggable={Boolean(drag)} onDragStart={drag?.start} onDragEnd={drag?.end}
         title={drag ? 'Drag to move, or click to select a status' : undefined}>
         {drag ? <span className="github-board-grip" aria-hidden="true" /> : null}Move to
       </button> : null}</div>
@@ -111,8 +112,8 @@ export function GitHubBoard({ board, renderCardActions, featurePath, layout = 'g
   function cards(items: Card[], showStatus: boolean) {
     return items.map(card => {
       const choices = statuses.filter(status => status !== card.status)
-      const move = editor && !editor.disabled && !card.detailsUnavailable && choices.length ? () => editor.onChoose(card, choices) : undefined
-      const drag = move && layout !== 'list' ? { active: dragging === card.id, end: endDrag, start: (event: DragEvent) => {
+      const move = editor && !card.detailsUnavailable && choices.length ? () => editor.onChoose(card, choices) : undefined
+      const drag = move && !editor?.disabled && layout !== 'list' ? { active: dragging === card.id, end: endDrag, start: (event: DragEvent) => {
         dragCard.current = card
         setDragging(card.id)
         event.dataTransfer.setData(dragType, card.id)
@@ -120,7 +121,7 @@ export function GitHubBoard({ board, renderCardActions, featurePath, layout = 'g
         const element = event.currentTarget.closest('.github-board-card')
         if (element) event.dataTransfer.setDragImage(element, 18, 14)
       } } : undefined
-      return <BoardCard key={card.id} card={card} featurePath={featurePath} actions={renderCardActions?.(card)} showStatus={showStatus} move={move} drag={drag} />
+      return <BoardCard key={card.id} card={card} featurePath={featurePath} actions={renderCardActions?.(card)} showStatus={showStatus} move={move} drag={drag} moveDisabled={editor?.disabled} />
     })
   }
   return <section className="form-divider github-board" aria-labelledby={heading}>

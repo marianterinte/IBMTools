@@ -39,10 +39,11 @@ export function ChatAssistantMessage({ label, waiting = false, children }: { lab
 }
 
 /** Conveys an actual in-flight request, without claiming streaming or a percentage. */
-export function ChatWaiting({ drafting }: { drafting: boolean }) {
+export function ChatWaiting({ intent, verifySources }: { intent: 'ai-chat' | 'feature-facts' | 'grafana-errors'; verifySources: boolean }) {
   return <ChatAssistantMessage label="Prism" waiting>
     <p className="chat-waiting" role="status">
-      <span>{drafting ? 'Drafting a work item…' : 'Waiting for the AI reply…'}</span>
+      <span>{intent === 'ai-chat' ? verifySources ? 'Checking sources and preparing the IBM reply…' : 'Waiting for the IBM reply…'
+        : intent === 'grafana-errors' ? 'Checking recent Grafana errors…' : verifySources ? 'Checking feature evidence and linked sources…' : 'Reading feature evidence in Prism…'}</span>
       <span className="chat-waiting-dots" aria-hidden="true"><i /><i /><i /></span>
     </p>
   </ChatAssistantMessage>

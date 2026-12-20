@@ -197,8 +197,15 @@ function ConnectedProviders({ to, projectId, figmaProjectId }: { to: string; pro
   </ul>
 }
 
-export function WorkspaceColumns({ children, context }: { children: ReactNode; context: ReactNode }) {
+export function WorkspaceColumns({ children, context, inspector = false }: { children: ReactNode; context: ReactNode; inspector?: boolean }) {
   if (context == null) return <div className="workspace-content">{children}</div>
+  if (inspector) return <div className="workspace-inspectable">
+    <details className="workspace-inspector">
+      <summary>Feature context</summary>
+      <aside className="context-rail" aria-label="Feature context">{context}</aside>
+    </details>
+    <div className="workspace-content">{children}</div>
+  </div>
   return <div className="workspace-columns"><div className="workspace-content">{children}</div><aside className="context-rail" aria-label="Workspace context">{context}</aside></div>
 }
 
@@ -233,8 +240,12 @@ export function CreateDialog({ title, description, submitLabel, cancelLabel = 'C
   useLayoutEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) return
+    const trigger = document.activeElement
     dialog.showModal()
-    return () => dialog.close()
+    return () => {
+      dialog.close()
+      if (trigger instanceof HTMLElement && trigger.isConnected && !dialog.contains(trigger)) trigger.focus({ preventScroll: true })
+    }
   }, [])
 
   return (

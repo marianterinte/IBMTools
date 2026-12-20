@@ -56,7 +56,7 @@ test('Project Brain, two developers, review and scoped activity', { skip: !proje
     await dialog.getByLabel('Name', { exact: true }).fill(title)
     await dialog.getByLabel('Key', { exact: true }).fill(`schedule-${suffix}`)
     await dialog.getByRole('button', { name: 'Save feature', exact: true }).click()
-    await author.getByRole('link', { name: 'Team review', exact: true }).click()
+    await author.getByRole('link', { name: 'Review & evidence', exact: true }).click()
     await author.getByRole('button', { name: 'Add criterion' }).click()
     await author.getByLabel('Criterion 1').fill('The schedule remains readable at 390px')
     await author.getByRole('button', { name: 'Save criteria' }).click()

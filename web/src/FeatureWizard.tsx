@@ -199,8 +199,10 @@ export function FeatureWizard({ projectId, projectName, canManage = true }: { pr
               <h2 id={`${id}-step`} ref={heading} tabIndex={-1}>{reviewing ? 'Review your plan' : briefId ? 'Prepare implementation' : 'What should change?'}</h2>
               <p>{reviewing ? briefId ? 'This plan uses the accepted brief as saved.' : 'Check the expected behavior and edit the criteria before starting.' : 'Describe the outcome and how you’ll know it works.'}</p>
             </div></div>
-            {draft.isPending ? <FeatureActivity title="Preparing your plan" detail={briefId ? 'Prism verifies the current main commit and loads the approved brief.' : 'Prism reads the current main commit and drafts the acceptance criteria.'} /> : null}
-            {execute.isPending ? <FeatureActivity title="Starting implementation" detail="Prism checks the approved base and queues the feature." /> : null}
+             {draft.isPending ? <FeatureActivity title="Preparing your plan" detail={briefId ? 'Prism verifies the current main commit and loads the approved brief.' : 'Prism reads the current main commit and drafts the acceptance criteria.'}
+               waitingHint="Your request is still here. Switch to another browser tab if needed; keep this page open for the plan." /> : null}
+             {execute.isPending ? <FeatureActivity title="Submitting approved plan" detail="Prism is checking the runner and base commit. Implementation is queued only after this is confirmed."
+               waitingHint="Keep this page open until Prism confirms the queue entry. Then you can leave and return to the feature." /> : null}
             {reviewing ? <>
               <div className="wizard-field"><label htmlFor={`${id}-title`}>Feature name</label>
                 <input id={`${id}-title`} required maxLength={120} value={reviewing.proposal.title} disabled={pending} readOnly={!!briefId} onChange={event => setProposal({ ...reviewing.proposal, title: event.target.value })} />
@@ -313,13 +315,15 @@ export function FeatureWizard({ projectId, projectName, canManage = true }: { pr
         </div>
         <footer className="delivery-actionbar">
           <div className="wizard-width wizard-bar-content">
-            <div className="delivery-action-note"><strong>{!canManage ? 'Save the proposal in Prism' : reviewing ? 'Starts implementation and checks' : 'Next: review the plan'}</strong>
-               <small>{!canManage ? 'After saving, use Team review to add criteria and attach an existing PR.' : reviewing ? 'Prism sends the approved plan and bounded code context to IBM. Nothing is written to GitHub.' : briefId ? 'The existing feature is reused.' : 'No implementation starts at this step.'}</small></div>
+             <div className="delivery-action-note"><strong>{reviewing ? 'Starts implementation and checks' : briefId ? 'Next: review the plan' : 'Save the feature in Prism'}</strong>
+                <small>{reviewing ? 'Prism sends the approved plan and bounded code context to IBM. Nothing is written to GitHub.' : briefId ? 'The existing feature is reused.' : 'Save without external services. You can add a design, plan implementation or attach a pull request later.'}</small></div>
             <div className="wizard-bar-actions">
-               {reviewing ? <button className="button button-secondary" type="button" disabled={pending} onClick={backToDescription}><Icon name="back" /> {briefId ? 'Back to brief' : 'Back to request'}</button> : null}
-                {!briefId ? <button className="button button-secondary" type="button" disabled={pending} onClick={() => setLocal(true)}>Save local record</button> : null}
-               {canManage ? <button className="button button-primary" type="submit" aria-describedby={reviewing || briefId ? undefined : `${id}-sharing`} disabled={!canSubmit}>
-                {reviewing ? execute.isPending ? 'Starting…' : 'Start implementation' : draft.isPending ? 'Preparing plan…' : 'Review plan'}
+                {reviewing ? <button className="button button-secondary" type="button" disabled={pending} onClick={backToDescription}><Icon name="back" /> {briefId ? 'Back to brief' : 'Back to request'}</button> : null}
+                  {!briefId ? <button className={`button ${reviewing ? 'button-secondary' : 'button-primary'}`} type="button" disabled={pending} onClick={() => setLocal(true)}>Save local record</button> : null}
+                 {canManage && !briefId && !reviewing && !pending ? <Link className="text-link" to={`${home}/design`}
+                   state={{ featureListSearch: listSearch, featureRequest: request, fromNewFeature: true }}>Add a design before saving</Link> : null}
+               {canManage && (enabled || reviewing) ? <button className={`button ${briefId || reviewing ? 'button-primary' : 'button-secondary'}`} type="submit" aria-describedby={reviewing || briefId ? undefined : `${id}-sharing`} disabled={!canSubmit}>
+                 {reviewing ? execute.isPending ? 'Submitting…' : 'Start implementation' : draft.isPending ? 'Preparing plan…' : 'Review plan'}
                 <Icon name={reviewing ? 'play' : 'arrow'} />
                </button> : null}
             </div>

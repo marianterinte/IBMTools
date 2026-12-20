@@ -2,7 +2,7 @@
 
 **Recomandare:** Prism să se deschidă pe lucrul echipei, nu pe instrumentele din spate. Punctul de intrare este **New feature**: scrii ce trebuie să se schimbe, vezi dacă există deja, salvezi și alegi cum continui. În feature, **Review & evidence** răspunde la întrebarea „Ce ne mai lipsește ca să livrăm?”.
 
-**Stadiu: propunere, nu interfață implementată.** Propunerea păstrează direcția [V3 de produs](../README.md) și descrie inclusiv schimbări de navigație și flux care merită testate înainte de a fi aplicate peste tot.
+**Stadiu: primul increment de interacțiune desktop este implementat.** [Starea implementării](#ce-este-implementat) separă schimbările livrate de restul propunerii.
 
 | Obiectiv | Ce trebuie să poată face utilizatorul |
 |---|---|
@@ -25,3 +25,10 @@
 Feedback și rezultate consemnate în sesiunile **UI enhancements**, **e2e tests** și **Prism față de alte IDE-uri**, cu verificare în codul React și în documentația V2/V3. Referința auditului static: `DEV` la `502232b`, inclusiv fișierele frontend aflate în lucru la momentul analizei. Browserul a confirmat că instanța locală cere autentificare; ecranele autentificate nu au fost reverificate live în această analiză. Rezultatele E2E citate sunt anterioare; scenariile din plan sunt propuneri de validare.
 
 **Extinderea din 20 decembrie 2026:** analiza de responsiveness urmărește reacția UI-ului la acțiuni, întârzieri, refresh și întreruperi, precum și ierarhia în ferestre de desktop. [Trei comportamente](05-audit-responsiveness.md#ce-am-reprodus-în-chrome) au fost reproduse în Chrome pe buildul servit local, cu răspunsuri API simulate și fără accesarea datelor reale. Testarea pe mobil nu intră în criteriile acestei propuneri.
+
+## Ce este implementat
+
+- **Features** deschide registrul Prism; **Board** este o vedere separată. Fișa rămâne pe **Overview** până când utilizatorul alege alt tab. **Review & evidence** păstrează ruta `?tab=team-review`, iar **Delivery** rămâne disponibil ca flux separat. Inspectorul de context se deschide la cerere.
+- O verificare temporar eșuată a sesiunii sau a bazei păstrează formularul montat și oferă o reîncercare. Expirarea confirmată ascunde conținutul protejat. Boardul păstrează ultima citire la timeout, dar blochează scrierea până la o citire reușită și ascunde datele la acces revocat.
+- **New feature** este intrarea principală și prioritizează salvarea locală. Traseul opțional de design preia cererea din wizard. Rezultatul generării unei specificații se aplică explicit. Ask Prism arată tipul cererii și păstrează textul următor în timp ce așteaptă; retrimiterea mesajului eșuat folosește aceeași identitate. Livrarea neconfirmată oferă întâi o verificare GitHub înaintea unei noi aprobări.
+- [Suita desktop](../../tools/e2e/desktop-responsiveness.test.mjs) folosește un frontend compilat și API simulat. Unificarea completă a editorului cu Design feature, consolidarea tuturor dovezilor și publicarea progresului integrărilor pe resurse rămân propuneri.

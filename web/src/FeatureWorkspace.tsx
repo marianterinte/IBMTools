@@ -26,16 +26,14 @@ export function FeatureWorkspace({ projectId, featureId, canManage, penpotSpaceU
     <Link className="button button-secondary" to={page}><Icon name="back" /> Features</Link>
     <ProjectTrackerSettings key={projectId} projectId={projectId} />
   </>
-  if (view === 'prism' || (tracker.isSuccess && !tracker.data.active))
-    return <FeatureListView key={projectId} projectId={projectId} page={page} canManage={canManage} showBoard={Boolean(tracker.data?.active)} />
+  if (view !== 'board') return <FeatureListView key={projectId} projectId={projectId} page={page} canManage={canManage} />
   const source = tracker.data?.active
   return <>
-    <PageIntro eyebrow="Project / Features" title="Features" description={source ? 'Work and status come from your active tracker. Open a linked feature for its details and decisions in Prism.' : 'See work and status from the active project tracker.'}
+    <PageIntro eyebrow="Project / Features" title="Board" description="See work and status from the active tracker. Open a linked feature for its details and decisions in Prism."
       action={<div className="button-row">
-           <FeatureEntryActions page={page} projectId={projectId} canManage={canManage} />
-         {source?.provider === 'GitHubProjects' ? <Link className="button button-secondary" to={`${page}?view=pulls`}>Open pull requests</Link> : null}
-        {source ? <a className="button button-secondary" href={source.sourceUrl} target="_blank" rel="noreferrer">{source.provider === 'GitHubProjects' ? 'Open GitHub board' : 'Open Azure DevOps'}</a> : null}
-        <Link className="button button-secondary" to={`${page}?view=prism`}>Prism features</Link>
+           <FeatureEntryActions page={page} />
+         <Link className="button button-secondary" to={page}><Icon name="back" /> Features</Link>
+          {source?.provider === 'GitHubProjects' ? <Link className="button button-secondary" to={`${page}?view=pulls`}>Open pull requests</Link> : null}
         {canManage ? <Link className="button button-secondary" to={`${page}?view=tracker`}><Icon name="plug" /> Tracker settings</Link> : null}
       </div>} />
     <ProjectBoard key={projectId} projectId={projectId} canManage={canManage} />
