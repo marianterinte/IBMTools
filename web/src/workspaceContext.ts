@@ -48,6 +48,8 @@ export function rememberProject(id: string, pathname: string, query: string) {
       const value = current.get(key)
       if (value && value.length <= length) safe.set(key, value)
     }
+    const boardView = current.get('boardView')
+    if (boardView === 'list' || boardView === 'github') safe.set('boardView', boardView)
     sessionStorage.setItem(returnKey, pathname + (safe.size ? `?${safe}` : ''))
   } catch { /* Navigation still works without browser storage. */ }
 }

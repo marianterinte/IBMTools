@@ -14,7 +14,7 @@ internal static class DecisionEndpoints
     {
         var routes = api.MapGroup("/projects/{projectId:guid}/features/{featureId:guid}/decisions");
         routes.MapGet("", List).Produces<DecisionList>().Produces(404).ProducesProblem(503);
-        routes.MapPost("", Draft)
+        routes.MapPost("", Draft).AllowProjectMember()
             .Produces<DecisionSummary>(201).ProducesValidationProblem().Produces(404).ProducesProblem(409);
         routes.MapPost("/{versionId:guid}/approve", Approve)
             .Produces<DecisionSummary>().Produces(404).ProducesProblem(409);

@@ -9,6 +9,7 @@ import { IssueDelivery } from './IssueDelivery'
 import type { Delivery } from './featureDeliveryApi'
 import type { Feature } from './featureRegistry'
 import { Badge, Icon } from './WorkspaceUi'
+import { TeamFeatureSummary } from './TeamReview'
 
 /** Presents the saved feature and keeps unresolved publication visible before implementation. */
 export function FeatureOverview({ projectId, item, delivery, canManage, canWork, canCreateIssue, justSaved, openPublicationReview, awaitingReconciliation }: {
@@ -32,6 +33,7 @@ export function FeatureOverview({ projectId, item, delivery, canManage, canWork,
       {isBrief && delivery?.publication?.issueUrl ? <FeatureIssue projectId={projectId} featureId={featureId} /> : null}
       {delivery?.state === 'BriefPending' && !delivery.manualBrief ? <p className="notice">{delivery.publication?.message ?? 'The earlier issue publication was not confirmed.'} Open the wizard to continue with this feature; publication will verify the existing issue separately.</p> : null}
     </section>
+    <TeamFeatureSummary projectId={projectId} featureId={featureId} />
     <FeatureBoardLinks projectId={projectId} featureId={featureId} canManage={canManage} />
     <DecisionMemory projectId={projectId} featureId={featureId} canManage={canManage} />
     <FeatureCollaboration projectId={projectId} featureId={featureId} />

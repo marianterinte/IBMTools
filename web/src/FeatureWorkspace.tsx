@@ -8,6 +8,7 @@ import { ProjectBoard, ProjectTrackerSettings } from './ProjectBoard'
 import { OpenPullRequests } from './OpenPullRequests'
 import { useTrackerSettings } from './projectTrackerApi'
 import { Icon, PageIntro } from './WorkspaceUi'
+import { TeamReviewQueue } from './TeamReview'
 
 /** Opens the project board, tracker settings, local registry, or a feature detail. */
 export function FeatureWorkspace({ projectId, featureId, canManage }: {
@@ -18,6 +19,7 @@ export function FeatureWorkspace({ projectId, featureId, canManage }: {
   const [params] = useSearchParams()
   const view = params.get('view')
   if (featureId) return <FeatureDetail key={`${projectId}:${featureId}`} projectId={projectId} featureId={featureId} page={page} canManage={canManage} prismOnly={tracker.isSuccess && !tracker.data.active} />
+  if (view === 'review') return <TeamReviewQueue projectId={projectId} page={page} />
   if (view === 'pulls') return <OpenPullRequests key={projectId} projectId={projectId} page={page} />
   if (view === 'tracker' && canManage) return <>
     <PageIntro eyebrow="Project / Features" title="Active tracker" description="Choose the source for this project's board." />
@@ -30,7 +32,7 @@ export function FeatureWorkspace({ projectId, featureId, canManage }: {
   return <>
     <PageIntro eyebrow="Project / Features" title="Features" description={source ? 'Work and status come from your active tracker. Open a linked feature for its details and decisions in Prism.' : 'See work and status from the active project tracker.'}
       action={<div className="button-row">
-          {canManage ? <FeatureEntryActions page={page} projectId={projectId} /> : null}
+           <FeatureEntryActions page={page} projectId={projectId} canManage={canManage} />
          {source?.provider === 'GitHubProjects' ? <Link className="button button-secondary" to={`${page}?view=pulls`}>Open pull requests</Link> : null}
         {source ? <a className="button button-secondary" href={source.sourceUrl} target="_blank" rel="noreferrer">{source.provider === 'GitHubProjects' ? 'Open GitHub board' : 'Open Azure DevOps'}</a> : null}
         <Link className="button button-secondary" to={`${page}?view=prism`}>Prism features</Link>

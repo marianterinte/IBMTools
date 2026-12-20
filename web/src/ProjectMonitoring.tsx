@@ -6,20 +6,22 @@ import { Badge, PageIntro } from './WorkspaceUi'
 import { useWorkspaceSession } from './workspaceSessionContext'
 import { useMonitoringProfile } from './monitoringApi'
 import { DevelopmentCosts } from './DevelopmentCosts'
+import { TeamActivity } from './TeamActivity'
 
 type ErrorRead = { status: string; query: string; exploreUrl?: string; errors: { id: string; timestamp: string }[] }
 
 export function ProjectMonitoring({ projectId, canManage }: { projectId: string; canManage: boolean }) {
   const [params, setParams] = useSearchParams()
-  const costs = params.get('tab') === 'development-costs'
+  const tab = params.get('tab') === 'development-costs' ? 'development-costs' : params.get('tab') === 'team-activity' ? 'team-activity' : 'logs'
   return <>
-    <PageIntro eyebrow="Project / Observability" title="Monitoring" description="Inspect runtime logs and track the model usage for this project." />
+    <PageIntro eyebrow="Project / Observability" title="Monitoring" description="Inspect runtime logs, model usage and recorded team contributions." />
     <nav className="explorer-views" aria-label="Monitoring views">
-      <Link className={`button ${costs ? 'button-secondary' : 'button-primary'}`} aria-current={costs ? undefined : 'page'} to="?tab=logs">Logs</Link>
-      <Link className={`button ${costs ? 'button-primary' : 'button-secondary'}`} aria-current={costs ? 'page' : undefined} to="?tab=development-costs">Development Costs</Link>
+      {[['logs', 'Logs'], ['development-costs', 'Development Costs'], ['team-activity', 'Team Activity']].map(([id, label]) =>
+        <Link key={id} className={`button ${tab === id ? 'button-primary' : 'button-secondary'}`} aria-current={tab === id ? 'page' : undefined} to={`?tab=${id}`}>{label}</Link>)}
     </nav>
-    {costs ? <DevelopmentCosts projectId={projectId} canManage={canManage} days={Number(params.get('days')) || 30}
-      onDaysChange={days => setParams({ tab: 'development-costs', days: String(days) })} /> : <MonitoringLogs projectId={projectId} />}
+    {tab === 'development-costs' ? <DevelopmentCosts projectId={projectId} canManage={canManage} days={Number(params.get('days')) || 30}
+      onDaysChange={days => setParams({ tab: 'development-costs', days: String(days) })} /> : tab === 'team-activity'
+      ? <TeamActivity projectId={projectId} canManage={canManage} /> : <MonitoringLogs projectId={projectId} />}
   </>
 }
 

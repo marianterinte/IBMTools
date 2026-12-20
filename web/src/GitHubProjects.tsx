@@ -1,14 +1,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useId, useState, type FormEvent, type ReactNode } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { githubApi, githubRequest as request, githubStatusKey as statusKey, type GitHubStatus, type useGitHubStatus } from './githubProjectsApi'
 import { ProviderSourceLinks } from './ProviderConnections'
-import { Badge, Icon, type ProjectOption } from './WorkspaceUi'
+import { Icon, type ProjectOption } from './WorkspaceUi'
 import { credentialInputType } from './credentialInput'
+import { GitHubBoard, type Board } from './GitHubBoardView'
 
 const callbackUrl = 'https://localhost:5081/oauth/mcp/github'
-type Card = { id: string; title: string; status: string | null; kind: string; url: string | null; detailsUnavailable: boolean; linkProof?: string | null; linkedFeatureId?: string | null }
-type Board = { title: string; url: string; statuses: string[]; items: Card[]; truncated: boolean }
 type BoardRead = { status: string; board: Board | null; phase?: string | null }
 
 const messages: Record<string, string> = {
@@ -24,7 +23,6 @@ const messages: Record<string, string> = {
   ReadFailed: 'IBM DEV PRISM-AI encountered an unexpected error while reading the board.',
   Unavailable: 'The connection to GitHub MCP failed. Try again later.',
 }
-
 const phases: Record<string, string> = {
   Initialize: 'opening the MCP connection',
   DiscoverTools: 'discovering GitHub Projects tools',
@@ -120,7 +118,7 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
   }
 
   return <>
-    <p>{connected ? (state?.canWriteProjects ? 'Board writing is authorized for explicitly approved delivery actions.' : 'Your GitHub account is connected for reading project boards.')
+    <p>{connected ? (state?.canWriteProjects ? 'Board writing is authorized for manual status changes and approved delivery actions.' : 'Your GitHub account is connected for reading project boards.')
       : 'Connect your GitHub account to view GitHub Projects boards.'}</p>
     <p className="secondary"><strong>Cont comun pe acest PC.</strong> Global și This project folosesc aceeași autentificare GitHub. Doar linkurile către boarduri sunt specifice proiectului.</p>
     {!projectId ? <GitHubProjectPicker projects={projects} loading={projectsLoading} /> : null}
@@ -194,38 +192,5 @@ function GitHubProjectPicker({ projects, loading }: { projects?: ProjectOption[]
         {project ? <Link className="button button-primary" to={`/projects/${encodeURIComponent(project.id)}/connections?provider=github`}>Open GitHub boards in {project.name} <Icon name="arrow" /></Link> : null}
       </div>
       : <div className="button-row"><Link className="button button-secondary" to="/projects">Open local projects <Icon name="arrow" /></Link></div>}
-  </section>
-}
-
-/** Renders a read-only Projects snapshot in Connections or Feature Explorer. */
-export function GitHubBoard({ board, renderCardActions, featurePath }: { board: Board; renderCardActions?: (card: Card) => ReactNode; featurePath?: string }) {
-  const heading = useId()
-  const columns = new Map<string | null, Card[]>(board.statuses.map((status) => [status, []]))
-  for (const card of board.items) {
-    const items = columns.get(card.status)
-    if (items) items.push(card)
-    else columns.set(card.status, [card])
-  }
-  return <section className="form-divider github-board" aria-labelledby={heading}>
-    <div className="github-board-heading">
-      <h3 id={heading}>{board.title}</h3><Badge>Read only</Badge>
-      <a className="text-link" href={board.url} target="_blank" rel="noopener noreferrer">Open in GitHub <Icon name="arrow" /></a>
-    </div>
-    <p className="secondary">Grouped by the project’s Status field. GitHub view filters and layout aren’t copied.</p>
-    {board.truncated ? <p className="notice">Showing the first 200 project items. Additional items were not loaded.</p> : null}
-    {!columns.size ? <p className="notice">This board has no visible items.</p> :
-      <div className="github-board-grid">
-        {[...columns].map(([status, items]) => <section className="github-board-column" key={status === null ? 'unset' : `status:${status}`}>
-          <h4>{status ?? 'No status'} <span>{items.length}</span></h4>
-          {items.length ? <ul className="compact-list">
-            {items.map((item) => <li key={item.id}>
-              {featurePath && item.linkedFeatureId ? <Link className="text-link" to={`${featurePath}/${item.linkedFeatureId}`}>{item.title}</Link>
-                : item.url ? <a className="text-link" href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a> : <strong>{item.title}</strong>}
-              {item.detailsUnavailable ? <small>GitHub did not expose item details.</small> : null}
-              {renderCardActions?.(item)}
-            </li>)}
-          </ul> : <p className="secondary">No items</p>}
-        </section>)}
-      </div>}
   </section>
 }

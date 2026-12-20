@@ -13,6 +13,7 @@ public sealed class FeatureRecord
     public required string Name { get; init; }
     public required string Description { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
+    public Guid? CreatedBy { get; set; }
     public long Version { get; set; } = 1;
     public DateTimeOffset? DoneAt { get; set; }
     public DateTimeOffset? ArchivedAt { get; set; }

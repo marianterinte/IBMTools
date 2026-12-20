@@ -78,7 +78,8 @@ internal static class GitHubProjectsRemote
                     var label = Text(content, "title", 350);
                     var status = ItemStatus(item, statusField);
                     cards.Add(new(id.ToString(CultureInfo.InvariantCulture), label ?? "Item details unavailable",
-                        status, Text(item, "content_type", 32) ?? "Item", ItemUrl(Text(content, "html_url", 2048)), label is null));
+                        status, Text(item, "content_type", 32) ?? "Item", ItemUrl(Text(content, "html_url", 2048)), label is null,
+                        NodeId: GitHubBoardStatus.ValidNodeId(McpJson.Text(item, "node_id"))));
                 }
                 after = Next(data);
                 if (after is null) break;
@@ -248,5 +249,5 @@ internal static class GitHubProjectsRemote
     internal sealed record Observation(string Status, Board? Board = null, string? Phase = null);
     internal sealed record Board(string Title, string Url, IReadOnlyList<string> Statuses, IReadOnlyList<Card> Items, bool Truncated);
     internal sealed record Card(string Id, string Title, string? Status, string Kind, string? Url, bool DetailsUnavailable,
-        string? LinkProof = null, Guid? LinkedFeatureId = null);
+        string? LinkProof = null, Guid? LinkedFeatureId = null, string? NodeId = null);
 }

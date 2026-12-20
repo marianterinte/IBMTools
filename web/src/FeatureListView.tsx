@@ -18,7 +18,8 @@ export function FeatureListView({ projectId, page, showBoard, canManage }: {
   const after = params.get('after')
   const selectedStatus = params.get('status')
   const status: RegistryStatus | undefined = selectedStatus === 'open' || selectedStatus === 'done' || selectedStatus === 'archived' ? selectedStatus : undefined
-  const filter: RegistryFilter = { search, kind, status }
+  const mine = params.get('mine') === 'true'
+  const filter: RegistryFilter = { search, kind, status, mine }
   const [changing, setChanging] = useState<{ item: Feature; action: LifecycleAction }>()
   const features = useFeatureList(projectId, filter, after)
 
@@ -33,7 +34,7 @@ export function FeatureListView({ projectId, page, showBoard, canManage }: {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
     const value = data.get('kind')
-    showLocal(registryParams({ search: String(data.get('search') ?? '').trim(), status,
+    showLocal(registryParams({ search: String(data.get('search') ?? '').trim(), status, mine,
       kind: value === 'feature' || value === 'user-story' ? value : null }))
   }
 
@@ -43,7 +44,7 @@ export function FeatureListView({ projectId, page, showBoard, canManage }: {
   return (
     <>
       <PageIntro eyebrow="Project / Features" title="Features" description="Manage Prism work items independently of your remote tracker."
-        action={<div className="button-row">{canManage ? <FeatureEntryActions page={page} projectId={projectId} /> : null}
+        action={<div className="button-row"><FeatureEntryActions page={page} projectId={projectId} canManage={canManage} />
         {showBoard ? <Link className="button button-secondary" to={page}>Back to tracker</Link> : null}
         {canManage ? <Link className="button button-secondary" to={`${page}?view=tracker`}><Icon name="plug" /> Tracker settings</Link> : null}</div>} />
       <WorkspaceColumns context={<>
@@ -57,7 +58,9 @@ export function FeatureListView({ projectId, page, showBoard, canManage }: {
           <nav className="button-row" aria-label="Registry status">
             {([['All current', undefined], ['Open', 'open'], ['Done', 'done'], ['Archived', 'archived']] as const).map(([label, value]) =>
               <button key={label} type="button" className={`button ${status === value ? 'button-primary' : 'button-secondary'}`}
-                aria-pressed={status === value} onClick={() => showLocal(registryParams({ ...filter, status: value }))}>{label}</button>)}
+                 aria-pressed={status === value} onClick={() => showLocal(registryParams({ ...filter, status: value }))}>{label}</button>)}
+            <button type="button" className={`button ${mine ? 'button-primary' : 'button-secondary'}`} aria-pressed={mine}
+              onClick={() => showLocal(registryParams({ ...filter, mine: !mine }))}>My proposals</button>
           </nav>
           <form key={`${search}:${kind ?? ''}`} className="search-form button-row" role="search" aria-label="Find Prism features" onSubmit={find}>
             <div className="search-input"><Icon name="search" /><label className="visually-hidden" htmlFor="feature-search">Search by name, key or description</label><input id="feature-search" type="search" name="search" maxLength={120} defaultValue={search} placeholder="Search by name, key or description" /></div>
@@ -71,7 +74,7 @@ export function FeatureListView({ projectId, page, showBoard, canManage }: {
           {features.isSuccess && features.data.items.length === 0 ? <EmptyState title={search || kind || after || status ? 'No matching work items on this page' : 'No Prism work items yet'}>{after ? 'Return to the first page.' : search || kind || status ? 'Try a different filter.' : 'Open New feature to save a record or plan implementation.'}</EmptyState> : null}
           {features.isSuccess && features.data.items.length > 0 ? <ul className="entity-list" aria-label="Prism features">
             {features.data.items.map((feature) => <li className="feature-registry-row" key={feature.id}>
-              <Link className="entity-link" to={`${page}/${feature.id}`}><span className="icon-tile"><Icon name="layers" /></span><span className="entity-label"><strong>{feature.name}</strong><small>{kindLabel(feature.kind)} · {feature.key}</small></span><Icon name="chevron" /></Link>
+               <Link className="entity-link" to={`${page}/${feature.id}`} state={{ featureListSearch: params.toString() }}><span className="icon-tile"><Icon name="layers" /></span><span className="entity-label"><strong>{feature.name}</strong><small>{kindLabel(feature.kind)} · {feature.key}</small></span><Icon name="chevron" /></Link>
               <div className="button-row"><FeatureStatus item={feature} />
                 {canManage ? <FeatureLifecycleActions item={feature} onAction={action => setChanging({ item: feature, action })} /> : null}</div>
             </li>)}

@@ -19,7 +19,28 @@ internal static class WorkspaceAdmin
         members.MapGet("", List).Produces<MemberList>().Produces(403).Produces(404).ProducesProblem(503);
         members.MapPost("", Create).Produces<CreatedDeveloper>(201).ProducesValidationProblem()
             .Produces(403).Produces(404).ProducesProblem(409).ProducesProblem(503);
+        members.MapPost("/assign", Assign).Produces<Member>(201).Produces(403).Produces(404).ProducesProblem(409);
     }
+
+    /// <summary>Assigns an existing developer without modifying their credentials or other memberships.</summary>
+    private static Task<IResult> Assign(Guid projectId, ExistingDeveloper input, HttpContext context, DevPrismDbContext db,
+        CancellationToken ct) => ForAdmin(context, db, ct, async () =>
+    {
+        var email = input.Email?.Trim().ToLowerInvariant();
+        if (email is not { Length: > 0 and <= 254 } || !new EmailAddressAttribute().IsValid(email))
+            return Results.Problem(statusCode: 400, title: "Enter the existing developer's email address.");
+        var account = await db.WorkspaceUsers.AsNoTracking().SingleOrDefaultAsync(user => user.Email == email && !user.CanManageWorkstation, ct);
+        if (account is null) return Results.NotFound();
+        var membership = await db.ProjectMemberships.FindAsync([projectId, account.Id], ct);
+        if (membership is null)
+        {
+            db.ProjectMemberships.Add(new() { ProjectId = projectId, UserId = account.Id });
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateException error) when (error.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            { return Results.Problem(statusCode: 409, title: "Membership changed. Refresh the member list."); }
+        }
+        return Results.Json(new Member(account.Id, account.Name, account.Email, membership?.CanManageProject == true ? "Manager" : "Developer"), statusCode: 201);
+    });
 
     /// <summary>Lists member names, emails and project roles, but no credential data.</summary>
     private static Task<IResult> List(Guid projectId, HttpContext context, DevPrismDbContext db, CancellationToken ct) =>
@@ -77,6 +98,7 @@ internal static class WorkspaceAdmin
     }
 
     internal sealed record NewDeveloper(string? Name, string? Email);
+    internal sealed record ExistingDeveloper(string? Email);
     internal sealed record Member(Guid Id, string Name, string Email, string Role);
     internal sealed record MemberList(Member[] Items, bool Truncated);
     internal sealed record CreatedDeveloper(Member Member, string InitialPassword);

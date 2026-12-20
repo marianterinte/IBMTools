@@ -405,6 +405,10 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
                     b.Property<string>("Description")
                         .IsRequired()
                         .HasMaxLength(2000)
@@ -668,6 +672,11 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("starter_template");
 
+                    b.Property<string>("TeamTargetBranch")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("team_target_branch");
+
                     b.Property<long>("Version")
                         .IsConcurrencyToken()
                         .HasColumnType("bigint")
@@ -807,6 +816,53 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_sync_runs_version", "connection_version > 0");
                         });
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.TeamFeatureWorkRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("FeatureId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Data")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("ProjectId", "FeatureId");
+
+                    b.ToTable("team_feature_work", (string)null);
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.TeamGitHubIdentity", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AccountId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("Login")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.HasKey("ProjectId", "UserId");
+
+                    b.HasIndex("ProjectId", "AccountId")
+                        .IsUnique();
+
+                    b.ToTable("team_github_identities", (string)null);
                 });
 
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.WorkspaceUser", b =>
@@ -1027,6 +1083,25 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ProjectId", "ConnectionId")
                         .HasPrincipalKey("ProjectId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.TeamFeatureWorkRecord", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.FeatureRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "FeatureId")
+                        .HasPrincipalKey("ProjectId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.TeamGitHubIdentity", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.ProjectMembership", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 #pragma warning restore 612, 618

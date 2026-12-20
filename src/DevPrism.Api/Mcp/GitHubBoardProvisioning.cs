@@ -8,7 +8,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using DevPrism.Api.Projects;
 
-internal static class GitHubBoardProvisioning
+internal static partial class GitHubBoardProvisioning
 {
     private static readonly HttpClient Http = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false })
         { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 128 * 1024 };

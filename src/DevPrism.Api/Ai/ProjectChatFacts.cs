@@ -4,6 +4,7 @@ namespace DevPrism.Api.Ai;
 using System.Text.RegularExpressions;
 using DevPrism.Api.Mcp;
 using DevPrism.Api.Projects;
+using DevPrism.Api.Features;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using static OpenCodeModelProbe;
@@ -81,7 +82,9 @@ internal static partial class ProjectChatEndpoints
         var publication = ReadSaved<WizardPublication>(row?.Publication);
         var pull = publication?.Result.PullRequest;
         var observations = new List<EvidenceSource> { new(feature.Name, "recorded", $"{feature.Key}: {Brief(feature.Description, 400)}", url, revision) };
-        observations.Add(run is null
+        var teamRow = await db.TeamFeatureWork.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == feature.ProjectId && item.FeatureId == feature.Id, ct);
+        var team = teamRow is null ? null : TeamWorkData.Read(teamRow);
+        if (run is not null || team is null) observations.Add(run is null
             ? new("Teste", "empty", "Nu există verificări înregistrate pentru acest feature.", url + "?tab=delivery")
             : new("Teste", "recorded", $"{run.Status}: {Brief(run.Message, 280)}. Rezultatul se aplică numai rulării înregistrate.",
                 url + "?tab=delivery", GitHubRepoReader.ValidCommit(run.Commit) ? run.Commit : null));
@@ -106,7 +109,19 @@ internal static partial class ProjectChatEndpoints
             }
             else if (verify) observations.Add(new("PR live", "unavailable", "Lipsește identitatea branch-ului salvat pentru o verificare live.", pullUrl));
         }
-        else observations.Add(new("Pull request", "empty", "Nu există un PR asociat în Prism; asta nu exclude existența unui PR în GitHub.", url));
+        else if (team?.Pull is null) observations.Add(new("Pull request", "empty", "Nu există un PR asociat în Prism; asta nu exclude existența unui PR în GitHub.", url));
+
+        if (team is not null)
+        {
+            foreach (var (criterion, evidence) in team.Criteria.Zip(team.Coverage()))
+                observations.Add(new("Criteriu", "recorded", $"{criterion.Text} — {(evidence.Passed ? "Dovezi pe ultima țintă observată" : "Dovezi lipsă sau nepromovate")}."
+                    + (evidence.Check is { } check ? $" CI: {check.Name} ({check.Result})." : ""), url + "?tab=team-review", team.Pull?.Head));
+            if (team.Pull is { } observed && string.Equals(await Repository(feature.ProjectId, db, ct), observed.Repo, StringComparison.OrdinalIgnoreCase))
+                observations.Add(new($"PR #{observed.Number}", "recorded", $"{observed.State} la observația din {observed.ObservedAt:O}."
+                    + (observed.Author is { } author ? $" Deschis de {author.Login}." : "")
+                    + (observed.MergedBy is { } merger ? $" Integrat de {merger.Login}." : "")
+                    + " Nu verifică starea funcționalității pe branch-ul curent.", observed.Url, observed.Head));
+        }
 
         if (publication?.BoardStatus is { } recordedBoard)
             observations.Add(new("Board", "recorded", $"Ultima coloană înregistrată: {Brief(recordedBoard, 100)}. Coloana nu confirmă implementarea.", url));

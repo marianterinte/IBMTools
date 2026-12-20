@@ -20,6 +20,12 @@ internal static partial class ProjectEndpoints
             .Produces<ProjectSummary>().Produces(404).ProducesProblem(503);
         projects.MapDelete("/{projectId:guid}", Delete).Produces(204).ProducesValidationProblem()
             .Produces(403).Produces(404).ProducesProblem(409).ProducesProblem(503);
+        projects.MapPost("/{projectId:guid}/cleanup/authorize-github", AuthorizeCleanupGitHub).WorkstationOnly()
+            .Produces<CleanupAuthorization>().Produces(403).Produces(404).ProducesProblem(409).ProducesProblem(503);
+        projects.MapPost("/{projectId:guid}/cleanup/review", ReviewCleanup).WorkstationOnly()
+            .Produces<CleanupReview>().Produces(403).Produces(404).ProducesProblem(409).ProducesProblem(503);
+        projects.MapPost("/{projectId:guid}/cleanup", ExecuteCleanup).WorkstationOnly()
+            .Produces<CleanupReview>().Produces(204).Produces(403).Produces(404).ProducesValidationProblem().ProducesProblem(409).ProducesProblem(503);
         projects.MapPut("/{projectId:guid}/delivery-settings", SaveDelivery).Produces<ProjectSummary>()
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
         projects.MapPost("", Create)

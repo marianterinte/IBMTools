@@ -7,7 +7,7 @@ export const featureRegistryKey = (projectId: string) => ['project', projectId, 
 
 /** Identifies one filtered page; chat and the registry read the same records. */
 export const featureListKey = (projectId: string, filter: RegistryFilter, after: string | null) =>
-  [...featureRegistryKey(projectId), 'list', filter.search, filter.kind ?? null, after, filter.status ?? null] as const
+  [...featureRegistryKey(projectId), 'list', filter.search, filter.kind ?? null, after, filter.status ?? null, filter.mine === true] as const
 
 /** Identifies the saved record separately from its filtered list and delivery. */
 export const featureRecordKey = (projectId: string, featureId: string) => [...featureRegistryKey(projectId), 'detail', featureId] as const

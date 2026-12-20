@@ -6,6 +6,7 @@ import { Icon } from './WorkspaceUi'
 import { ThemeToggle } from './ThemeToggle'
 import { ToggleSwitch } from './ToggleSwitch'
 import { deliveryCheckProfiles, deliveryPost, featureDeliveryRequest, useFeatureWizard, type FeatureProposal } from './featureDeliveryApi'
+import { ProjectBrain } from './ProjectBrain'
 import { FeatureActivity } from './FeatureActivity'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
 import { useWorkspaceSession } from './workspaceSessionContext'
@@ -30,7 +31,7 @@ function readWizardFields(key: string, initial?: string): WizardFields {
 }
 
 /** Keeps one request and editable review outside chat and opens the feature after durable queue admission. */
-export function FeatureWizard({ projectId, projectName }: { projectId: string; projectName: string }) {
+export function FeatureWizard({ projectId, projectName, canManage = true }: { projectId: string; projectName: string; canManage?: boolean }) {
   const account = useWorkspaceSession()
   const id = useId()
   const cache = useQueryClient()
@@ -83,7 +84,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
   const reviewing = proposal && savedDraft?.planId ? { proposal, planId: savedDraft.planId, target: savedDraft } : null
   const question = savedDraft?.kind === 'question' ? savedDraft.message : undefined
   const step = reviewing ? 1 : 0
-  const enabled = available.data?.enabled === true && !available.isError
+  const enabled = canManage && available.data?.enabled === true && !available.isError
   const provision = available.data?.blocker
   const expired = Boolean(savedDraft?.expiresAt && Date.parse(savedDraft.expiresAt) <= now)
   const runnerReady = available.data?.runner === 'Ready'
@@ -167,8 +168,8 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
             </li>)}
         </ol> : null}
       </div>
-      {!boardCard && available.isPending ? <div className="wizard-width"><FeatureActivity title="Checking delivery setup" detail="Prism is checking the implementation profile for this project." /></div> : null}
-      {!boardCard && (available.error || available.data?.enabled === false) ? <div className="wizard-width">
+       {canManage && !boardCard && available.isPending ? <div className="wizard-width"><FeatureActivity title="Checking delivery setup" detail="Prism is checking the implementation profile for this project." /></div> : null}
+       {canManage && !boardCard && (available.error || available.data?.enabled === false) ? <div className="wizard-width">
         <section className="wizard-card" aria-labelledby={`${id}-setup`}>
           <h2 id={`${id}-setup`}>Delivery setup required</h2>
           <p className="notice" role="status">{available.error ? 'Prism could not verify delivery setup.' : available.data?.reason ?? 'The local DishRating implementation profile is not configured for this project.'}</p>
@@ -234,7 +235,7 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
               {!question && answer ? <div className="wizard-field"><label htmlFor={`${id}-answer`}>Previous clarification</label><input id={`${id}-answer`} maxLength={500} value={answer} disabled={pending}
                 onChange={event => setFields({ ...fields, answer: event.target.value, attempt: undefined })} /></div> : null}
                {savedDraft?.kind === 'answer' ? <p className="notice" role="status">{savedDraft.message}</p> : null}
-               <div className="wizard-field"><label htmlFor={`${id}-checks`}>Automated verification</label>
+                {canManage ? <><div className="wizard-field"><label htmlFor={`${id}-checks`}>Automated verification</label>
                  <select id={`${id}-checks`} disabled={pending} value={checkProfile} onChange={event => setFields({ ...fields, checkProfile: event.target.value, attempt: undefined })}>
                     {Object.entries(deliveryCheckProfiles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                  </select><small>Choose a specialized check only if the requested behavior matches it.</small>
@@ -247,11 +248,12 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
                  {sources.isPending ? <small role="status">Loading saved frames…</small> : null}
                  {sources.isError ? <p role="status">Saved frames could not be loaded. <button type="button" className="button button-secondary" onClick={() => void sources.refetch()}>Retry</button></p> : null}
                  {sources.data?.truncated ? <small>Only the first 100 saved source links were loaded.</small> : null}
-               </div>
-            </>}
-            {draft.error || execute.error ? <p className="notice error" role="alert">{(execute.error ?? draft.error)?.message}</p> : null}
+                </div></> : null}
+             </>}
+             {draft.error || execute.error ? <p className="notice error" role="alert">{(execute.error ?? draft.error)?.message}</p> : null}
+             <ProjectBrain projectId={projectId} exclude={briefId ?? undefined} text={reviewing ? [reviewing.proposal.title, reviewing.proposal.description, ...reviewing.proposal.acceptanceCriteria].join('\n') : [request, answer].join('\n')} />
           </section>
-          <aside className="wizard-context" aria-label="Delivery context">
+           {canManage ? <aside className="wizard-context" aria-label="Delivery context">
             {reviewing ? <section className="wizard-card">
               <div className="wizard-card-heading"><span className="icon-tile"><Icon name="branch" /></span><div><h2>Delivery target</h2><p>Pinned for this plan</p></div></div>
               <dl className="delivery-target-fields">
@@ -297,19 +299,19 @@ export function FeatureWizard({ projectId, projectName }: { projectId: string; p
                  <div><dt>Checked</dt><dd>{new Date(setup.data.observedAt).toLocaleString()}</dd></div>
                </dl> : <p className="secondary">Access to the selected resources has not been checked in this visit.</p>}
              </section>
-          </aside>
+           </aside> : null}
         </div>
         <footer className="delivery-actionbar">
           <div className="wizard-width wizard-bar-content">
-            <div className="delivery-action-note"><strong>{reviewing ? 'Starts implementation and checks' : 'Next: review the plan'}</strong>
-               <small>{reviewing ? 'Prism sends the approved plan and bounded code context to IBM. Nothing is written to GitHub.' : briefId ? 'The existing feature is reused.' : 'No implementation starts at this step.'}</small></div>
+            <div className="delivery-action-note"><strong>{!canManage ? 'Save the proposal in Prism' : reviewing ? 'Starts implementation and checks' : 'Next: review the plan'}</strong>
+               <small>{!canManage ? 'After saving, use Team review to add criteria and attach an existing PR.' : reviewing ? 'Prism sends the approved plan and bounded code context to IBM. Nothing is written to GitHub.' : briefId ? 'The existing feature is reused.' : 'No implementation starts at this step.'}</small></div>
             <div className="wizard-bar-actions">
                {reviewing ? <button className="button button-secondary" type="button" disabled={pending} onClick={backToDescription}><Icon name="back" /> {briefId ? 'Back to brief' : 'Back to request'}</button> : null}
                 {!briefId ? <button className="button button-secondary" type="button" disabled={pending} onClick={() => setLocal(true)}>Save local record</button> : null}
-              <button className="button button-primary" type="submit" aria-describedby={reviewing || briefId ? undefined : `${id}-sharing`} disabled={!canSubmit}>
+               {canManage ? <button className="button button-primary" type="submit" aria-describedby={reviewing || briefId ? undefined : `${id}-sharing`} disabled={!canSubmit}>
                 {reviewing ? execute.isPending ? 'Starting…' : 'Start implementation' : draft.isPending ? 'Preparing plan…' : 'Review plan'}
                 <Icon name={reviewing ? 'play' : 'arrow'} />
-              </button>
+               </button> : null}
             </div>
           </div>
         </footer>

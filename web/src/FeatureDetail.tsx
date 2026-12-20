@@ -11,6 +11,7 @@ import { implementationStages, publicationStages, useFeatureDelivery } from './f
 import { useFeatureRecord } from './featureRegistryApi'
 import { kindLabel, type Feature } from './featureRegistry'
 import { ContextCard, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
+import { TeamReview } from './TeamReview'
 
 /** Opens a persisted feature and distinguishes missing import support from an empty source. */
 export function FeatureDetail({ projectId, featureId, page, prismOnly, canManage }: {
@@ -23,12 +24,14 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, canManage
   const delivery = useFeatureDelivery(projectId, featureId)
   const [params] = useSearchParams()
   const { state } = useLocation()
+  const listSearch = typeof state?.featureListSearch === 'string' ? state.featureListSearch : undefined
   const selectedTab = params.get('tab')
   const isBrief = delivery.data?.state.startsWith('Brief') ?? false
   const awaitingReconciliation = delivery.data?.manualBrief && ['BriefWriteStarted', 'IssueUnconfirmed'].includes(delivery.data.publication?.status ?? '')
   const deliveryTab = Boolean(delivery.data && !delivery.data.state.startsWith('Brief'))
     && (selectedTab === 'delivery' || (!selectedTab && Boolean(delivery.data?.publication?.pullRequest)))
   const designTab = selectedTab === 'design'
+  const teamTab = selectedTab === 'team-review'
   const deliveryState = delivery.data?.state ?? ''
   const workOpen = Boolean(featureData && !featureData.archivedAt && !featureData.doneAt)
   const canWork = canManage && workOpen
@@ -46,7 +49,8 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, canManage
           {canManage && deliveryTab ? <Link className="button button-secondary" to={`${page}/new`}><Icon name="plus" /> New feature</Link> : null}
           {canManage && featureData ? <FeatureLifecycleActions item={featureData} busy={deliveryBusy}
             onAction={action => setChanging({ item: featureData, action })} /> : null}
-          <Link className="button button-secondary" to={delivery.data?.manualBrief && isBrief ? `${page}?view=prism` : page}><Icon name="back" /> Features</Link>
+           <Link className="button button-secondary" to={listSearch !== undefined ? { pathname: page, search: listSearch }
+             : delivery.data?.manualBrief && isBrief ? `${page}?view=prism` : page}><Icon name="back" /> Features</Link>
         </div>} />
       <WorkspaceColumns context={<>
         {featureData ? <>
@@ -60,11 +64,13 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, canManage
         {featureData ? <>
           {!workOpen ? <p className="notice">{featureData.archivedAt ? 'This item is archived in Prism. Restore it to continue working.' : 'This item is marked done in Prism. Reopen it to continue working.'}</p> : null}
           <nav className="explorer-views" aria-label="Feature views">
-            <Link className={`button ${deliveryTab || designTab ? 'button-secondary' : 'button-primary'}`} aria-current={!deliveryTab && !designTab ? 'page' : undefined} to={`${page}/${featureId}?tab=overview`}>Overview</Link>
-            {delivery.data && !isBrief ? <Link className={`button ${deliveryTab ? 'button-primary' : 'button-secondary'}`} aria-current={deliveryTab ? 'page' : undefined} to={`${page}/${featureId}?tab=delivery`}>Delivery</Link> : null}
-            <Link className={`button ${designTab ? 'button-primary' : 'button-secondary'}`} aria-current={designTab ? 'page' : undefined} to={`${page}/${featureId}?tab=design`}>Design</Link>
+            <Link className={`button ${deliveryTab || designTab || teamTab ? 'button-secondary' : 'button-primary'}`} aria-current={!deliveryTab && !designTab && !teamTab ? 'page' : undefined} to={`${page}/${featureId}?tab=overview`} state={state}>Overview</Link>
+            {delivery.data && !isBrief ? <Link className={`button ${deliveryTab ? 'button-primary' : 'button-secondary'}`} aria-current={deliveryTab ? 'page' : undefined} to={`${page}/${featureId}?tab=delivery`} state={state}>Delivery</Link> : null}
+            <Link className={`button ${designTab ? 'button-primary' : 'button-secondary'}`} aria-current={designTab ? 'page' : undefined} to={`${page}/${featureId}?tab=design`} state={state}>Design</Link>
+            <Link className={`button ${teamTab ? 'button-primary' : 'button-secondary'}`} aria-current={teamTab ? 'page' : undefined} to={`${page}/${featureId}?tab=team-review`} state={state}>Team review</Link>
           </nav>
-          {deliveryTab && delivery.data ? <FeatureDeliveryView key={featureId} projectId={projectId} featureId={featureId} delivery={delivery.data} canManage={canWork} /> : designTab ? <>
+           {teamTab ? <TeamReview projectId={projectId} featureId={featureId} closed={!workOpen} canManage={canManage}
+             localProposal={delivery.isSuccess && !delivery.data ? featureData : undefined} /> : deliveryTab && delivery.data ? <FeatureDeliveryView key={featureId} projectId={projectId} featureId={featureId} delivery={delivery.data} canManage={canWork} /> : designTab ? <>
             <FeatureVisualDesign projectId={projectId} featureId={featureId} canManage={canWork} hasLegacyDesign={delivery.data?.hasDesign === true} />
             {delivery.data?.hasDesign ? <FeatureDesign key={featureId} projectId={projectId} featureId={featureId} canManage={canWork} /> : null}
           </> : <>

@@ -90,7 +90,8 @@ internal static partial class ProjectChatEndpoints
             var key = FeatureKey(input.Proposal.Title);
             key = (key.Length == 0 ? "work-item" : key[..Math.Min(key.Length, 60)].TrimEnd('-')) + "-" + planId.ToString("N")[..12];
             if (FeatureEndpoints.Validate(projectId, new(key, input.Proposal.Title, input.Proposal.Description, input.Proposal.Kind), clock, out var feature) is { } error) return error;
-            db.Features.Add(feature!);
+            feature!.CreatedBy = db.WorkspaceUserId;
+            db.Features.Add(feature);
             row.FeatureId = feature!.Id;
             row.ApprovedPlan = approved;
             row.State = "Queued";

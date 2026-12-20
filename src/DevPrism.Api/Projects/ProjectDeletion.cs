@@ -19,7 +19,14 @@ internal static partial class ProjectEndpoints
         if (!DatabaseConfigured(config)) return DatabaseUnavailable();
         if (IsProtectedDemo(projectId, config)) return DeleteConflict("This workstation demo project is protected from deletion.");
         if (!pilot.Slot.Wait(0)) return DeleteConflict("Wait for the active design or delivery operation to finish, then try again.");
+        try { return await DeleteLocal(projectId, input, db, preview, ct); }
+        finally { pilot.Slot.Release(); }
+    }
 
+    /// <summary>Removes only local state while the caller holds the delivery slot.</summary>
+    private static async Task<IResult> DeleteLocal(Guid projectId, DeleteProjectRequest input, DevPrismDbContext db,
+        DishRatingPreview preview, CancellationToken ct)
+    {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(35));
         var token = deadline.Token;
@@ -62,7 +69,6 @@ internal static partial class ProjectEndpoints
         { return DeleteConflict("Another operation changed this project. Try deleting it again."); }
         catch (Exception error) when (error is NpgsqlException or TimeoutException or OperationCanceledException)
         { return Results.Problem(statusCode: 503, title: "Prism could not confirm deletion. Check the project list before trying again."); }
-        finally { pilot.Slot.Release(); }
     }
 
     private static IResult DeleteConflict(string message) => Results.Problem(statusCode: 409, title: message);

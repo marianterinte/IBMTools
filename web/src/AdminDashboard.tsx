@@ -28,6 +28,7 @@ function ProjectMembers({ project }: { project: { id: string; name: string } }) 
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string>()
   const [receipt, setReceipt] = useState<Receipt>()
+  const [assigned, setAssigned] = useState<string>()
   const members = useQuery({ queryKey, queryFn: async ({ signal }): Promise<MemberList> => {
     const response = await fetch(path, { cache: 'no-store', signal })
     if (!response.ok) throw new Error('Project members could not be loaded.')
@@ -64,6 +65,33 @@ function ProjectMembers({ project }: { project: { id: string; name: string } }) 
     }
   }
 
+  async function assign(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy.current || receipt) return
+    const form = event.currentTarget
+    const email = new FormData(form).get('email')
+    busy.current = true
+    setPending(true)
+    setAssigned(undefined)
+    setError(undefined)
+    try {
+      const response = await fetch(`${path}/assign`, { method: 'POST', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) })
+      if (response.status === 404) throw new Error('No existing developer found with this email.')
+      if (!response.ok) throw new Error('Assignment could not be confirmed. Refresh the member list.')
+      const member = await response.json() as Member
+      setAssigned(`${member.name} has access to ${project.name}.`)
+      form.reset()
+      void client.invalidateQueries({ queryKey })
+      void client.invalidateQueries({ queryKey: ['project', project.id, 'team-members'] })
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : 'Could not assign the developer.')
+    } finally {
+      busy.current = false
+      setPending(false)
+    }
+  }
+
   return <div className="workspace-content">
     <section className="panel" aria-label="Add developer">
       <div className="panel-heading"><span className="icon-tile"><Icon name="plus" /></span><div><h2>Add developer</h2><p>{project.name} · Prism generates an initial password.</p></div></div>
@@ -72,6 +100,13 @@ function ProjectMembers({ project }: { project: { id: string; name: string } }) 
         <div className="form-field"><label htmlFor={`${id}-email`}>Email</label><input id={`${id}-email`} name="email" type="email" maxLength={254} required disabled={pending || !!receipt} /></div>
         <button className="button button-primary" type="submit" disabled={pending || !!receipt}>{pending ? 'Creating…' : 'Create developer'}</button>
       </form>
+      <details className="form-divider"><summary>Assign an existing developer</summary>
+        <form className="button-row" onSubmit={assign}>
+          <label>Existing developer email <input name="email" type="email" required maxLength={254} disabled={pending || !!receipt} /></label>
+          <button className="button button-secondary" disabled={pending || !!receipt}>Assign to project</button>
+        </form>
+        {assigned ? <p role="status">{assigned}</p> : null}
+      </details>
       {error ? <p className="notice error" role="alert">{error}</p> : null}
       {receipt ? <section className="review-panel" aria-label="New account credentials">
         <p role="status">Developer created: <strong>{receipt.member.email}</strong></p>

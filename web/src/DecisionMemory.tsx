@@ -123,14 +123,14 @@ export function DecisionMemory({ projectId, featureId, canManage }: {
             </section>
           ) : null}
           {approve.isError ? <p className="notice error" role="alert">{approve.error.message}</p> : null}
-           {canManage ? <form className="form-divider" onSubmit={save}>
+            <form className="form-divider" onSubmit={save}>
             <h3>Draft a decision</h3>
             <div className="form-field"><label htmlFor="decision-key">Decision key</label><input id="decision-key" required maxLength={80} placeholder="e.g. BR-006" value={draftKey} onChange={(e) => setDraftKey(e.target.value)} /></div>
             <div className="form-field"><label htmlFor="decision-statement">Statement</label><textarea id="decision-statement" rows={3} required maxLength={2000} value={statement} onChange={(e) => setStatement(e.target.value)} /></div>
             <div className="form-field"><label htmlFor="decision-rationale">Rationale</label><textarea id="decision-rationale" rows={3} required maxLength={2000} value={rationale} onChange={(e) => setRationale(e.target.value)} /></div>
             <button className="button button-primary" type="submit" disabled={draft.isPending}><Icon name="plus" />{draft.isPending ? 'Saving draft…' : 'Save draft'}</button>
             {draft.isError ? <p className="notice error" role="alert">{draft.error.message}</p> : null}
-           </form> : null}
+           </form>
         </>
       ) : null}
     </section>

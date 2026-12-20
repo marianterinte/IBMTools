@@ -17,6 +17,7 @@ import { projectReturn, projectsKey, rememberedProject, rememberProject } from '
 import { useWorkspaceSession } from './workspaceSessionContext'
 
 import { ProjectDelivery, type DeliveryProject } from './ProjectDelivery'
+import { ProjectDetails } from './ProjectDetails'
 import { ProjectCode } from './ProjectCode'
 
 type Project = DeliveryProject
@@ -148,13 +149,14 @@ function ProjectPicker({ projects, activeId, canCreate }: { projects: { data?: P
         {projects.isSuccess && projects.data?.items.length ? <ul className="entity-list" aria-label="All projects">
           {projects.data.items.map((project) => {
             const current = project.id === activeId
-            return <li key={project.id}>
+            return <li key={project.id} className="project-directory-row">
               <Link className="entity-link" aria-current={current ? 'true' : undefined}
                 to={current ? projectReturn(project.id) : `/projects/${project.id}/features`}>
                 <span className="icon-tile"><Icon name="layers" /></span>
                 <span className="entity-label"><strong>{project.name}</strong><small>{project.slug}</small></span>
                 {current ? <Badge tone="accent">Active project</Badge> : null}<Icon name="chevron" />
               </Link>
+              <Link className="button button-secondary" to={`/projects/${project.id}/details`} aria-label={`Details for ${project.name}`}>Details</Link>
             </li>
           })}
         </ul> : null}
@@ -170,7 +172,7 @@ function ProjectPicker({ projects, activeId, canCreate }: { projects: { data?: P
 function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHealth; projects?: ProjectOption[]; projectsLoading: boolean }; wizard?: boolean; designer?: boolean }) {
   const session = useWorkspaceSession()
   const { projectId, featureId, section } = useParams()
-  const { search } = useLocation()
+  const { search, state } = useLocation()
   const params = new URLSearchParams(search)
   const project = useQuery({
     queryKey: ['project', projectId],
@@ -182,9 +184,9 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
   </WorkspaceFrame>
 
   const base = `/projects/${project.data.id}`
-  if ((wizard || designer || section === 'delivery') && !project.data.canManage) return <Navigate to={`${base}/features`} replace />
+  if (((wizard && (params.has('brief') || state?.boardCard)) || designer || section === 'delivery') && !project.data.canManage) return <Navigate to={`${base}/features`} replace />
   if (wizard) return <Suspense fallback={<main className="workspace-main"><p role="status">Opening the feature wizard…</p></main>}>
-    <FeatureWizard key={`${project.data.id}:${params.get('brief') ?? 'new'}`} projectId={project.data.id} projectName={project.data.name} />
+    <FeatureWizard key={`${project.data.id}:${params.get('brief') ?? 'new'}`} projectId={project.data.id} projectName={project.data.name} canManage={project.data.canManage === true} />
   </Suspense>
   const current = designer ? 'design-feature' : featureId ? 'features' : section
   if (!current) return <Navigate to={`${base}/features`} replace />
@@ -200,13 +202,14 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
       {current === 'chat' ? <ProjectChat key={project.data.id} projectId={project.data.id} /> : null}
        {current === 'preview' ? <AppPreview key={project.data.id} projectId={project.data.id} projectName={project.data.name} canManage={project.data.canManage === true} /> : null}
        {current === 'monitoring' ? <ProjectMonitoring key={project.data.id} projectId={project.data.id} canManage={project.data.canManage === true} /> : null}
-      {current === 'delivery' ? <ProjectDelivery key={project.data.id} project={project.data} /> : null}
+       {current === 'delivery' ? <ProjectDelivery key={project.data.id} project={project.data} /> : null}
+       {current === 'details' ? <ProjectDetails key={project.data.id} project={project.data} canManageWorkstation={session?.account.canManageWorkstation === true} /> : null}
       {current === 'sync' ? <>
         <PageIntro eyebrow="Project / Activity" title="Sync" accent="history" />
         <section className="panel" aria-labelledby="sync-attempts-title"><div className="panel-heading"><span className="icon-tile"><Icon name="history" /></span><div><h2 id="sync-attempts-title">Synchronization attempts</h2><p>Run status and timestamps, from the local database.</p></div></div><SyncHistory projectId={project.data.id} /></section>
       </> : null}
       {current === 'connections' ? session?.account.canManageWorkstation ? <ConnectivityPage project={project.data} scoped /> : <p>Ask a manager to configure connections.</p> : null}
-      {!['features', 'code', 'design-feature', 'preview', 'monitoring', 'chat', 'delivery', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}
+       {!['features', 'code', 'design-feature', 'preview', 'monitoring', 'chat', 'delivery', 'details', 'sync', 'connections'].includes(current) ? <PageIntro eyebrow="Project" title="Section unavailable" description="Use the workspace menu to continue." /> : null}
     </WorkspaceFrame>
   )
 }

@@ -1,0 +1,13 @@
+# Core feature E2E tests
+
+`npm ci` and `npm run test:core-features` in this directory run the Chrome suite for **Design feature** and **New feature**.
+
+`npm run test:team-v3` uses the same disposable instance and `PRISM_CORE_*` variables. It covers Project Brain, a proposal saved as Developer, independent review and the two reporting roles. It creates fixture records and a reviewer account, and makes no provider writes. The authentication suite (`npm test`) also accepts `PRISM_E2E_DISPOSABLE=1` to target port `5082` instead of `5081`; provide that instance's `PRISM_E2E_*` values.
+
+Run against a disposable Prism instance at `https://localhost:5082` with a dedicated PostgreSQL database and a fresh demo project. The host and packaged workspace origin must both use port `5082`. Provide `PRISM_CORE_PROJECT`, `PRISM_CORE_MANAGER` and `PRISM_CORE_DEVELOPER` for that project and its fixture accounts, and explicitly set `PRISM_CORE_DISPOSABLE=1`. Otherwise the suite skips.
+
+Set `PRISM_CORE_LIVE=1` to also verify IBM specification, visual draft and code generation, the configured DishRating runner, and real Podman branch previews. Point `Bootstrap:FeatureRepositoryPath` and `AppPreview:Checkout` at a disposable DishRating checkout; the tested commits are written only there. Use an idle port `5182` for branch previews. These scenarios read the configured GitHub repo and send synthetic requests to the saved IBM model. The Figma and Penpot canvas create/recheck scenarios use browser fixtures. The tests never confirm publication or merge. After the run, stop the fixture instance, discard its database and checkout, and remove its preview pod, network, and built images if any remain.
+
+For a fresh four-feature demo rehearsal, set `PRISM_CORE_DEMO_ONLY=1` and `PRISM_CORE_SMOKE_DEMO=1`. The rehearsal uses the existing Add Dish form as a control: the renamed button must still create a dish. `PRISM_CORE_DEMO_FEATURE` limits the rehearsal to a single named case. Set `PRISM_CORE_ARCHIVE_FIXTURES=1` only in the disposable workspace to start the sequence with an empty active register even after earlier tests. It archives every visible fixture record before running the sequence; the database is discarded afterward.
+
+The suite reproduces a known planning limit: six active work items sharing a term can cause HTTP `422` even for a narrowly scoped request. If context selection is improved, update that regression to require a successful plan and verify the selected context instead. Each implementation rehearsal uses the reviewed GitHub `main` as its base, with an independent commit and preview per feature.

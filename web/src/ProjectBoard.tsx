@@ -1,15 +1,16 @@
 // Spec: 03_UI_UX_SPEC and 06_CONNECTORS_AND_SYNC. Refreshes the active tracker while the board is visible.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
-import { Link } from 'react-router'
-import { GitHubBoard } from './GitHubProjects'
+import { Link, useSearchParams } from 'react-router'
+import { GitHubBoard, type Board, type Card } from './GitHubBoardView'
 import { LinkExistingFeatureDialog } from './FeatureBoardLinks'
-import { Badge, EmptyState, Icon } from './WorkspaceUi'
+import { Badge, CreateDialog, EmptyState, Icon } from './WorkspaceUi'
 import { trackerKey, useTrackerGitHubAccess, useTrackerSettings, type TrackerSettings } from './projectTrackerApi'
+import { useWorkspaceSession } from './workspaceSessionContext'
 
 type Source = { id: string; provider: 'GitHubProjects' | 'AzureDevOpsBoards' | 'Figma'; sourceUrl: string }
 type Sources = { items: Source[]; truncated: boolean }
-type BoardRead = { status: 'Connected'; board: Parameters<typeof GitHubBoard>[0]['board'] }
+type BoardRead = { status: 'Connected'; board: Board }
 
 class BoardReadBusy extends Error {}
 class BoardReadPaused extends Error {}
@@ -143,18 +144,52 @@ export function ProjectTrackerSettings({ projectId }: { projectId: string }) {
 /** Refreshes the live board when a local delivery checkpoint changes. */
 function ConnectedBoard({ projectId, version, canManage }: { projectId: string; version: string; canManage: boolean }) {
   const cache = useQueryClient()
+  const canAuthorize = useWorkspaceSession()?.account.canManageWorkstation === true
+  const [params, setParams] = useSearchParams()
+  const view = params.get('boardView')
+  const layout = view === 'list' || view === 'github' ? view : 'workflow'
   const github = useTrackerGitHubAccess(projectId)
   const connected = github.isSuccess && github.data.connected
   const api = `/api/v1/projects/${projectId}`
   const seen = useRef<string>(undefined)
+  const moving = useRef(false)
   const [review, setReview] = useState<{ title: string; proof: string }>()
-  const board = useQuery({ queryKey: ['project', projectId, 'board', version], enabled: connected, gcTime: 0,
+  const [choice, setChoice] = useState<{ card: Card; statuses: string[] }>()
+  const [statusSetup, setStatusSetup] = useState<{ title: string; current: string[]; missing: string[] }>()
+  const boardKey = ['project', projectId, 'board', version] as const
+  const board = useQuery({ queryKey: boardKey, enabled: connected, gcTime: 0,
     queryFn: ({ signal }) => readBoard(`${api}/tracker/${version}/board/read`, signal),
     retry: (failures, error) => error instanceof BoardReadBusy && failures < 2,
     retryDelay: 800,
-    refetchInterval: query => query.state.error instanceof BoardReadPaused ? false : query.state.error ? 270_000 : 90_000,
-    refetchOnWindowFocus: query => !(query.state.error instanceof BoardReadPaused),
-    refetchOnReconnect: query => !(query.state.error instanceof BoardReadPaused) })
+    refetchInterval: query => moving.current || query.state.error instanceof BoardReadPaused ? false : query.state.error ? 270_000 : 90_000,
+    refetchOnWindowFocus: query => !moving.current && !(query.state.error instanceof BoardReadPaused),
+    refetchOnReconnect: query => !moving.current && !(query.state.error instanceof BoardReadPaused) })
+  const move = useMutation({
+    mutationFn: ({ card, status }: { card: Card; status: string }) =>
+      moveBoardCard(`${api}/tracker/${version}/board/items/${encodeURIComponent(card.id)}/status`, card, status),
+    retry: false,
+    onMutate: async () => { await cache.cancelQueries({ queryKey: boardKey, exact: true }) },
+    onSuccess: (_, { card, status }) => {
+      cache.setQueryData<BoardRead>(boardKey, current => current && ({ ...current, board: { ...current.board,
+        items: current.board.items.map(item => item.id === card.id && item.status === card.status ? { ...item, status } : item),
+      } }))
+    },
+    onSettled: () => {
+      moving.current = false
+      setChoice(undefined)
+      void cache.invalidateQueries({ queryKey: boardKey, exact: true })
+    },
+  })
+  const setup = useMutation({
+    mutationFn: (expectedStatuses: string[]) => addBoardStatuses(`${api}/tracker/${version}/board/status-options`, expectedStatuses),
+    retry: false,
+    onMutate: async () => { await cache.cancelQueries({ queryKey: boardKey, exact: true }) },
+    onSettled: () => {
+      moving.current = false
+      setStatusSetup(undefined)
+      void cache.invalidateQueries({ queryKey: boardKey, exact: true })
+    },
+  })
   const checkpoint = useQuery({ queryKey: ['project', projectId, 'board-revision', version], retry: false, enabled: connected && !(board.error instanceof BoardReadPaused),
     queryFn: ({ signal }) => configuration<{ revision: string }>(`${api}/tracker/${version}/board/revision`, signal), refetchInterval: 2500 })
   const revision = checkpoint.data?.revision
@@ -162,22 +197,62 @@ function ConnectedBoard({ projectId, version, canManage }: { projectId: string; 
     if (revision === undefined || revision === seen.current) return
     const previous = seen.current
     seen.current = revision
-    if (previous !== undefined) void cache.invalidateQueries({ queryKey: ['project', projectId, 'board', version], exact: true })
+    if (previous !== undefined && !moving.current) void cache.invalidateQueries({ queryKey: ['project', projectId, 'board', version], exact: true })
   }, [cache, projectId, version, revision])
   if (!connected) return github.isPending ? <p role="status">Checking GitHub connection…</p> : <p className="notice">
     GitHub connection not verified. <Link to={`/projects/${projectId}/connections?provider=github`}>Check connection</Link>
   </p>
+  const canEdit = canManage && github.data?.canWrite === true
+  const snapshot = board.data?.board
+  const busy = move.isPending || setup.isPending || board.isFetching
+  const missingStatuses = snapshot ? standardStatuses.filter(status =>
+    !snapshot.statuses.some(existing => existing.toLowerCase() === status.toLowerCase())) : []
+  /** Preserve the observed source status when a user chooses a destination. */
+  function applyMove(card: Card, status: string) {
+    if (!canEdit || moving.current || board.isError || status === card.status) return
+    moving.current = true
+    setup.reset()
+    move.mutate({ card, status })
+  }
   return <div className="project-board-content">
     <div className="button-row project-board-toolbar">
-      <button type="button" className="button button-secondary" disabled={board.isFetching} onClick={() => void board.refetch()}>
+      <button type="button" className="button button-secondary" disabled={busy} onClick={() => void board.refetch()}>
         <Icon name="refresh" /> Refresh board
       </button>
       {board.isFetching ? <p className="secondary" role="status">{board.data ? 'Refreshing the GitHub board…' : 'Loading the active GitHub board…'}</p>
         : board.isSuccess ? <p className="secondary">Read at {new Date(board.dataUpdatedAt).toLocaleTimeString()}.</p> : null}
     </div>
     {board.isError ? <p role="alert" className="notice error">{board.error.message}</p> : null}
+    {canManage && !canEdit && board.data ? <p className="notice">Status editing requires GitHub Projects write access.{' '}
+      {canAuthorize ? <Link to={`/projects/${projectId}/connections?provider=github`}>Authorize board writing in Connections</Link>
+        : 'Ask a workspace Manager to authorize board writing.'}</p> : null}
+    {!canManage && snapshot ? <p className="secondary">Only project Managers can move cards.</p> : null}
+    {snapshot && missingStatuses.length > 0 ? <div className="notice project-board-status-setup">
+      <p>{snapshot.statuses.length === 1 ? `GitHub only has ${snapshot.statuses[0]} configured. Cards in that status cannot be moved yet.`
+        : 'You can add the missing standard statuses in GitHub.'} Missing: {missingStatuses.join(', ')}.</p>
+      {canEdit ? <button type="button" className="button button-secondary" aria-haspopup="dialog" disabled={busy || board.isError}
+        onClick={event => {
+          event.currentTarget.focus()
+          setStatusSetup({ title: snapshot.title, current: snapshot.statuses, missing: missingStatuses })
+        }}>Add missing statuses</button> : null}
+    </div> : null}
+    {setup.isSuccess ? <p className="notice" role="status">{setup.data.length ? `Added GitHub statuses: ${setup.data.join(', ')}.`
+      : 'All standard statuses are already available.'}</p> : null}
+    {setup.isError ? <p className="notice error" role="alert">{setup.error.message}</p> : null}
+    {move.isPending ? <p className="secondary" role="status">Saving status in GitHub…</p> : null}
+    {move.isSuccess ? <p className="notice" role="status">Moved “{move.variables.card.title}” to {move.variables.status}.</p> : null}
+    {move.isError ? <p className="notice error" role="alert">{move.error.message}</p> : null}
     {board.data && (!board.isError || board.error instanceof BoardReadBusy) ? (
-      <GitHubBoard board={board.data.board} featurePath={`/projects/${projectId}/features`} renderCardActions={(card) => card.linkedFeatureId
+      <GitHubBoard board={board.data.board} layout={layout} editor={canEdit ? {
+        disabled: busy || board.isError,
+        onMove: applyMove,
+        onChoose: (card, statuses) => setChoice({ card, statuses }),
+      } : undefined} onLayoutChange={next => setParams(current => {
+        const updated = new URLSearchParams(current)
+        if (next === 'workflow') updated.delete('boardView')
+        else updated.set('boardView', next)
+        return updated
+      })} featurePath={`/projects/${projectId}/features`} renderCardActions={(card) => card.linkedFeatureId
         ? <div className="button-row board-card-actions"><Link className="button button-secondary" to={`/projects/${projectId}/features/${card.linkedFeatureId}`}>Open in Prism <Icon name="arrow" /></Link></div>
         : canManage && card.linkProof && !board.isFetching ? <div className="button-row board-card-actions">
           <button className="button button-secondary" type="button" aria-haspopup="dialog" onClick={() => setReview({ title: card.title, proof: card.linkProof! })}>Link existing feature</button>
@@ -185,6 +260,76 @@ function ConnectedBoard({ projectId, version, canManage }: { projectId: string; 
             state={{ boardCard: { key: `github-card-${card.id}`, name: card.title.slice(0, 160), proof: card.linkProof } }}>Add Prism details</Link>
         </div> : null} />
     ) : null}
+    {choice ? <CreateDialog title={`Move ${choice.card.title}`} description="Choose the new Status for this card in GitHub Projects."
+      submitLabel="Move card" pendingLabel="Moving…" pending={move.isPending} error={null} submitIcon={false}
+      submitDisabled={!canEdit || board.isError}
+      onDismiss={() => setChoice(undefined)} onSubmit={event => {
+        event.preventDefault()
+        const status = new FormData(event.currentTarget).get('status')
+        if (typeof status === 'string' && choice.statuses.includes(status)) applyMove(choice.card, status)
+      }}>
+      <label className="form-field">GitHub status<select name="status" defaultValue={choice.statuses.length === 1 ? choice.statuses[0] : ''} required>
+        <option value="" disabled>Select a status</option>
+        {choice.statuses.map(status => <option key={status} value={status}>{status}</option>)}
+      </select></label>
+    </CreateDialog> : null}
+    {statusSetup ? <CreateDialog title="Add missing GitHub statuses" description={`Add these options to the Status field on ${statusSetup.title}. Existing statuses and cards stay as they are.`}
+      submitLabel="Add statuses" pendingLabel="Adding…" pending={setup.isPending} error={null} submitIcon={false}
+      submitDisabled={!canEdit || board.isError} onDismiss={() => setStatusSetup(undefined)} onSubmit={event => {
+        event.preventDefault()
+        if (!canEdit || moving.current || board.isError) return
+        moving.current = true
+        move.reset()
+        setup.mutate(statusSetup.current)
+      }}>
+      <ul className="compact-list">{statusSetup.missing.map(status => <li key={status}>{status}</li>)}</ul>
+    </CreateDialog> : null}
     {review ? <LinkExistingFeatureDialog projectId={projectId} title={review.title} proof={review.proof} onDismiss={() => setReview(undefined)} /> : null}
   </div>
+}
+
+const standardStatuses = ['Todo', 'In Progress', 'In Review', 'Done']
+
+/** A confirmed list is followed by a fresh board read; an uncertain write is never retried. */
+async function addBoardStatuses(url: string, expectedStatuses: string[]): Promise<string[]> {
+  const fallback = 'GitHub did not confirm the new statuses. Check the refreshed board before trying again.'
+  const response = await fetch(url, { method: 'POST', cache: 'no-store', redirect: 'error',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedStatuses }),
+  }).catch(() => { throw new Error(fallback) })
+  const result = await response.json().catch(() => null)
+  if (response.ok && result?.outcome === 'Confirmed' && Array.isArray(result.added)
+    && result.added.every((status: unknown) => typeof status === 'string')) return result.added
+  if (result?.outcome === 'StatusChanged') throw new Error('The GitHub status options changed. Review the refreshed list before trying again.')
+  if (result?.outcome === 'StatusUnavailable') throw new Error('GitHub did not return an editable Status field. Open the board in GitHub to check its settings.')
+  if (result?.outcome !== 'Unconfirmed' && typeof result?.outcome === 'string' && Object.hasOwn(moveErrors, result.outcome))
+    throw new Error(moveErrors[result.outcome])
+  if (response.status === 401 || response.status === 403) throw new Error('Your Prism session does not have permission to add board statuses.')
+  if (response.status === 409 && typeof result?.title === 'string') throw new Error(result.title)
+  throw new Error(fallback)
+}
+
+const moveErrors: Record<string, string> = {
+  WriteAccessRequired: 'GitHub Projects write authorization is required. Check the connection before trying again.',
+  AccessDenied: 'The connected GitHub account cannot edit this board.',
+  StatusChanged: 'This card’s status changed in GitHub. Check the refreshed board before moving it again.',
+  StatusUnavailable: 'This status is no longer available in GitHub. Check the refreshed board.',
+  TrackerChanged: 'The active tracker changed. Reload Features before moving a card.',
+  ItemUnavailable: 'This card is no longer editable on the active board.',
+  RateLimited: 'GitHub is rate limiting changes. Wait before moving this card again.',
+  Unconfirmed: 'GitHub did not confirm the move. Check the refreshed status before trying again.',
+  Unavailable: 'GitHub could not verify this card. Its status was not changed by Prism.',
+}
+
+/** A move is never retried automatically, even when the provider reply is lost. */
+async function moveBoardCard(url: string, card: Card, status: string) {
+  const fallback = moveErrors.Unconfirmed
+  const response = await fetch(url, { method: 'PUT', cache: 'no-store', redirect: 'error',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedStatus: card.status, status, nodeId: card.nodeId ?? null }),
+  }).catch(() => { throw new Error(fallback) })
+  const result = await response.json().catch(() => null)
+  if (response.ok && result?.outcome === 'Confirmed' && result.status === status) return
+  if (typeof result?.outcome === 'string' && Object.hasOwn(moveErrors, result.outcome)) throw new Error(moveErrors[result.outcome])
+  if (response.status === 401 || response.status === 403) throw new Error('Your Prism session does not have permission to move this card.')
+  if (response.status === 409 && typeof result?.title === 'string') throw new Error(result.title)
+  throw new Error(fallback)
 }

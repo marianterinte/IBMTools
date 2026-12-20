@@ -1,6 +1,7 @@
 namespace DevPrism.Api.Mcp;
 
 using System.Security.Cryptography;
+using System.Security.Claims;
 using System.Text.Json;
 using DevPrism.Api.Local;
 using DevPrism.Api.Projects;
@@ -93,17 +94,30 @@ internal static class GitHubProjectsEndpoints
             var attempt = state.Count == 1 ? auth.Take(state[0], context.Request.Cookies[GitHubAuthorization.Cookie]) : null;
             if (attempt is null) return Return(null, "expired");
             context.Response.Cookies.Delete(GitHubAuthorization.Cookie, CallbackCookie());
-            IResult Finish(string status) => attempt.CreateRepository ? Results.Redirect("/projects?new=1&repositoryAuth=" + status) : Return(attempt.ProjectId, status);
+            IResult Finish(string status) => attempt.CleanupActor is not null && attempt.ProjectId is Guid cleanupProject
+                ? Results.Redirect($"/projects/{cleanupProject:D}/details?cleanupAuth={status}")
+                : attempt.CreateRepository ? Results.Redirect("/projects?new=1&repositoryAuth=" + status) : Return(attempt.ProjectId, status);
             if (query.ContainsKey("error")) return Finish("cancelled");
             if (query["code"] is not { Count: 1 } codes || codes[0] is not { } code) return Finish("failed");
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromSeconds(35));
             try
             {
-                if (attempt.ProjectId is Guid project && !await WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == project, deadline.Token))
-                    return Return(null, "failed");
+                // The OAuth callback is outside the workspace API group.
+                if (!Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)
+                    || attempt.CleanupActor is Guid expectedActor && actor != expectedActor) return Finish("failed");
+                if (attempt.ProjectId is Guid project && !await db.ProjectMemberships.AnyAsync(row => row.ProjectId == project
+                    && row.UserId == actor && (attempt.CleanupActor == null || row.CanManageProject), deadline.Token)) return Finish("failed");
                 var token = await auth.Exchange(code, attempt, deadline.Token);
                 if (token is null) return Finish("failed");
+                if (attempt.CleanupActor is not null && attempt.ProjectId is Guid target)
+                {
+                    if (await GitHubRepositoryProvisioning.Owner(token, deadline.Token) is not { } owner
+                        || await ProjectEndpoints.CleanupGitHubOwner(target, db, deadline.Token) is not { } approved
+                        || !string.Equals(owner, approved, StringComparison.OrdinalIgnoreCase)) return Finish("unverified");
+                    auth.AcceptDeletion(target, actor, owner, token);
+                    return Finish("connected");
+                }
                 if (attempt.CreateRepository)
                 {
                     if (await GitHubRepositoryProvisioning.Owner(token, deadline.Token) is not { } owner) return Finish("unverified");
@@ -186,7 +200,7 @@ internal static class GitHubProjectsEndpoints
     private static IResult Return(Guid? projectId, string status) => Results.Redirect(
         (projectId is Guid id ? $"/projects/{id:D}/connections" : "/settings/mcp") + "?githubAuth=" + status);
 
-    private static CookieOptions CallbackCookie() => new()
+    internal static CookieOptions CallbackCookie() => new()
     {
         Path = GitHubAuthorization.Callback, Secure = true, HttpOnly = true,
         SameSite = SameSiteMode.Lax, MaxAge = TimeSpan.FromMinutes(10),

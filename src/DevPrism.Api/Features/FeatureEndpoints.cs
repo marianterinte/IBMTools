@@ -18,8 +18,11 @@ internal static partial class FeatureEndpoints
         features.MapGet("/{featureId:guid}", Get).WithName("GetFeature")
             .Produces<FeatureSummary>().Produces(404).ProducesProblem(503);
         features.MapPost("", Create)
+            .AllowProjectMember()
             .Produces<FeatureSummary>(201).ProducesValidationProblem().Produces(404)
             .ProducesProblem(409).ProducesProblem(503);
+        features.MapPut("/{featureId:guid}/proposal", EditProposal).AllowProjectMember().Produces<FeatureSummary>()
+            .ProducesValidationProblem().Produces(403).Produces(404).ProducesProblem(409);
         features.MapDelete("/{featureId:guid}", Delete)
             .Produces(204).ProducesValidationProblem().Produces(404)
             .ProducesProblem(403).ProducesProblem(409).ProducesProblem(503);
@@ -30,7 +33,7 @@ internal static partial class FeatureEndpoints
     private const int PageSize = 50;
 
     /// <summary>Returns a bounded, cursor-based page of this project's local registry.</summary>
-    private static async Task<IResult> List(Guid projectId, string? search, string? kind, string? after, string? status,
+    private static async Task<IResult> List(Guid projectId, string? search, string? kind, string? after, string? status, bool? mine,
         DevPrismDbContext db, IConfiguration configuration, CancellationToken ct)
     {
         if (!DatabaseConfigured(configuration)) return Unavailable();
@@ -42,14 +45,14 @@ internal static partial class FeatureEndpoints
         try
         {
             if (!await OwnsProject(db, projectId, ct)) return Results.NotFound();
-            return Results.Ok(await SearchRegistry(db, projectId, term, kind, after, PageSize, ct, status));
+            return Results.Ok(await SearchRegistry(db, projectId, term, kind, after, PageSize, ct, status, mine == true ? db.WorkspaceUserId : null));
         }
         catch (Exception error) when (error is NpgsqlException or TimeoutException) { return Unavailable(); }
     }
 
     /// <summary>Shared registry query. Callers must validate the filter and authorize the project.</summary>
     internal static async Task<FeatureList> SearchRegistry(DevPrismDbContext db, Guid projectId, string? term,
-        string? kind, string? after, int limit, CancellationToken ct, string? status = null)
+        string? kind, string? after, int limit, CancellationToken ct, string? status = null, Guid? author = null)
     {
         var scope = db.Features.AsNoTracking().Where(row => row.ProjectId == projectId);
         scope = status switch
@@ -60,6 +63,7 @@ internal static partial class FeatureEndpoints
             _ => scope.Where(row => row.ArchivedAt == null),
         };
         if (kind is not null) scope = scope.Where(row => row.Kind == kind);
+        if (author is Guid user) scope = scope.Where(row => row.CreatedBy == user);
         if (!string.IsNullOrEmpty(term))
         {
             var lower = term.ToLowerInvariant();
@@ -96,6 +100,7 @@ internal static partial class FeatureEndpoints
             if (!await OwnsProject(db, projectId, ct)) return Results.NotFound();
             if (Validate(projectId, request, time, out var feature) is { } error) return error;
             if (feature is null) throw new InvalidOperationException();
+            feature.CreatedBy = db.WorkspaceUserId;
             db.Features.Add(feature);
             await db.SaveChangesAsync(ct);
             return Results.CreatedAtRoute("GetFeature", new { projectId, featureId = feature.Id }, ToSummary(feature));
@@ -112,6 +117,41 @@ internal static partial class FeatureEndpoints
     private static Task<bool> OwnsProject(DevPrismDbContext db, Guid projectId, CancellationToken ct)
     {
         return WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == projectId, ct);
+    }
+
+    /// <summary>Changes a locally authored proposal; an existing wizard delivery owns its own brief revision.</summary>
+    private static async Task<IResult> EditProposal(Guid projectId, Guid featureId, ProposalEdit input, HttpContext context,
+        DevPrismDbContext db, TimeProvider clock, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (await db.Database.SqlQuery<Guid>($"SELECT id AS \"Value\" FROM projects WHERE id = {projectId} FOR UPDATE").ToArrayAsync(ct) is not [_])
+            return Results.NotFound();
+        var feature = await db.Features.SingleOrDefaultAsync(row => row.ProjectId == projectId && row.Id == featureId, ct);
+        if (feature is null) return Results.NotFound();
+        if (!context.CanManageProject() && feature.CreatedBy != db.WorkspaceUserId) return Results.StatusCode(403);
+        if (feature.Version != input.Version || feature.ArchivedAt is not null || feature.DoneAt is not null
+            || await db.FeatureDeliveryPlans.AnyAsync(row => row.ProjectId == projectId && row.FeatureId == featureId, ct))
+            return Results.Problem(statusCode: 409, title: "The feature changed, is closed, or has a separate delivery brief.");
+        if (Validate(projectId, new(feature.Key, input.Name, input.Description, feature.Kind), clock, out var updated) is { } error) return error;
+        if (updated is null) throw new InvalidOperationException();
+        if (feature.Name != updated.Name || feature.Description != updated.Description)
+        {
+            var entry = db.Entry(feature);
+            entry.Property(row => row.Name).CurrentValue = updated.Name;
+            entry.Property(row => row.Description).CurrentValue = updated.Description;
+            feature.Version++;
+            var work = await db.TeamFeatureWork.SingleOrDefaultAsync(row => row.ProjectId == projectId && row.FeatureId == featureId, ct);
+            if (work is not null)
+            {
+                var data = TeamWorkData.Read(work);
+                work.Data = (data with { Revision = data.Revision + 1, Requested = false,
+                    Criteria = data.Criteria.Select(item => item with { Revision = item.Revision + 1 }).ToArray() }).Serialize();
+                work.Version++;
+            }
+            await db.SaveChangesAsync(ct);
+        }
+        await transaction.CommitAsync(ct);
+        return Results.Ok(ToSummary(feature));
     }
 
     /// <summary>Builds validated local fields identically for manual, chat, and board-derived creation.</summary>
@@ -155,6 +195,7 @@ internal static partial class FeatureEndpoints
 
     /// <summary>Client-supplied editable metadata, never project ownership.</summary>
     internal sealed record FeatureRequest(string? Key, string? Name, string? Description, string? Kind = null);
+    internal sealed record ProposalEdit(long Version, string? Name, string? Description);
 
     /// <summary>Local feature metadata and current optimistic revision.</summary>
     internal sealed record FeatureSummary(Guid Id, string Key, string Name, string Description, long Version, string Kind,

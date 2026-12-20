@@ -52,6 +52,7 @@ internal static class FeatureBoardLinkEndpoints
             {
                 if (FeatureEndpoints.Validate(projectId, input.NewFeature!, time, out var feature) is { } invalid) return invalid;
                 if (feature is null) throw new InvalidOperationException();
+                feature.CreatedBy = db.WorkspaceUserId;
                 db.Features.Add(feature);
                 featureId = feature.Id;
             }

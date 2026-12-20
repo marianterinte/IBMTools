@@ -13,6 +13,7 @@ public sealed class ProjectRecord
     public string? BackendStack { get; set; }
     public string? FrontendStack { get; set; }
     public string? GitHubRepository { get; set; }
+    public string? TeamTargetBranch { get; set; }
     public string? CodeRules { get; set; }
     public long? CodeRulesRevision { get; set; }
     public string? Provisioning { get; set; }

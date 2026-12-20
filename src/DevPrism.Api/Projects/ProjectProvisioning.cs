@@ -16,7 +16,8 @@ internal static partial class ProjectEndpoints
     internal sealed record SetupLink(string Provider, string State, string Target, string? Url = null, Guid? ResourceId = null, string? BoardViewUrl = null);
     private const string GitHubBoard = "GitHubBoard";
     private static readonly ConcurrentDictionary<Guid, byte> SetupInProgress = new();
-    private sealed record SetupJournal(SetupInput Approved, SetupLink[] Links, string? BackendStack = null, string? FrontendStack = null);
+    private sealed record SetupJournal(SetupInput Approved, SetupLink[] Links, string? BackendStack = null, string? FrontendStack = null,
+        CleanupReceipt[]? Cleanup = null);
 
     /// <summary>Each selected integration can be checked independently; the unfiltered route remains available.</summary>
     private static async Task<IResult> ReadSetup(string? provider, GitHubAuthorization github, PenpotLocalSession penpot, GrafanaLocalSession grafana, CancellationToken ct)
@@ -139,7 +140,7 @@ internal static partial class ProjectEndpoints
         {
             var row = await WorkspaceAccess.Visible(db).SingleOrDefaultAsync(item => item.Id == projectId, ct);
             if (row is null) return Results.NotFound();
-            if (Journal(row) is { } journal)
+            if (Journal(row) is { Cleanup: null } journal)
                 foreach (var link in journal.Links.Where(link => link.State != "Created"))
                     journal = await SaveLink(row, journal, await ObserveLink(projectId, journal, link, github, penpot, grafana, ct), db, ct);
             return Results.Ok(Summarize(row, config, true));

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 
-const origin = 'https://localhost:5081'
+const origin = process.env.PRISM_E2E_DISPOSABLE === '1' ? 'https://localhost:5082' : 'https://localhost:5081'
 const projectId = process.env.PRISM_E2E_PROJECT_ID
 const managerPassword = process.env.PRISM_E2E_MANAGER_PASSWORD
 const developerPassword = process.env.PRISM_E2E_DEVELOPER_PASSWORD

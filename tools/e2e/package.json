@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "test": "node --test team-auth.test.mjs",
-    "test:demo-reset": "node --test demo-reset.test.mjs"
+    "test:demo-reset": "node --test demo-reset.test.mjs",
+    "test:core-features": "node --test core-features.test.mjs",
+    "test:team-v3": "node --test team-v3.test.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.65.2"

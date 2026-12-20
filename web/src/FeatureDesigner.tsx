@@ -9,6 +9,7 @@ import { Badge, ContextCard, Icon, PageIntro, WorkspaceColumns } from './Workspa
 import { ToggleSwitch } from './ToggleSwitch'
 import { useWorkspaceSession } from './workspaceSessionContext'
 import { PenpotLayoutPreview, PenpotPreviewControls, type PenpotLayout } from './PenpotLayoutPreview'
+import { ProjectBrain } from './ProjectBrain'
 
 type DesignMode = 'none' | 'existing' | 'manual' | 'penpot-ai'
 type DesignProvider = 'Figma' | 'PenpotLocal'
@@ -223,6 +224,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
                 onChange={event => { setCriteria(event.target.value); event.currentTarget.setCustomValidity('') }} />
               <small id="design-criteria-hint">Up to four observable outcomes, one per line (140 characters each).</small></div>
           </fieldset>
+          <ProjectBrain projectId={projectId} exclude={revision?.featureId} text={[title, description || idea, criteria].join('\n')} />
         </section>
         <section className="panel" aria-labelledby="design-attachment-heading">
           <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="design-attachment-heading">Design</h2><p>Create a frame in Penpot or attach an existing design.</p></div><Badge tone="neutral">Optional</Badge></div>

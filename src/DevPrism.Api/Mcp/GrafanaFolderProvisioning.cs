@@ -7,7 +7,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using DevPrism.Api.Projects;
 
-internal static class GrafanaFolderProvisioning
+internal static partial class GrafanaFolderProvisioning
 {
     private static readonly HttpClient Http = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false })
         { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = 128 * 1024 };
@@ -68,7 +68,7 @@ internal static class GrafanaFolderProvisioning
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             if (body is not null) request.Content = JsonContent.Create(body);
             using var response = await Http.SendAsync(request, ct);
-            if (!response.IsSuccessStatusCode || method == HttpMethod.Post) return (response.StatusCode, default);
+            if (!response.IsSuccessStatusCode || method != HttpMethod.Get) return (response.StatusCode, default);
             using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(ct));
             return (response.StatusCode, json.RootElement.Clone());
         }

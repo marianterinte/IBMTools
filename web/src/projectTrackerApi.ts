@@ -9,7 +9,7 @@ export const trackerKey = (projectId: string) => ['project', projectId, 'tracker
 export function useTrackerGitHubAccess(projectId: string) {
   return useQuery({ queryKey: ['project', projectId, 'tracker', 'github-access'], retry: false, gcTime: 0,
     refetchInterval: 60_000,
-    queryFn: async ({ signal }): Promise<{ connected: boolean }> => {
+    queryFn: async ({ signal }): Promise<{ connected: boolean; canWrite?: boolean }> => {
       const response = await fetch(`/api/v1/projects/${projectId}/tracker/github-access`, { signal, cache: 'no-store' })
       if (!response.ok) throw new Error('Could not check access to the GitHub board.')
       return response.json()

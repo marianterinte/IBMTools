@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
 /// <summary>Chooses one tracker from saved links without modifying the provider or promoting a read permission.</summary>
-internal static class ProjectTrackerEndpoints
+internal static partial class ProjectTrackerEndpoints
 {
     /// <summary>Registers local active settings and an explicit, read-only board request.</summary>
     internal static void MapProjectTrackers(this RouteGroupBuilder api)
@@ -25,10 +25,18 @@ internal static class ProjectTrackerEndpoints
             .Produces<GitHubProjectsRemote.Observation>(404).ProducesProblem(409).Produces<GitHubProjectsRemote.Observation>(429)
             .Produces<GitHubProjectsRemote.Observation>(500).ProducesProblem(501).Produces<GitHubProjectsRemote.Observation>(502)
             .ProducesProblem(503).Produces<GitHubProjectsRemote.Observation>(504);
+        tracker.MapPut("/{version:guid}/board/items/{itemId:long}/status", MoveCard).Produces<GitHubBoardStatus.Result>()
+            .ProducesValidationProblem().Produces(401).Produces(403).Produces(404).ProducesProblem(409)
+            .Produces<GitHubBoardStatus.Result>(409).Produces<GitHubBoardStatus.Result>(429)
+            .Produces<GitHubBoardStatus.Result>(502).ProducesProblem(503);
+        tracker.MapPost("/{version:guid}/board/status-options", AddBoardStatuses).Produces<GitHubBoardStatus.SetupResult>()
+            .ProducesValidationProblem().Produces(401).Produces<GitHubBoardStatus.SetupResult>(403).Produces(404)
+            .Produces<GitHubBoardStatus.SetupResult>(409).Produces<GitHubBoardStatus.SetupResult>(429)
+            .Produces<GitHubBoardStatus.SetupResult>(502).ProducesProblem(503);
     }
 
     /// <summary>Reports whether the active GitHub tracker has an eligible local grant, without calling GitHub.</summary>
-    private static async Task<IResult> ReadGitHubAccess(Guid projectId, DevPrismDbContext db, IConfiguration configuration,
+    private static async Task<IResult> ReadGitHubAccess(Guid projectId, HttpContext context, DevPrismDbContext db, IConfiguration configuration,
         GitHubAuthorization auth, CancellationToken ct)
     {
         if (!Configured(configuration)) return Unavailable();
@@ -38,7 +46,7 @@ internal static class ProjectTrackerEndpoints
             var grant = active?.Provider == SourceSelection.GitHub && SourceSelection.TryRead(SourceSelection.GitHub, active.ScopeKey, out var source)
                 && GitHubProjectRef.TryParse(new Uri(source.SourceUrl), out var board)
                 ? await ProjectEndpoints.BoardGrant(projectId, board, db, auth, ct) : null;
-            return Results.Ok(new GitHubAccess(grant is not null));
+            return Results.Ok(new GitHubAccess(grant is not null, context.CanManageProject() && grant?.CanWriteProjects == true));
         }
         catch (Exception error) when (DatabaseError(error)) { return Unavailable(); }
     }
@@ -194,7 +202,7 @@ internal static class ProjectTrackerEndpoints
     internal sealed record Active(Guid SelectionId, Guid Version, string Provider, string SourceUrl, bool BoardReadSupported);
     internal sealed record Settings(Active? Active);
     internal sealed record BoardCheckpoint(string Revision);
-    internal sealed record GitHubAccess(bool Connected);
+    internal sealed record GitHubAccess(bool Connected, bool CanWrite);
     private sealed record DeliveredCard(Guid FeatureId, string IssueUrl);
     internal sealed record ActiveRow(Guid Id, Guid Version, string Provider, string ScopeKey);
 }

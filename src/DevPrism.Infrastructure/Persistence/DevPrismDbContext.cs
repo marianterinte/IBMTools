@@ -17,6 +17,8 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
 
     /// <summary>Returns locally authored features within a caller-supplied project scope.</summary>
     public DbSet<FeatureRecord> Features => Set<FeatureRecord>();
+    public DbSet<TeamFeatureWorkRecord> TeamFeatureWork => Set<TeamFeatureWorkRecord>();
+    public DbSet<TeamGitHubIdentity> TeamGitHubIdentities => Set<TeamGitHubIdentity>();
 
     /// <summary>Returns local decision history scoped by project and feature.</summary>
     public DbSet<DecisionVersionRecord> Decisions => Set<DecisionVersionRecord>();
@@ -61,6 +63,7 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         project.Property(row => row.BackendStack).HasColumnName("backend_stack").HasMaxLength(30);
         project.Property(row => row.FrontendStack).HasColumnName("frontend_stack").HasMaxLength(30);
         project.Property(row => row.GitHubRepository).HasColumnName("github_repository").HasMaxLength(140);
+        project.Property(row => row.TeamTargetBranch).HasColumnName("team_target_branch").HasMaxLength(255);
         project.Property(row => row.CodeRules).HasColumnName("code_rules").HasColumnType("jsonb");
         project.Property(row => row.CodeRulesRevision).HasColumnName("code_rules_revision").IsConcurrencyToken();
         project.Property(row => row.Provisioning).HasColumnName("provisioning").HasColumnType("jsonb").IsConcurrencyToken();
@@ -115,6 +118,18 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         ConfigureFeatureDelivery(modelBuilder);
         ConfigureWorkspaceAccounts(modelBuilder);
         ConfigureDevelopmentCosts(modelBuilder);
+        var work = modelBuilder.Entity<TeamFeatureWorkRecord>();
+        work.ToTable("team_feature_work").HasKey(row => new { row.ProjectId, row.FeatureId });
+        work.Property(row => row.Version).IsConcurrencyToken();
+        work.Property(row => row.Data).HasColumnType("jsonb");
+        work.HasOne<FeatureRecord>().WithMany().HasForeignKey(row => new { row.ProjectId, row.FeatureId })
+            .HasPrincipalKey(row => new { row.ProjectId, row.Id }).OnDelete(DeleteBehavior.Cascade);
+        var identity = modelBuilder.Entity<TeamGitHubIdentity>();
+        identity.ToTable("team_github_identities").HasKey(row => new { row.ProjectId, row.UserId });
+        identity.Property(row => row.AccountId).HasMaxLength(256);
+        identity.Property(row => row.Login).HasMaxLength(100);
+        identity.HasIndex(row => new { row.ProjectId, row.AccountId }).IsUnique();
+        identity.HasOne<ProjectMembership>().WithMany().HasForeignKey(row => new { row.ProjectId, row.UserId }).OnDelete(DeleteBehavior.Cascade);
     }
 
     /// <summary>Indexes the project ledger; deleting a feature does not erase its recorded consumption.</summary>
@@ -299,6 +314,7 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         feature.Property(row => row.Name).HasColumnName("name").HasMaxLength(160);
         feature.Property(row => row.Description).HasColumnName("description").HasMaxLength(2000);
         feature.Property(row => row.CreatedAt).HasColumnName("created_at");
+        feature.Property(row => row.CreatedBy).HasColumnName("created_by");
         feature.Property(row => row.Version).HasColumnName("version").IsConcurrencyToken();
         feature.Property(row => row.DoneAt).HasColumnName("done_at");
         feature.Property(row => row.ArchivedAt).HasColumnName("archived_at");

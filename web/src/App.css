@@ -212,6 +212,7 @@ button:disabled { opacity: .6; cursor: not-allowed; }
 .text-link svg { width: 15px; height: 15px; }
 .entity-list, .decision-list, .compact-list { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
 .feature-registry-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.project-directory-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .entity-link { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 9px; border: 1px solid #30354a; border-radius: 10px; background: #111625; color: var(--text); text-decoration: none; }
 a.entity-link:hover { background: #241e3a; border-color: #6e5596; }
 .entity-link[aria-current='true'], .entity-link[aria-current='true']:hover { border-color: var(--accent); }
@@ -401,16 +402,9 @@ form { min-width: 0; }
 .provider-tabs button:hover { color: var(--text); }
 .mcp-provider-detail .mcp-profile-scope { margin-bottom: 12px; }
 .mcp-provider-detail > .button-row + .secondary { margin-top: 10px; }
-.github-board-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
 .workspace-shell .github-board-heading h3 { margin: 0; }
-.github-board-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr)); gap: 10px; margin-top: 12px; }
-.github-board-column { min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-low); }
-.github-board-column h4 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 8px; font-size: .85rem; }
-.github-board-column :is(h4 span, li small) { color: var(--muted); font-size: .75rem; }
-.github-board-column li { background: var(--surface); border-color: var(--line); }
-.github-board-column li small { display: block; margin-top: 3px; }
 .board-card-actions { margin-top: 8px; }
-.project-board-content { display: grid; gap: 8px; }
+.project-board-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .project-board-toolbar { align-items: center; margin: 0; }
 .project-board-content > .github-board { margin-top: 0; }
 .panel-heading > .app-preview-status { flex: 0 0 auto; }
@@ -550,8 +544,6 @@ form { min-width: 0; }
   & :is(.button-primary, .skip-link) { background: var(--action); border-color: var(--accent); box-shadow: none; }
   & .button-primary:hover { background: var(--action-hover); }
   & :is(input, select, textarea) { background: var(--surface-low); border-color: var(--control-border); }
-  & .github-board-column li { background: var(--surface-raised); border-color: var(--line); }
-  & .github-board-column :is(h4, li .text-link) { font-size: .9rem; }
   & .notice { color: var(--text); background: var(--surface-raised); border-color: var(--line); }
   & .notice.error { color: var(--danger); background: color-mix(in srgb, var(--surface) 88%, var(--danger)); border-color: var(--danger); }
   & .badge { color: var(--muted); background: var(--surface-low); border-color: var(--line); }

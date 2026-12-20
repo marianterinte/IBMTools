@@ -109,7 +109,8 @@ internal static partial class ProjectChatEndpoints
         var projectVersion = await db.Projects.Where(row => row.Id == projectId).Select(row => row.Version).SingleAsync(ct);
         var snapshot = new WizardSnapshot(description, "", "", Guid.Empty, "", projectVersion, "", [], false, proposal,
             ManualBrief: true, BriefDesign: link);
-        db.Features.Add(feature!);
+        feature!.CreatedBy = db.WorkspaceUserId;
+        db.Features.Add(feature);
         db.FeatureDeliveryPlans.Add(new() { Id = input.RequestId, ProjectId = projectId, FeatureId = feature!.Id,
             Snapshot = JsonSerializer.Serialize(snapshot), ApprovedPlan = approved, State = "BriefSaved", UpdatedAt = DatabaseTime(clock) });
         if (designReceipt is not null && designSnapshot?.PenpotAttempt is { } attempt)
