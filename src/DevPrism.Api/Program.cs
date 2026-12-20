@@ -47,6 +47,8 @@ builder.Services.AddSingleton<GitHubRepositoryRun>();
 builder.Services.AddSingleton<DotNetReactBootstrap>();
 builder.Services.AddSingleton<BoardItemProofs>();
 builder.Services.AddSingleton<DishRatingPreview>();
+if (builder.Configuration.GetValue<bool>("AppPreview:StartOnStartup"))
+    builder.Services.AddHostedService<DemoPreviewStartup>();
 
 var app = builder.Build();
 app.UseExceptionHandler();

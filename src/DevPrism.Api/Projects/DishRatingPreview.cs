@@ -97,6 +97,26 @@ internal sealed partial class DishRatingPreview(IConfiguration config, IHostAppl
     /// <summary>Serializes lifecycle actions and keeps an accepted operation independent of browser navigation.</summary>
     internal Status Request(Guid projectId, bool start) => Request(projectId, start ? Operation.Start : Operation.Stop);
 
+    /// <summary>On workstation startup, resume an owned stopped pod or create the configured preview from checkout.</summary>
+    internal async Task<string> RestoreOnStartup(Guid projectId, string? repository, CancellationToken ct)
+    {
+        if (ProfileFor(projectId) is not { } profile) return "NotConfigured";
+        var status = await Read(projectId, repository, ct);
+        if (status.State == "Stopped") return Request(projectId, start: true).State;
+        if (status.State != "Unavailable") return status.State;
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            // After a machine restart the preview can still exist, with its images and exact revision intact.
+            if (await FindPod(profile, deadline.Token) is not { State: "Exited" or "Stopped" } pod) return status.State;
+            await Require(profile, ["pod", "start", pod.Id], "Could not resume the existing DishRating preview pod.", deadline.Token);
+            return "Resumed";
+        }
+        catch (Exception error) when (!ct.IsCancellationRequested && IsOperationFailure(error)) { return "Unavailable"; }
+    }
+
     /// <summary>Lets the configured preview project explicitly recover a stopped Windows Podman machine.</summary>
     internal Status RequestPodmanStart(Guid projectId) => OperatingSystem.IsWindows() ? Request(projectId, Operation.StartPodman)
         : new("NotConfigured", "This preview can only start the Podman machine on Windows.");

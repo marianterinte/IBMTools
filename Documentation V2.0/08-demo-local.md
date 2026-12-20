@@ -1,5 +1,15 @@
 # Pornire manuală — demo local Prism, Penpot, Figma, Grafana și DishRating
 
+## Pornire cu o singură comandă
+
+Din rădăcina `IBMTools`, rulează `starter.bat` (în PowerShell: `./starter.bat`). Poți și să deschizi fișierul din Explorer. Starterul construiește pachetul când trebuie să pornească Prism, verifică PostgreSQL, pornește Podman rootless, Penpot și Penpot MCP, Grafana, Grafana MCP și Loki, apoi repornește podul DishRating oprit sau construiește preview-ul din checkout-ul local dacă podul nu există. Deschide Prism la `https://localhost:5081/projects`. Poți folosi `-NoBrowser`, `-PrismOnly` sau `-Restart`; `-Restart` reconstruiește pachetul și înlocuiește instanța pornită anterior de starter. Dacă portul este ocupat de o altă instanță, oprește-o explicit înainte de această opțiune.
+
+Pentru această comandă, stația trebuie să aibă SDK-urile fixate în repo, PostgreSQL dedicat, certificatul HTTPS de încredere și lansatorul privat `.local/start-bootstrap-preview.ps1`. Lansatorul furnizează conexiunea PostgreSQL din stocul stației. Păstrează setările existente `AppPreview`, `Monitoring` și `DemoReset` în `.local/starter.settings.json` (poți prelua `appsettings.Production.json` din pachetul demo provisionat). Dacă PostgreSQL este un serviciu Windows, `Starter:PostgresService` poate indica numele lui, de exemplu `postgresql-x64-17`; contul trebuie să aibă permisiunea de a porni serviciul. Pentru migrări folosește procedura din [runbook-ul Windows](05-pornire-si-operare.md) sau configurează upgrade-ul aditiv cu ținta exactă în secțiunea `Database` din același fișier local. Figma Desktop continuă să fie opțional; Penpot canvas cere sesiunea din editor.
+
+Codul de ieșire este `0` când verificările au trecut, `1` dacă Prism nu a pornit și `2` dacă Prism a pornit, dar o componentă demo nu a fost disponibilă. Logurile sunt în `.local/`.
+
+## Pornire manuală
+
 Rulează comenzile din rădăcina `IBMTools`, în PowerShell 7 (`pwsh`). Pe stația unde PowerShell 7 este portabil, îl poți lansa din Windows PowerShell cu `& .\.tools\powershell-7.7.1\pwsh.exe`. Podman trebuie instalat, iar mașina `podman-machine-default` trebuie să existe deja.
 
 | Serviciu | Cum confirmi că este gata |
