@@ -67,7 +67,7 @@ test('Design feature and New feature: saved briefs, approval boundaries and canv
       await page.getByLabel('Feature name', { exact: true }).fill(`Manual brief ${prefix}`)
       await page.getByLabel('Specification', { exact: true }).fill(brief.description)
       await page.getByLabel('Acceptance criteria').fill(brief.criteria[0])
-      await page.getByRole('button', { name: 'Save designed feature' }).click()
+      await page.getByRole('button', { name: 'Save feature', exact: true }).click()
       await page.waitForURL(url => /\/features\/[0-9a-f-]{36}$/i.test(url.pathname))
       await page.reload()
       const delivery = await api(page, `/api/v1${new URL(page.url()).pathname}/delivery`)
@@ -103,6 +103,85 @@ test('Design feature and New feature: saved briefs, approval boundaries and canv
       assert.equal((await api(dev, `${feature}/visual-design/destination`, 'POST', { provider: 'PenpotLocal' })).status, 403)
       assert.equal((await api(dev, `${apiRoot}/feature-briefs`, 'POST', { ...brief, requestId: randomUUID() })).status, 403)
       assert.deepEqual(await api(page, `${feature}/delivery`), delivery)
+    })
+
+    await t.test('save a generated preview without Penpot and continue from the saved feature', async () => {
+      const layout = { width: 480, height: 360, background: '#ffffff', layers: [
+        { kind: 'rect', x: 0, y: 0, width: 480, height: 80, color: '#aaaaaa' },
+        { kind: 'text', x: 12, y: 12, width: 200, height: 32, color: '#000000', text: 'Preview fixture', fontSize: 22 },
+      ] }
+      const generate = `**${apiRoot}/feature-briefs/generate`
+      const destination = `**${apiRoot}/feature-briefs/penpot/destination`
+      await page.route(generate, route => route.fulfill({ json: { layout } }))
+      await page.route(destination, route => route.fulfill({ json: { status: 'PluginNotConnected' } }))
+      try {
+        const path = `${apiRoot}/feature-briefs`
+        const invalid = { ...brief, requestId: randomUUID(), designPreview: { ...layout, width: 0 } }
+        assert.equal((await api(page, path, 'POST', invalid)).status, 400)
+        await page.goto(`${root}/features/design`)
+        await page.getByLabel('Feature name', { exact: true }).fill(`Saved preview ${prefix}`)
+        await page.getByLabel('Specification', { exact: true }).fill(brief.description)
+        await page.getByLabel('Design option').selectOption('penpot-ai')
+        await page.getByRole('button', { name: 'Generate visual draft with IBM' }).click()
+        await page.getByRole('img', { name: 'Proposed Penpot frame' }).waitFor()
+        await page.getByRole('button', { name: 'Close', exact: true }).click()
+        const confirm = page.getByRole('dialog', { name: 'Close without saving?' })
+        await confirm.getByRole('button', { name: 'Keep editing' }).click()
+        assert.equal(await page.getByRole('button', { name: 'Create in Penpot and save feature' }).count(), 0)
+        const saved = page.waitForResponse(response => new URL(response.url()).pathname === path && response.request().method() === 'POST')
+        await page.getByRole('button', { name: 'Save feature and preview in Prism' }).click()
+        const response = await saved
+        assert.equal(response.status(), 201)
+        const { featureId } = await response.json()
+        await page.waitForURL(`${origin}${root}/features/${featureId}?tab=design`)
+        const receipt = page.getByRole('region', { name: 'Feature saved', exact: true })
+        await receipt.getByText('Feature and design preview saved in Prism.').waitFor()
+        assert.equal(await receipt.getByRole('link', { name: 'Implement feature' }).getAttribute('href'), `${root}/features/new?brief=${featureId}`)
+        assert.equal(await receipt.getByRole('link', { name: 'Back to features' }).getAttribute('href'), `${root}/features?view=prism`)
+        const body = response.request().postDataJSON()
+        assert.deepEqual((await api(page, path, 'POST', body)).data, { featureId })
+        assert.equal((await api(page, path, 'POST', { ...body, designPreview: { ...layout, height: 400 } })).status, 409)
+        await page.reload()
+        await page.getByRole('img', { name: 'Design preview saved in Prism' }).waitFor()
+        const persisted = (await api(page, `${apiRoot}/features/${featureId}/visual-design`)).data
+        assert.equal(persisted.frame, null)
+        assert.equal(persisted.layout.layers[1].text, 'Preview fixture')
+
+        const figmaUrl = 'https://www.figma.com/design/ABCDEFGHIJKLMNOPQRSTUVWXYZ?node-id=1-2'
+        const selection = await api(page, `${apiRoot}/source-selections`, 'POST', { provider: 'Figma', sourceUrl: figmaUrl })
+        assert.ok([200, 201].includes(selection.status))
+        await page.reload()
+        await page.getByRole('button', { name: 'Attach existing design' }).click()
+        const attach = page.getByRole('dialog', { name: 'Attach existing design' })
+        await attach.getByLabel('Saved project design').selectOption(selection.data.id)
+        assert.equal(await attach.getByRole('link', { name: 'Open selected design' }).getAttribute('href'), figmaUrl)
+        await attach.getByRole('button', { name: 'Attach design' }).click()
+        await page.getByRole('link', { name: 'Open in Figma', exact: true }).waitFor()
+        await page.reload()
+        const visualPath = `${apiRoot}/features/${featureId}/visual-design`
+        const linked = (await api(page, visualPath)).data
+        assert.equal(linked.reference.url, figmaUrl)
+        assert.equal(linked.frame, null)
+        assert.deepEqual(linked.layout, persisted.layout)
+        assert.equal((await api(page, `${visualPath}/reference`, 'POST', { version: linked.version, lifecycleRevision: linked.lifecycleRevision,
+          selectionId: selection.data.id })).status, 409)
+
+        await page.route(`**${visualPath}/destination`, route => {
+          assert.deepEqual(route.request().postDataJSON(), { provider: 'Figma', url: figmaUrl })
+          return route.fulfill({ json: { status: 'Ready', url: figmaUrl, pageId: '1:2' } })
+        })
+        await page.getByLabel('Design provider').selectOption('Figma')
+        assert.equal(await page.getByLabel('Figma Design file URL').inputValue(), figmaUrl)
+        await page.getByRole('button', { name: 'Check destination', exact: true }).click()
+        await page.getByRole('button', { name: 'Use saved preview' }).click()
+        const review = page.getByRole('dialog', { name: 'Create frame in Figma?' })
+        await review.getByRole('img', { name: 'Reviewed frame' }).getByText('Preview fixture').waitFor()
+        await review.getByRole('button', { name: 'Cancel', exact: true }).click()
+        await page.unroute(`**${visualPath}/destination`)
+      } finally {
+        await page.unroute(generate)
+        await page.unroute(destination)
+      }
     })
 
     await t.test('saved design: simulated Figma confirmation, lost response, reload, Penpot regeneration and full screen', async () => {
@@ -265,14 +344,14 @@ test('Published delivery: board and merge reviews invalidate a stale GitHub head
   } finally { await browser.close() }
 })
 
-test('Design handoff keeps the saved brief; six similar features reproduce the planning limit', { skip: !project || !fixture || demoOnly || process.env.PRISM_CORE_LIVE !== '1', timeout: 75000 }, async () => {
+test('Existing design handoff explains a missing runner and retains the brief', { skip: !project || !fixture || demoOnly, timeout: 75000 }, async () => {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
     const page = await signIn(browser, 'manager')
     const suffix = randomUUID().slice(0, 8)
-    const slug = `context-limit-${suffix}`
+    const slug = `missing-runner-${suffix}`
     const created = await api(page, '/api/v1/projects', 'POST', {
-      name: `Context limit ${suffix}`, slug, backendStack: '.NET', frontendStack: 'React',
+      name: `Missing runner ${suffix}`, slug, backendStack: '.NET', frontendStack: 'React',
     })
     assert.equal(created.status, 201)
     const path = `/api/v1/projects/${created.data.id}`
@@ -287,25 +366,17 @@ test('Design handoff keeps the saved brief; six similar features reproduce the p
       assert.equal(brief.status, 201)
       const savedId = brief.data.featureId
       await page.goto(`/projects/${created.data.id}/features/new?brief=${savedId}`)
-      const handoff = page.waitForResponse(response => response.url().endsWith(`${path}/features/${savedId}/implementation-plan`)
-        && response.request().method() === 'POST')
-      await page.getByRole('button', { name: 'Review plan', exact: true }).click()
-      const proposal = await handoff
-      assert.equal(proposal.status(), 200)
-      assert.deepEqual((await proposal.json()).proposal.acceptanceCriteria, ['The hint appears when ordering is paused.'])
-      await page.getByRole('heading', { name: 'Review your plan' }).waitFor()
-      assert.equal(await page.getByRole('button', { name: 'Start implementation', exact: true }).isDisabled(), true)
-      for (let number = 1; number <= 6; number++) {
-        const feature = await api(page, `${path}/features`, 'POST', { key: `menu-${number}`, name: `Menu item ${number}` })
-        assert.equal(feature.status, 201)
-      }
-      await page.goto(`/projects/${created.data.id}/features/new`)
-      await page.getByLabel('Describe the feature').fill('In the menu header only, change the visible heading to "Tonight’s specials".')
-      const blocked = page.waitForResponse(response => response.url().endsWith(`${path}/feature-plans`) && response.request().method() === 'POST')
-      await page.getByRole('button', { name: 'Review plan', exact: true }).click()
-      assert.equal((await blocked).status(), 422)
-      await page.getByRole('alert').filter({ hasText: /more local work items or decisions/ }).waitFor()
-      assert.equal((await api(page, `${path}/features`)).data.items.length, 7)
+      await page.getByRole('link', { name: 'Open Team review', exact: true }).waitFor()
+      assert.equal(await page.getByLabel('Automated verification', { exact: true }).count(), 0)
+      assert.equal(await page.getByText(/Create dish checks|Delete dish checks/).count(), 0)
+      assert.equal(await page.getByRole('button', { name: 'Review plan', exact: true }).isDisabled(), true)
+      const blocked = await api(page, `${path}/features/${savedId}/implementation-plan`, 'POST', {})
+      assert.equal(blocked.status, 409)
+      assert.equal(blocked.data.code, 'RunnerProfile')
+      const stored = await api(page, `${path}/features/${savedId}/delivery`)
+      assert.equal(stored.data.state, 'BriefSaved')
+      assert.deepEqual(stored.data.proposal.acceptanceCriteria, ['The hint appears when ordering is paused.'])
+      assert.equal((await api(page, `${path}/features`)).data.items.length, 1)
     } finally {
       const removeProject = () => api(page, path, 'DELETE', { slug, expectedVersion: version })
       let deleted = await removeProject()
@@ -316,6 +387,46 @@ test('Design handoff keeps the saved brief; six similar features reproduce the p
       assert.equal(deleted.status, 204, deleted.data?.title)
       assert.equal((await api(page, path)).status, 404)
     }
+  } finally { await browser.close() }
+})
+
+test('Brief review offers the requested GitHub authorization and never publishes automatically on return', { skip: !project || !fixture || demoOnly, timeout: 45000 }, async () => {
+  const browser = await chromium.launch({ channel: 'chrome' })
+  try {
+    const page = await signIn(browser, 'manager')
+    const saved = await api(page, `${apiRoot}/feature-briefs`, 'POST', { requestId: randomUUID(), title: 'Catalog publication review',
+      description: 'Publish one reviewed catalog brief.', criteria: ['Show the catalog.'] })
+    assert.equal(saved.status, 201)
+    const featureId = saved.data.featureId
+    const path = `${root}/features/${featureId}`
+    const endpoint = `${apiRoot}/features/${featureId}/brief-publication`
+    const requested = []
+    const writes = []
+    let blocker = 'RepositoryAuthorization'
+    await page.route(`**${endpoint}`, route => {
+      if (route.request().method() === 'POST') { writes.push(route.request().postDataJSON()); return route.fulfill({ status: 400 }) }
+      return route.fulfill({ json: blocker ? { reason: 'GitHub authorization required.', blocker }
+        : { approval: { repository: 'fixture/catalog', board: 'https://github.com/users/fixture/projects/1', operation: 'CreateAndLink',
+          expiresAt: new Date(Date.now() + 60_000).toISOString(), title: 'Catalog publication review', body: 'Reviewed content.', column: 'Todo' } } })
+    })
+    await page.route('**/api/v1/mcp/github/connect', route => {
+      requested.push(route.request().postDataJSON())
+      return route.fulfill({ json: { authorizationUrl: 'https://github.com/login/oauth/authorize?fixture=1' } })
+    })
+    await page.route('https://github.com/login/oauth/authorize?fixture=1', route => {
+      blocker = null
+      return route.fulfill({ status: 302, headers: { location: `${origin}${path}?tab=overview&publicationAuth=connected` } })
+    })
+    await page.goto(path)
+    await page.getByRole('button', { name: 'Review GitHub publication' }).click()
+    const dialog = page.getByRole('dialog')
+    assert.equal(await dialog.getByRole('button', { name: 'Publish to GitHub' }).isDisabled(), true)
+    await dialog.getByRole('button', { name: 'Authorize GitHub repository access' }).click()
+    await page.waitForURL('**/*publicationAuth=connected')
+    await dialog.getByText('Reviewed content.', { exact: true }).waitFor()
+    assert.equal(await dialog.getByRole('button', { name: 'Publish to GitHub' }).isEnabled(), true)
+    assert.deepEqual(requested, [{ projectId: project, publicationFeature: featureId, createRepository: true, writeProjects: false }])
+    assert.equal(writes.length, 0)
   } finally { await browser.close() }
 })
 

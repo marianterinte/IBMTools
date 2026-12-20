@@ -10,4 +10,14 @@ Set `PRISM_CORE_LIVE=1` to also verify IBM specification, visual draft and code 
 
 For a fresh four-feature demo rehearsal, set `PRISM_CORE_DEMO_ONLY=1` and `PRISM_CORE_SMOKE_DEMO=1`. The rehearsal uses the existing Add Dish form as a control: the renamed button must still create a dish. `PRISM_CORE_DEMO_FEATURE` limits the rehearsal to a single named case. Set `PRISM_CORE_ARCHIVE_FIXTURES=1` only in the disposable workspace to start the sequence with an empty active register even after earlier tests. It archives every visible fixture record before running the sequence; the database is discarded afterward.
 
-The suite reproduces a known planning limit: six active work items sharing a term can cause HTTP `422` even for a narrowly scoped request. If context selection is improved, update that regression to require a successful plan and verify the selected context instead. Each implementation rehearsal uses the reviewed GitHub `main` as its base, with an independent commit and preview per feature.
+The live smoke cases each start from the reviewed GitHub `main`. For the cumulative regression, run from the root:
+
+```powershell
+pwsh -NoProfile -File tools/e2e/run-cumulative.ps1
+```
+
+This requires the workstation's pinned SDKs and offline Podman images (`.local/starter.settings.json`), installed npm dependencies in `web` and `tools/e2e`, a trusted local HTTPS certificate, PostgreSQL 17 binaries, and free ports 5082, 5182 and 55439. Chrome creates a new project, saves four separate briefs, links each to the preceding feature, queues real isolated Podman builds and checks the cumulative behavior on each tested SHA. The model replies and GitHub source transport are local fixtures; the test runner advances only a disposable local `main` via compare-and-swap, with no remote issue, PR, merge or Penpot canvas writes. The launcher also runs the existing non-live core, authentication and V3 team suites. It shuts down the temporary Prism and PostgreSQL after the run.
+
+Use `-RegressionOnly` to run the core, authentication and team suites without the four cumulative builds. The brief publication regression simulates the GitHub OAuth return and checks that Prism reopens the same review without submitting it. It does not verify a real GitHub grant.
+
+The combined local run passed 13 checks with no failures; 2 live IBM scenarios were skipped. The cumulative catalog exercised heading → search → empty state → result count and verified each preview against the corresponding tested commit. It also checked that a project without a runner can verify its default `trunk` through the GitHub metadata fixture. In the same Ask Prism session, a manual criterion is first missing, then passed on SHA A, then missing again after Team review refreshes the PR to SHA B. The final question follows a browser reload and retains the feature and the historical evidence on SHA A. The chat uses factual mode without IBM; GitHub PR and CI responses are fixtures.

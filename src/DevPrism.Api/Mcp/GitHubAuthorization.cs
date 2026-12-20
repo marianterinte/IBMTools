@@ -44,12 +44,13 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
         store.Clear();
     }
 
-    internal (string Url, string State) Start(Guid? projectId, bool writeProjects, bool createRepository = false, Guid? cleanupActor = null)
+    internal (string Url, string State) Start(Guid? projectId, bool writeProjects, bool createRepository = false, Guid? cleanupActor = null,
+        Guid? publicationFeature = null, bool returnToTeamReview = false, bool returnToWizard = false)
     {
         var credential = credentials.Current ?? throw new InvalidOperationException();
         var state = RandomValue();
         var verifier = RandomValue();
-        pending = new(state, verifier, projectId, clock.GetUtcNow().AddMinutes(10), writeProjects, createRepository, cleanupActor);
+        pending = new(state, verifier, projectId, clock.GetUtcNow().AddMinutes(10), writeProjects, createRepository, cleanupActor, publicationFeature, returnToTeamReview, returnToWizard);
         return (QueryHelpers.AddQueryString(AuthorizeUrl, new Dictionary<string, string?>
         {
             ["client_id"] = credential.ClientId, ["redirect_uri"] = Redirect,
@@ -125,6 +126,12 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
     /// <summary>Keeps broader repository authorization in memory, separately from board access.</summary>
     internal void AcceptRepository(McpSessionState.AccessToken token, string owner) => Volatile.Write(ref repositoryGrant, new SetupGrant(token, owner));
 
+    internal void ForgetRepository(McpSessionState.AccessToken rejected)
+    {
+        if (Volatile.Read(ref repositoryGrant) is { } saved && saved.Token == rejected)
+            Interlocked.CompareExchange(ref repositoryGrant, null, saved);
+    }
+
     private sealed record SetupGrant(McpSessionState.AccessToken Token, string Owner);
     internal void AcceptDeletion(Guid project, Guid actor, string owner, McpSessionState.AccessToken token) =>
         Volatile.Write(ref deletionGrant, new(project, actor, owner, token));
@@ -134,5 +141,6 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
         && string.Equals(grant.Owner, owner, StringComparison.OrdinalIgnoreCase) && grant.Token.ExpiresAt > clock.GetUtcNow() ? grant.Token : null;
 
     private sealed record DeleteGrant(Guid Project, Guid Actor, string Owner, McpSessionState.AccessToken Token);
-    internal sealed record Attempt(string State, string Verifier, Guid? ProjectId, DateTimeOffset ExpiresAt, bool WriteProjects, bool CreateRepository, Guid? CleanupActor);
+    internal sealed record Attempt(string State, string Verifier, Guid? ProjectId, DateTimeOffset ExpiresAt, bool WriteProjects, bool CreateRepository,
+        Guid? CleanupActor, Guid? PublicationFeature = null, bool ReturnToTeamReview = false, bool ReturnToWizard = false);
 }

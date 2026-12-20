@@ -52,7 +52,7 @@ internal static partial class ProjectChatEndpoints
     /// <summary>Refreshes the base of an existing brief or interrupted feature without copying its issue.</summary>
     private static Task<IResult> DraftFromBrief(Guid projectId, Guid featureId, HttpContext context,
         DevPrismDbContext db, IConfiguration configuration,
-        GitHubRepoReader reader, IbmProfiles profiles, GitHubAuthorization github, TimeProvider clock, CancellationToken ct) =>
+        GitHubRepoReader reader, IbmProfiles profiles, GitHubAuthorization github, DotNetReactBootstrap runner, TimeProvider clock, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
             BriefImplementationInput? input = null;
@@ -79,6 +79,7 @@ internal static partial class ProjectChatEndpoints
             var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
             if (project is not { BackendStack: ".NET", FrontendStack: "React" } || GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo)
                 return Conflict("Configure the .NET and React delivery repository.");
+            if (!runner.IsFeatureConfigured(projectId, repo)) return RunnerProfileRequired();
             var boardUrl = tracker is not null && TryWizardBoard(tracker, out var board) ? board.Url : "";
             if ((target.Repo.Length > 0 && !string.Equals(target.Repo, repo, StringComparison.OrdinalIgnoreCase))
                 || (target.Board.Length > 0 && !string.Equals(target.Board, boardUrl, StringComparison.OrdinalIgnoreCase)))
@@ -90,12 +91,12 @@ internal static partial class ProjectChatEndpoints
                 if (refreshed.Limited) return Conflict("Too many local decisions match this feature. Review its scope before preparing implementation.");
                 currentSources = refreshed.Sources;
             }
-            var checkProfile = input?.CheckProfile ?? target.CheckProfile ?? DotNetReactBootstrap.StandardChecks;
-            if (!DotNetReactBootstrap.ValidCheckProfile(checkProfile)) return Invalid("checkProfile", "Choose a supported verification profile.");
+            var checkProfile = input?.CheckProfile ?? DotNetReactBootstrap.StandardChecks;
+            if (checkProfile != DotNetReactBootstrap.StandardChecks) return Invalid("checkProfile", "New plans use standard runner checks. Map feature-specific checks in Team review.");
             if (profiles.Find(IbmProfiles.CodingAgents) is not { } profile || profile.PrepareTest(out var credential) != OpenCodeModelProbe.TestState.Ready
                 || credential is null) return Conflict("Configure the IBM OpenCode model before preparing implementation.");
             var main = await reader.CheckMain(repo, ct);
-            if (main is not { Status: "Ready", Commit: { } basis }) return Conflict($"GitHub main could not be verified ({main.Status}). Try again.");
+            if (main is not { Status: "Ready", Commit: { } basis }) return MainReadProblem(main.Status);
             ReviewedPenpotContext? designContext = null;
             if (input?.UsePenpot == true)
             {

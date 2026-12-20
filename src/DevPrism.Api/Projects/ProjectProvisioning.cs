@@ -212,6 +212,14 @@ internal static partial class ProjectEndpoints
 
     private static SetupJournal? Journal(ProjectRecord row) => row.Provisioning is { } json ? JsonSerializer.Deserialize<SetupJournal>(json) : null;
 
+    /// <summary>Limits repository OAuth to the destination created and confirmed by this project's provisioning operation.</summary>
+    internal static bool IsProvisionedRepository(ProjectRecord project, string repo) => Journal(project) is { Cleanup: null } journal
+        && journal.Links.Any(link => link is { Provider: "GitHub", State: "Created" }
+            && string.Equals(link.Target, repo, StringComparison.OrdinalIgnoreCase));
+
+    internal static McpSessionState.AccessToken? ProvisionedRepositoryGrant(ProjectRecord project, string repo, GitHubAuthorization github) =>
+        IsProvisionedRepository(project, repo) ? github.SetupGrantFor(repo.Split('/')[0]) : null;
+
     /// <summary>Allows the short-lived setup grant to read or update only this project's verified board.</summary>
     internal static async Task<McpSessionState.AccessToken?> BoardGrant(Guid projectId, GitHubProjectRef board,
         DevPrismDbContext db, GitHubAuthorization github, CancellationToken ct)

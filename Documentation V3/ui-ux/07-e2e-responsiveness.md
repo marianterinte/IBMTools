@@ -1,0 +1,46 @@
+# 07 — E2E desktop: latență, concurență și revenire
+
+## Ce schimbăm în teste
+
+Suita are deja [salvare și reload, replay la scriere de canvas, autorizare OAuth și schimbare de SHA](../../tools/e2e/core-features.test.mjs), [roluri și review](../../tools/e2e/team-v3.test.mjs) și [livrare cumulativă](../../tools/e2e/cumulative-delivery.test.mjs). Păstrăm verificările de business. Adăugăm probe care verifică **interfața înainte să răspundă API-ul**, apoi starea exactă după răspuns și după revenire. O probă cu `click → waitForURL` sau un test care a trecut după un timeout mare nu spune dacă între timp ai putut folosi pagina.
+
+| Suită | Schimbare propusă |
+|---|---|
+| **Core, cu UI nou** | Mută selectoarele de la numele vechi ale butoanelor și taburilor la roluri/nume accesibile în noul flux. Păstrează aserțiunile pe feature ID, aprobare, numărul de scrieri, revizie și rezultat persistent. Separă testele editorului de verificările pentru rutele vechi și callbackuri. |
+| **Regresii UX rapide** | Grup nou cu Playwright și API controlat, fără furnizori live: ținem un răspuns deschis, interacționăm cu pagina, eliberăm răspunsul și verificăm rezultatul. Testăm și ordinea inversă a răspunsurilor, nu doar succesul lent. |
+| **Integrare backend izolată** | Pe instanță și DB de test păstrăm aserțiunile pentru idempotency, checkpointuri, permisiuni și revenire după refresh, inclusiv când browserul a pierdut răspunsul după ce serverul a salvat. Un POST interceptat poate dovedi o singură cerere din UI, nu existența unui singur efect real la provider. |
+| **Validare live și performanță** | Probe separate, pe ținte aprobate, pentru IBM/GitHub/editor/Podman. Chrome Performance pe profil local de referință, cu date sintetice mari. O regresie de funcționare în build nu se ascunde în metricile unei rețele externe și invers. |
+
+### Matricea de regresii
+
+| ID | Situație controlată | Ce verificăm înainte și după răspuns |
+|---|---|---|
+| **R01 · P0 — fișă fără tab** | Datele fișei vin repede; `/delivery` rămâne în așteptare. Răspunde cu PR publicat sau eroare. Separat, intrăm direct în Review. | Tabul și URL-ul nu sar. Deschidem o secțiune sau focalizăm un control cât așteptăm; focusul rămâne. În deep link, review-ul arată propriul fallback. |
+| **R02 · P0 — board + refresh** | Board deja citit; refresh manual și apoi refresh în fundal; răspuns lent și timeout; variantă cu grant revocat confirmat. | Cardurile/scroll-ul/filtrul rămân în cazul temporar. Click pe `Move to` sau drag pornit înainte de refresh nu se pierde în tăcere: confirmarea revalidează sau arată un conflict clar, fără a dubla mutarea. La acces revocat, snapshotul și comenzile protejate nu rămân disponibile. |
+| **R03 · P0 — 503 vs. 401 de sesiune** | Cu un formular început, prima verificare din fundal dă 503, ulterior reușește; a doua variantă dă 401 și apoi se autentifică alt cont. | La 503 rămân ruta și draftul, fără o nouă autentificare forțată sau scrieri cu acces incert. La 401 se închide accesul, iar noul cont nu vede datele/draftul vechi. Aceeași probă cu readiness local temporar indisponibil. |
+| **R04 · P0 — Start implementation** | Ținem răspunsul approve înainte de `202`; serverul confirmă apoi `Queued`. Variantă: API a salvat, răspunsul se pierde. | Înainte de 202 scrie `Submitting`, nu `Running`. După acceptare navigăm în altă fișă și ne întoarcem prin link; jobul are același ID. Un retry al aceleiași aprobări nu creează alt feature și nu îi schimbă ținta. |
+| **R05 · P0 — publicare / canvas incert** | Simulăm răspuns pierdut după primul checkpoint; providerul confirmă ulterior existența artefactului. Variantă: nu se poate confirma. | UI afișează etapa și artefactele confirmate separat. `Verify outcome` recitește aceeași țintă și arată linkul sau păstrează `Outcome not confirmed`. Reload, click repetat și reconnect nu produc o nouă scriere implicită. |
+| **R06 · P0 — SHA / revizie nouă în timpul confirmării** | Dialog de publish/merge/canvas deja deschis; vine o observație mai nouă, apoi un răspuns vechi întârziat. | Review-ul deschis rămâne vizibil, dar confirmarea pentru ținta depășită este indisponibilă și explicată. Comparăm SHA, revizia sau boardul aprobate cu cererea din rețea. Răspunsul vechi nu reautorizează CTA-ul. |
+| **R07 · P1 — AI după editare** | Trimitem cererea A, apoi modificăm textul la B într-un control care poate rămâne editabil. Răspunsul A vine târziu. | Textul B rămâne. Sugestia A e legată de versiunea trimisă și se aplică numai explicit. Gating pentru submit dublu, inclusiv Enter și click imediat succesiv. |
+| **R08 · P1 — Ask Prism, trei intenții** | Citire locală, IBM și Grafana întârziate separat; utilizatorul derulează în sus și scrie un draft nou. | Mesajul pending corespunde fiecărei operații; doar trimiterea concurentă e blocată. Nu se sare la final când citește istoricul. La eșec, mesajul vechi poate fi retrimis fără să înlocuiască draftul nou. |
+| **R09 · P1 — proiect local și integrare parțială** | Proiectul se confirmă. Repo-ul se confirmă, boardul sau Penpot încă așteaptă; simulăm și refuz explicit și răspuns necunoscut. | Stările se văd pe resursă. Dacă localul e confirmat, `Open project` rămâne disponibil. Re-verificarea nu recreează resursele existente, iar o resursă încă în așteptare nu apare ca eșuată. |
+| **R10 · P1 — Code și preview** | Selectăm fișierul sau branch-ul A, apoi B; răspunsul pentru B ajunge primul. Pornim și un preview când rulează deja alt SHA. | Rezultatul lui A nu înlocuiește rezultatul lui B. Linkul pentru preview arată buildul care chiar rulează; nu etichetăm buildul vechi cu SHA-ul solicitat. |
+| **R11 · P1 — organizare desktop** | Board, editor, review și chat la 1920×1080, 1366×768, 1280×720, fereastră îngustată și zoom 125–150%. Folosim nume lungi, multe criterii și mesaje de eroare în timp ce fereastra are puțină înălțime. | Verificăm că nu apar scroll orizontal pe pagină, focus sub footer, CTA ascuns sau salt de poziție la refresh. Diff-ul și Kanban pot derula în propria regiune. Tab, Escape și revenirea focusului se verifică separat de click. |
+
+### Cum ținem testele deterministe
+
+1. Pentru slow, păstrăm requestul în așteptare în fixture până când testul a văzut și a folosit starea intermediară; apoi eliberăm explicit răspunsul. Pentru mesaj după prag, avansăm ceasul virtual. Pentru deadline de provider, trimitem rezultatul corespunzător. Nu introducem `sleep` ca să „lăsăm UI-ul să se așeze”.
+2. Verificăm **vizibilitate**, **focus**, **valoarea câmpului**, **ruta și tabul**, **scroll-ul unde e relevant** și **numărul de comenzi care pleacă**. La timeouts testăm separat ce a răspuns clientului și ce a salvat serverul. Folosim roluri și nume accesibile; selector tehnic numai când măsurăm geometria sau un detaliu care nu are echivalent semantic.
+3. Simulăm primul răspuns, refresh cu date anterioare, eroare temporară, refuz, rezultat parțial și rezultatul ambiguu după o scriere. Testăm izolarea pe cont când există reautentificare și pe proiect când există navigare concurentă. Pentru o confirmare externă, verificăm și că niciun retry implicit pe focus/reconnect nu poate scrie.
+
+## Ce măsurăm înainte să schimbăm layoutul
+
+| Semnal | Cum măsurăm | Țintă inițială de verificat |
+|---|---|---|
+| **Feedback la interacțiune** | În Chrome, captură pentru click → paint cu stare distinctă, cu răspuns API ținut deschis. Repetăm pentru save, Generate, Move to, Open review și selectarea unui fișier. | Țintă locală: p95 sub **200 ms** pentru feedback și selecții uzuale pe stația de referință. Dacă nu se atinge, profilăm înainte să adăugăm animații sau alte indicatoare. Nu o confundăm cu INP de teren. |
+| **Timp fără explicație** | Test cu ceas controlat pe o așteptare de 1 s și apoi 10 s. | În jurul a 1 s există un mesaj în zona acțiunii; după 8–10 s utilizatorul știe dacă poate continua, reveni sau doar verifica rezultatul. Nicio estimare inventată. |
+| **Continuitate** | Dăm refresh în timp ce utilizatorul scrie, citește sau schimbă selecția. Măsurăm ce se pierde: text, tab, focus, scroll sau control. | **0** pierderi de draft la erori temporare în fluxurile acoperite; **0** navigări spontane; **0** confirmări pentru ținte depășite. |
+| **Cost și volum** | Trace separat cu API instant și date mari: board aproape de limita sursei, diff cu fișier mare și transcript aproape de limita actuală; apoi trace cu rețea lentă. Urmărim long tasks, paint și cereri paralele pe același obiect. | Colectăm baseline în condiții repetabile. Nicio citire automată duplicată simultan fără motiv, backoff la 429. Paginăm/optimizăm diff, board sau chat doar dacă trace-ul indică problema. |
+| **Comprehensiune pe desktop** | În timpul probei, cerem utilizatorului să spună ce s-a confirmat și să facă altă sarcină fără a duplica operația. | Majoritatea identifică fără ajutor dacă cererea e salvată, dacă poate părăsi vederea și ce mai rămâne de verificat. Notăm pașii în plus și momentul în care a pierdut orientarea. |
+
+**Ordine:** transformăm cele trei observații din [audit](05-audit-responsiveness.md) în R01–R03, apoi intervenim pe shell, rute și board. R04–R06 devin condiție de ieșire pentru fluxul de creare și review. R07–R11 extind acoperirea pe măsură ce întregim navigația și layoutul. Scenariile sunt specificație; auditul a executat probe exploratorii, nu noua suită de regresie.

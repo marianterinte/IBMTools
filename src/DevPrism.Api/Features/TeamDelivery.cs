@@ -121,12 +121,12 @@ internal static partial class TeamDelivery
     });
 
     private static Task<IResult> Pull(Guid projectId, Guid featureId, PullInput input, HttpContext context, DevPrismDbContext db,
-        TeamGitHub github, TimeProvider clock, CancellationToken ct) => Change(projectId, featureId, input.Version, context, db, clock, ct, async (state, data) =>
+        TeamGitHub github, GitHubAuthorization authorization, TimeProvider clock, CancellationToken ct) => Change(projectId, featureId, input.Version, context, db, clock, ct, async (state, data) =>
     {
         if (!state.Owner && (data.Pull is null || input.Number != data.Pull.Number || state.Actor != data.Reviewer)) return Denied();
         if (GitHubRepoRef.Parse(state.Project.GitHubRepository) is not { } repo || input.Number <= 0)
             return Invalid("Configure the repository and enter a positive GitHub pull request number.");
-        var remote = await github.Observe(projectId, repo, input.Number, ct);
+        var remote = await ObservePull(state.Project, repo, input.Number, github, authorization, ct);
         if (remote.Pull is not { } pull) return ProviderFailure(remote.Status);
         var branch = state.Project.TeamTargetBranch;
         if (branch is not null && pull.Branch != branch) return Conflict("The pull request targets a different branch than this project allows.");
@@ -151,14 +151,14 @@ internal static partial class TeamDelivery
     });
 
     private static Task<IResult> VerifyCriterion(Guid projectId, Guid featureId, VerdictInput input, HttpContext context, DevPrismDbContext db,
-        TeamGitHub github, TimeProvider clock, CancellationToken ct) => Change(projectId, featureId, input.Version, context, db, clock, ct, async (state, data) =>
+        TeamGitHub github, GitHubAuthorization authorization, TimeProvider clock, CancellationToken ct) => Change(projectId, featureId, input.Version, context, db, clock, ct, async (state, data) =>
     {
         if (!CanReview(state, data)) return Denied();
         if (data.Criteria.FirstOrDefault(item => item.Id == input.Criterion) is not { } criterion || criterion.Mode == "automatic"
             || criterion.Revision != input.CriterionRevision || input.Head != data.Pull?.Head) return Conflict("The reviewed criterion or head changed.");
         var note = input.Note?.Trim();
         if (note is not { Length: > 0 and <= 500 } || note.Any(char.IsControl)) return Invalid("Add a short note about what you verified.");
-        var current = await ConfirmHead(state, data, github, ct);
+        var current = await ConfirmHead(state, data, github, authorization, ct);
         if (current.Error is { } error) return Result.From(error);
         if (input.Passed is not bool passed) return Invalid("Select an explicit verification result.");
         var verdict = new TeamVerdict(criterion.Id, criterion.Revision, input.Head, state.Actor, passed, note, clock.GetUtcNow(),
@@ -172,11 +172,11 @@ internal static partial class TeamDelivery
     });
 
     private static Task<IResult> Approve(Guid projectId, Guid featureId, ApproveInput input, HttpContext context, DevPrismDbContext db,
-        TeamGitHub github, TimeProvider clock, CancellationToken ct) => Change(projectId, featureId, input.Version, context, db, clock, ct, async (state, data) =>
+        TeamGitHub github, GitHubAuthorization authorization, TimeProvider clock, CancellationToken ct) => Change(projectId, featureId, input.Version, context, db, clock, ct, async (state, data) =>
     {
         if (!CanReview(state, data)) return Denied();
         if (input.Head != data.Pull?.Head) return Conflict("The reviewed pull request head changed.");
-        var current = await ConfirmHead(state, data, github, ct);
+        var current = await ConfirmHead(state, data, github, authorization, ct);
         if (current.Error is { } error) return Result.From(error);
         var checkedData = data with { Pull = current.Pull };
         if (current.Pull?.State == "Closed") return Conflict("The pull request closed without merging.");
@@ -192,16 +192,35 @@ internal static partial class TeamDelivery
     }, validateApproval: true);
 
     /// <summary>Re-reads the PR before a verdict so a moved target never silently receives the earlier review.</summary>
-    private static async Task<(TeamPullObservation? Pull, IResult? Error)> ConfirmHead(State state, TeamWorkData data, TeamGitHub github, CancellationToken ct)
+    private static async Task<(TeamPullObservation? Pull, IResult? Error)> ConfirmHead(State state, TeamWorkData data, TeamGitHub github,
+        GitHubAuthorization authorization, CancellationToken ct)
     {
         if (data.Pull is not { } saved) return (null, null);
         if (!MatchesTarget(state.Project, saved))
             return (null, Conflict("The configured repository or target branch changed.").Error);
-        var observed = await github.Observe(state.Project.Id, saved.Repo, saved.Number, ct);
+        var observed = await ObservePull(state.Project, saved.Repo, saved.Number, github, authorization, ct);
         if (observed.Pull is not { } pull) return (null, ProviderFailure(observed.Status).Error);
         if (pull.Head != saved.Head || pull.PullId != saved.PullId || pull.RepoId != saved.RepoId || pull.Branch != saved.Branch || pull.Base != saved.Base)
             return (null, Conflict("The pull request changed. Refresh its checks before reviewing again.").Error);
         return (pull, null);
+    }
+
+    /// <summary>Reuses a live setup grant only after confirming the exact provisioned repository.</summary>
+    private static async Task<(string Status, TeamPullObservation? Pull)> ObservePull(ProjectRecord project, string repo, int number,
+        TeamGitHub github, GitHubAuthorization authorization, CancellationToken ct)
+    {
+        var grant = ProjectEndpoints.ProvisionedRepositoryGrant(project, repo, authorization);
+        if (grant is null)
+        {
+            var read = await github.Observe(project.Id, repo, number, ct);
+            return ProjectEndpoints.IsProvisionedRepository(project, repo) && read.Status is ("NotFoundOrPrivate" or "AccessDenied")
+                ? ("RepositoryAuthorization", null) : read;
+        }
+        var identity = await GitHubRepositoryProvisioning.VerifiedNode(repo, project.Id, grant, ct);
+        if (identity is null || ProjectEndpoints.ProvisionedRepositoryGrant(project, repo, authorization) != grant)
+            return ("RepositoryAuthorization", null);
+        var observed = await github.Observe(project.Id, repo, number, ct, grant);
+        return observed.Pull is { } pull && pull.RepoId != identity ? ("UnverifiedResponse", null) : observed;
     }
 
     /// <summary>Commits changes with both project and feature revisions still current after any provider read.</summary>
@@ -274,7 +293,10 @@ internal static partial class TeamDelivery
     private static Result Denied() => Result.From(Results.StatusCode(403));
     private static Result Conflict(string title) => Result.From(Results.Problem(statusCode: 409, title: title));
     private static Result Invalid(string title) => Result.From(Results.Problem(statusCode: 400, title: title));
-    private static Result ProviderFailure(string status) => Result.From(Results.Problem(statusCode: 502, title: $"GitHub read did not confirm the PR ({status})."));
+    private static Result ProviderFailure(string status) => Result.From(Results.Problem(statusCode: 502,
+        title: status == "RepositoryAuthorization" ? "Repository access is required to read this pull request. Ask the project manager to authorize GitHub access, then retry."
+            : $"GitHub read did not confirm the PR ({status}).",
+        extensions: new Dictionary<string, object?> { ["code"] = status }));
 
     private sealed record State(Guid Actor, bool Owner, FeatureRecord Feature, ProjectRecord Project);
     private sealed record Result(TeamWorkData? Data, IResult? Error)

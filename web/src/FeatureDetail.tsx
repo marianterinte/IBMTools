@@ -14,8 +14,8 @@ import { ContextCard, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
 import { TeamReview } from './TeamReview'
 
 /** Opens a persisted feature and distinguishes missing import support from an empty source. */
-export function FeatureDetail({ projectId, featureId, page, prismOnly, canManage }: {
-  projectId: string; featureId: string; page: string; prismOnly: boolean; canManage: boolean
+export function FeatureDetail({ projectId, featureId, page, prismOnly, canManage, penpotSpaceUrl }: {
+  projectId: string; featureId: string; page: string; prismOnly: boolean; canManage: boolean; penpotSpaceUrl?: string
 }) {
   const feature = useFeatureRecord(projectId, featureId)
   const featureData = feature.isSuccess ? feature.data : undefined
@@ -38,22 +38,36 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, canManage
   const deliveryBusy = implementationStages.includes(deliveryState) || publicationStages.includes(deliveryState)
   const canImplement = canWork && delivery.isSuccess && (!delivery.data || isBrief && !awaitingReconciliation)
   const failedDelivery = ['Blocked', 'Interrupted', 'NeedsNewPlan'].includes(deliveryState)
+  const savedDesign = state?.designSaved === 'penpot' ? 'Feature saved with an editable Penpot frame.'
+    : state?.designSaved === 'preview' ? 'Feature and design preview saved in Prism.'
+      : state?.designSaved === 'link' ? 'Feature and design link saved in Prism.'
+        : state?.designSaved === 'brief' || state?.featureBriefSaved ? 'Feature brief saved in Prism.' : undefined
+  const implementPath = `${page}/new?brief=${featureId}`
+  const featuresPath = listSearch !== undefined ? { pathname: page, search: listSearch }
+    : delivery.data?.manualBrief && isBrief ? `${page}?view=prism` : page
   return (
     <>
       <PageIntro eyebrow="Project / Features / Detail" title={featureData?.name ?? 'Feature details'} description="Feature brief, linked sources and decisions."
         action={<div className="button-row">
           {featureData ? <Link className="button button-secondary" to={`/projects/${projectId}/chat?feature=${featureId}`}><Icon name="chat" /> Ask about this feature</Link> : null}
           {isBrief && delivery.data?.publication?.issueUrl ? <a className="text-link" href={delivery.data.publication.issueUrl} target="_blank" rel="noreferrer">Open original issue</a> : null}
-          {canImplement ? <Link className="button button-primary" to={`${page}/new?brief=${featureId}`}>Implement feature <Icon name="arrow" /></Link> : null}
+           {canImplement && !savedDesign ? <Link className="button button-primary" to={implementPath}>Implement feature <Icon name="arrow" /></Link> : null}
           {delivery.data && !isBrief && !deliveryTab ? <Link className={`button ${deliveryState === 'ReadyToPublish' || canWork && failedDelivery ? 'button-primary' : 'button-secondary'}`} to={`${page}/${featureId}?tab=delivery`}>{deliveryState === 'ReadyToPublish' ? 'Review delivery' : canWork && failedDelivery ? 'Continue implementation' : 'View delivery'}</Link> : null}
           {canManage && deliveryTab ? <Link className="button button-secondary" to={`${page}/new`}><Icon name="plus" /> New feature</Link> : null}
           {canManage && featureData ? <FeatureLifecycleActions item={featureData} busy={deliveryBusy}
             onAction={action => setChanging({ item: featureData, action })} /> : null}
-           <Link className="button button-secondary" to={listSearch !== undefined ? { pathname: page, search: listSearch }
-             : delivery.data?.manualBrief && isBrief ? `${page}?view=prism` : page}><Icon name="back" /> Features</Link>
+            <Link className="button button-secondary" to={featuresPath}><Icon name="back" /> Features</Link>
         </div>} />
       <WorkspaceColumns context={<>
-        {featureData ? <>
+         {featureData ? <>
+           {isBrief && savedDesign ? <section className="panel" aria-label="Feature saved">
+             <h2 role="status">{savedDesign}</h2>
+             <p>{awaitingReconciliation ? 'Review the earlier GitHub publication before implementing.' : 'Open implementation now, or return to the feature list and continue later.'}</p>
+             <div className="button-row">
+               {canImplement ? <Link className="button button-primary" to={implementPath}>Implement feature <Icon name="arrow" /></Link> : null}
+               <Link className="button button-secondary" to={featuresPath}>Back to features</Link>
+             </div>
+           </section> : null}
           <ContextCard title="Feature record" icon="layers"><dl className="record-fields"><div><dt>Prism status</dt><dd><FeatureStatus item={featureData} /></dd></div><div><dt>Type</dt><dd>{kindLabel(featureData.kind)}</dd></div><div><dt>Key</dt><dd>{featureData.key}</dd></div><div><dt>Local revision</dt><dd>{featureData.version}</dd></div></dl></ContextCard>
           <DecisionHighlights projectId={projectId} featureId={featureId} />
         </> : null}
@@ -71,12 +85,12 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, canManage
           </nav>
            {teamTab ? <TeamReview projectId={projectId} featureId={featureId} closed={!workOpen} canManage={canManage}
              localProposal={delivery.isSuccess && !delivery.data ? featureData : undefined} /> : deliveryTab && delivery.data ? <FeatureDeliveryView key={featureId} projectId={projectId} featureId={featureId} delivery={delivery.data} canManage={canWork} /> : designTab ? <>
-            <FeatureVisualDesign projectId={projectId} featureId={featureId} canManage={canWork} hasLegacyDesign={delivery.data?.hasDesign === true} />
+             <FeatureVisualDesign projectId={projectId} featureId={featureId} canManage={canWork} hasLegacyDesign={delivery.data?.hasDesign === true} penpotSpaceUrl={penpotSpaceUrl} />
             {delivery.data?.hasDesign ? <FeatureDesign key={featureId} projectId={projectId} featureId={featureId} canManage={canWork} /> : null}
           </> : <>
              <FeatureOverview projectId={projectId} item={featureData} delivery={delivery.data}
                canManage={canManage} canWork={canWork} canCreateIssue={prismOnly && delivery.isSuccess}
-               justSaved={Boolean(state?.featureBriefSaved)} openPublicationReview={state?.reviewBriefPublication === true}
+                openPublicationReview={state?.reviewBriefPublication === true}
                awaitingReconciliation={Boolean(awaitingReconciliation)} />
           </>}
         </> : null}

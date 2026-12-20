@@ -41,7 +41,10 @@ internal static partial class ProjectChatEndpoints
         var proposal = new PlanningProposal(FeatureRecord.Feature, title, description,
             input.Criteria?.Select(line => line?.Trim() ?? "").ToArray() ?? [], [], []);
         if (!ValidManualBrief(proposal)) return Invalid("brief", "Enter a title (up to 120 characters), a description (up to 2,000), and up to four single-line criteria (140 characters each). Do not include credentials or HTML comments.");
-        if ((input.DesignSelectionId is not null ? 1 : 0) + (input.DesignOperationId is not null ? 1 : 0)
+        var preview = input.DesignPreview;
+        if (preview is not null && (input.FeatureId is not null || !ValidCanvas(preview)))
+            return Invalid("designPreview", "Review a valid visual draft before saving it with a new feature.");
+        if ((input.DesignSelectionId is not null ? 1 : 0) + (input.DesignOperationId is not null ? 1 : 0) + (preview is not null ? 1 : 0)
             + (input.DesignUrl is not null || input.DesignProvider is not null ? 1 : 0) > 1)
             return Invalid("design", "Choose only one design source.");
         SourceSelection? design = null;
@@ -76,6 +79,7 @@ internal static partial class ProjectChatEndpoints
         if (prior is not null)
             return prior.FeatureId is { } existing && ReadWizardSnapshot(prior) is { ManualBrief: true } savedBrief
                 && savedBrief.BriefDesign == link && SameApproval(prior.ApprovedPlan, approved)
+                && SameDesignPreview(savedBrief.DesignPreview, preview)
                 ? Results.Ok(new WizardAccepted(existing)) : Conflict("This save request already belongs to a different brief.");
         // A browser can lose its save request ID on reload. The confirmed canvas operation still points to exactly one feature.
         if (designSnapshot?.PenpotAttempt is { SavedFeatureId: Guid savedFeature } completed)
@@ -108,7 +112,7 @@ internal static partial class ProjectChatEndpoints
         if (await db.Features.AnyAsync(row => row.ProjectId == projectId && row.Key == slug, ct)) return Conflict("This feature key already exists.");
         var projectVersion = await db.Projects.Where(row => row.Id == projectId).Select(row => row.Version).SingleAsync(ct);
         var snapshot = new WizardSnapshot(description, "", "", Guid.Empty, "", projectVersion, "", [], false, proposal,
-            ManualBrief: true, BriefDesign: link);
+            ManualBrief: true, BriefDesign: link, DesignPreview: preview);
         feature!.CreatedBy = db.WorkspaceUserId;
         db.Features.Add(feature);
         db.FeatureDeliveryPlans.Add(new() { Id = input.RequestId, ProjectId = projectId, FeatureId = feature!.Id,
@@ -128,6 +132,11 @@ internal static partial class ProjectChatEndpoints
                 .ExecuteUpdateAsync(update => update.SetProperty(row => row.FeatureId, featureId), ct);
         }
     });
+
+    /// <summary>Compares the persisted display data and layer order; array identity is not part of a preview.</summary>
+    private static bool SameDesignPreview(CanvasLayout? saved, CanvasLayout? requested) => saved is null ? requested is null
+        : requested is not null && saved.Width == requested.Width && saved.Height == requested.Height
+            && saved.Background == requested.Background && saved.Layers.SequenceEqual(requested.Layers);
 
     /// <summary>Checks operator-authored content without imposing the model-generated task graph contract.</summary>
     private static bool ValidManualBrief(PlanningProposal proposal, string? modelKey = null, bool existingRecord = false)
@@ -167,13 +176,21 @@ internal static partial class ProjectChatEndpoints
         var snapshot = ReadWizardSnapshot(row);
         var project = await db.Projects.AsNoTracking().SingleAsync(item => item.Id == row.ProjectId, ct);
         var tracker = await ProjectTrackerEndpoints.LoadActive(row.ProjectId, db, ct);
-        if (GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo || tracker is null || !TryWizardBoard(tracker, out var board))
-            return new("Configure a GitHub repository and an active GitHub Projects board to publish this brief.");
+        if (GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo)
+            return new("Choose the repository that should receive the issue in Delivery settings.", Blocker: "RepositorySettings");
+        if (tracker is null || !TryWizardBoard(tracker, out var board))
+            return new("Choose an active GitHub Projects board for this brief.", Blocker: "TrackerSettings");
         if (row.State == "BriefPending" && (!string.Equals(snapshot.Repo, repo, StringComparison.OrdinalIgnoreCase) || snapshot.Board != board.Url))
             return new("An earlier attempt targeted a different repository or board. Restore that destination before checking the publication.");
-        if (!runner.IsFeatureConfigured(row.ProjectId, repo)) return new("GitHub publication is only enabled for the configured delivery repository on this PC.");
+        var provisioned = ProjectEndpoints.IsProvisionedRepository(project, repo);
+        if (!provisioned && !runner.IsFeatureConfigured(row.ProjectId, repo))
+            return new("This repository was not provisioned by Prism and is not an approved delivery destination on this workstation.", Blocker: "RepositorySettings");
+        if (provisioned && ProjectEndpoints.ProvisionedRepositoryGrant(project, repo, github) is null)
+            return new("Authorize access to the GitHub repository to create or verify the issue. Your brief and design are saved.", Blocker: "RepositoryAuthorization");
+        if (!provisioned && await runner.ReadDemoRepositoryCredential(row.ProjectId, repo, ct) is not { Length: > 0 })
+            return new("Sign in using the workstation Git credential helper for this repository. The GitHub Projects grant does not authorize issues.", Blocker: "GitCredential");
         if ((await ProjectEndpoints.BoardGrant(row.ProjectId, board, db, github, ct))?.CanWriteProjects != true)
-            return new("Connect GitHub Projects with write access before publishing. Repository issue access is checked separately.");
+            return new("Authorize GitHub Projects writing to add the issue to the selected board.", Blocker: "BoardAuthorization");
         var view = WizardView(row);
         var operation = view.Publication?.IssueUrl is not null ? "VerifyAndLink" : view.Publication?.Status is "BriefWriteStarted" or "IssueUnconfirmed" ? "ReconcileAndLink" : "CreateAndLink";
         // Use a short server-derived approval window; replay still requires the identical stored brief and target.
@@ -199,6 +216,7 @@ internal static partial class ProjectChatEndpoints
             BriefApproval approval;
             GitHubProjectRef board;
             McpSessionState.AccessToken token;
+            McpSessionState.AccessToken? repositoryGrant;
             PlanningProposal proposal;
             await using (var transaction = await db.Database.BeginTransactionAsync(ct))
             {
@@ -215,6 +233,10 @@ internal static partial class ProjectChatEndpoints
                 approval = current;
                 board = verified;
                 token = granted;
+                var project = await db.Projects.AsNoTracking().SingleAsync(item => item.Id == projectId, ct);
+                repositoryGrant = ProjectEndpoints.ProvisionedRepositoryGrant(project, approval.Repository, github);
+                if (ProjectEndpoints.IsProvisionedRepository(project, approval.Repository) && repositoryGrant is null)
+                    return Conflict("Repository authorization expired. Reopen review and authorize access.");
                 proposal = WizardView(row).Proposal;
                 if (!ValidManualBrief(proposal)) return Invalid("brief", "Remove secret-like content before publication.");
                 var target = ReadWizardSnapshot(row) with { Repo = approval.Repository, Board = approval.Board,
@@ -225,15 +247,31 @@ internal static partial class ProjectChatEndpoints
                 await SaveWizardStage(db, row, "BriefPending", clock, ct);
                 await transaction.CommitAsync(ct);
             }
-            var targetCurrent = await WizardTargetCurrent(projectId, ReadWizardSnapshot(row), db, ct);
+            var targetCurrent = await WizardTargetCurrent(projectId, ReadWizardSnapshot(row), db, ct)
+                && await ProjectTrackerEndpoints.LoadActive(projectId, db, ct) is { } active && active.Version == approval.TrackerVersion;
+            var issueAttempted = approval.Operation != "CreateAndLink";
+            Task RecordAttempt(bool attempted, CancellationToken cancel)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (attempted && repositoryGrant is not null && github.SetupGrantFor(approval.Repository.Split('/')[0]) != repositoryGrant)
+                    throw new InvalidOperationException("Repository authorization changed before dispatch.");
+                issueAttempted = attempted;
+                return Task.CompletedTask;
+            }
+            // The provisioning marker is rechecked before dispatch; a recreated repository at the same URL is not the original target.
+            if (targetCurrent && repositoryGrant is not null)
+                targetCurrent = await GitHubRepositoryProvisioning.VerifiedNode(approval.Repository, projectId, repositoryGrant, ct) is not null;
             var result = targetCurrent && approval.ExpiresAt > clock.GetUtcNow()
+                && (repositoryGrant is null || github.SetupGrantFor(approval.Repository.Split('/')[0]) == repositoryGrant)
                 ? await runner.PrepareFeatureTask(projectId, approval.Repository, featureId, proposal, board,
-                     await ProjectEndpoints.BoardGrant(projectId, board, db, github, ct) == token ? token : null,
-                     approval.Column, ct, expectedIssue: approval.IssueUrl, includeAssumptions: true,
-                    reconcileOnly: approval.Operation != "CreateAndLink", reviewedBrief: true)
-                : new DotNetReactBootstrap.DeliveryResult("ReviewRequired", "The target changed or approval expired before dispatch. Review publication again.");
-            if (approval.Operation == "ReconcileAndLink" && result.IssueUrl is null)
-                result = result with { Status = "IssueUnconfirmed" };
+                      await ProjectEndpoints.BoardGrant(projectId, board, db, github, ct) == token ? token : null,
+                      approval.Column, ct, expectedIssue: approval.IssueUrl, includeAssumptions: true,
+                     reconcileOnly: approval.Operation != "CreateAndLink", reviewedBrief: true, provisionedCredential: repositoryGrant?.Value,
+                     recordAttempt: RecordAttempt)
+                : new DotNetReactBootstrap.DeliveryResult("ReviewRequired", "The repository, board or authorization could not be reverified. No issue write was sent. Open a fresh review.");
+            if (result.Status == "IssueAuthRequired" && repositoryGrant is not null)
+                github.ForgetRepository(repositoryGrant);
+            if (issueAttempted && result.IssueUrl is null) result = result with { Status = "IssueUnconfirmed" };
             row.Publication = JsonSerializer.Serialize(new WizardPublication(result with { IssueUrl = result.IssueUrl ?? approval.IssueUrl }, result.BoardColumn, approval));
             await SaveWizardStage(db, row, result is { IssueUrl: not null, BoardUrl: not null } ? "BriefPublished" : "BriefPending", clock, ct);
             return Results.Ok(WizardView(row));
@@ -258,10 +296,10 @@ internal static partial class ProjectChatEndpoints
 
     internal sealed record FeatureBriefInput(Guid RequestId, string? Title, string? Description, string?[]? Criteria,
         Guid? DesignSelectionId = null, string? DesignProvider = null, string? DesignUrl = null, Guid? DesignOperationId = null,
-        Guid? FeatureId = null, DateTimeOffset? ExpectedRevision = null, Guid? UsageGroup = null);
+        Guid? FeatureId = null, DateTimeOffset? ExpectedRevision = null, Guid? UsageGroup = null, CanvasLayout? DesignPreview = null);
     // Keep the route flag on any frame from the short-lived API pilot; those links are still valid references.
     internal sealed record BriefDesignReference(string Provider, string ScopeKey, Guid? FrameId = null, Guid? OperationId = null, bool Direct = false);
-    internal sealed record BriefPublicationReview(string? Reason, BriefApproval? Approval = null);
+    internal sealed record BriefPublicationReview(string? Reason, BriefApproval? Approval = null, string? Blocker = null);
     internal sealed record BriefApproval(string Repository, string Board, Guid TrackerVersion, long ProjectVersion,
         DateTimeOffset BriefVersion, DateTimeOffset ExpiresAt, string Title, string Body, string Column, string Operation, string? IssueUrl = null);
     internal sealed record PublishBriefInput(bool Approved, BriefApproval? Review);

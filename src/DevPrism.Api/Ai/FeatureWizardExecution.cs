@@ -75,7 +75,8 @@ internal static partial class ProjectChatEndpoints
                 db.FeatureDeliveryPlans.Add(new() { Id = Guid.NewGuid(), ProjectId = projectId, Snapshot = JsonSerializer.Serialize(previous),
                     ApprovedPlan = brief.ApprovedPlan, Evidence = brief.Evidence, Publication = brief.Publication,
                     State = "Superseded", UpdatedAt = brief.UpdatedAt });
-                brief.Snapshot = row.Snapshot;
+                brief.Snapshot = previous.DesignPreview is null ? row.Snapshot
+                    : JsonSerializer.Serialize(target with { DesignPreview = previous.DesignPreview });
                 brief.ApprovedPlan = approved;
                 brief.Evidence = null;
                 brief.Candidate = null;
@@ -131,7 +132,7 @@ internal static partial class ProjectChatEndpoints
         if (profiles.Find(IbmProfiles.CodingAgents) is not { } profile || profile.PrepareTest(out var credential) != TestState.Ready
             || credential?.ModelId != target.Model) return Conflict("The saved OpenCode model changed. Review a fresh plan.");
         var main = await reader.CheckMain(target.Repo, ct);
-        if (main.Status != "Ready") return Conflict($"GitHub main could not be verified ({main.Status}). Try again.");
+        if (main.Status != "Ready") return MainReadProblem(main.Status);
         if (main.Commit != target.Base)
         {
             await db.FeatureDeliveryPlans.Where(item => item.ProjectId == projectId && item.Id == row.Id && item.State == row.State && item.UpdatedAt == row.UpdatedAt)

@@ -14,13 +14,35 @@ internal sealed class TeamGitHub(IConfiguration config, TimeProvider clock, Http
 
     public TeamGitHub(IConfiguration config, TimeProvider clock) : this(config, clock, SharedHttp) { }
 
-    /// <summary>Reads the PR and checks for its exact head; it does not write to GitHub.</summary>
-    internal async Task<(string Status, TeamPullObservation? Pull)> Observe(Guid projectId, string repo, int number, CancellationToken ct)
+    internal sealed record BranchObservation(string Status, string? Branch, string? Commit);
+
+    /// <summary>Verifies a saved branch or the provider's default branch, independently of the local runner.</summary>
+    internal async Task<BranchObservation> ObserveBranch(Guid projectId, string repo, string? branch, CancellationToken ct,
+        McpSessionState.AccessToken? provisionedGrant, Guid? provisioningOperation)
     {
-        // A project manager can choose a public repo, but cannot redirect the operator's private credential.
-        var approved = GitHubRepoRef.Parse(config[$"TeamDelivery:PrivateRepositories:{projectId:D}"]);
-        var useCredential = string.Equals(repo, approved, StringComparison.OrdinalIgnoreCase);
-        var result = await Read($"repos/{repo}/pulls/{number}", ct, useCredential);
+        var credential = RepositoryCredential(projectId, repo, provisionedGrant);
+        var metadata = await Read($"repos/{repo}", ct, credential);
+        if (metadata.Status != "Read") return new(metadata.Status, branch, null);
+        if (!string.Equals(McpJson.Text(metadata.Json, "full_name"), repo, StringComparison.OrdinalIgnoreCase)
+            || provisioningOperation is Guid operation && !GitHubRepositoryProvisioning.Matches(metadata.Json, repo, operation))
+            return new("UnverifiedResponse", branch, null);
+        branch ??= McpJson.Text(metadata.Json, "default_branch");
+        if (branch is null) return new("EmptyRepository", null, null);
+        if (!GitHubRepoReader.ValidBranch(branch)) return new("UnverifiedResponse", null, null);
+        var observed = await Read($"repos/{repo}/branches/{Uri.EscapeDataString(branch)}", ct, credential);
+        if (observed.Status is "NotFoundOrPrivate") return new("BranchMissing", branch, null);
+        if (observed.Status != "Read") return new(observed.Status, branch, null);
+        if (McpJson.Text(observed.Json, "name") != branch || !McpJson.Property(observed.Json, "commit", out var commit)
+            || McpJson.Text(commit, "sha") is not { } sha || !GitHubRepoReader.ValidCommit(sha)) return new("UnverifiedResponse", branch, null);
+        return new("Ready", branch, sha);
+    }
+
+    /// <summary>Reads the PR and checks for its exact head; it does not write to GitHub.</summary>
+    internal async Task<(string Status, TeamPullObservation? Pull)> Observe(Guid projectId, string repo, int number, CancellationToken ct,
+        McpSessionState.AccessToken? provisionedGrant = null)
+    {
+        var credential = RepositoryCredential(projectId, repo, provisionedGrant);
+        var result = await Read($"repos/{repo}/pulls/{number}", ct, credential);
         if (result.Status != "Read") return (result.Status, null);
         var pull = result.Json;
         if (Number(pull, "number") != number || !McpJson.Property(pull, "base", out var basis)
@@ -31,7 +53,7 @@ internal sealed class TeamGitHub(IConfiguration config, TimeProvider clock, Http
             || Time(pull, "created_at") is not { } created || Text(pull, "node_id", 256) is not { } pullId)
             return ("UnverifiedResponse", null);
 
-        var checks = await Read($"repos/{repo}/commits/{sha}/check-runs?per_page=100", ct, useCredential);
+        var checks = await Read($"repos/{repo}/commits/{sha}/check-runs?per_page=100", ct, credential);
         var parsed = new List<TeamCheck>();
         var coverage = checks.Status;
         if (coverage == "Read")
@@ -73,20 +95,28 @@ internal sealed class TeamGitHub(IConfiguration config, TimeProvider clock, Http
         return response.Status == "Read" ? ParseActor(response.Json) : null;
     }
 
+    private string? RepositoryCredential(Guid projectId, string repo, McpSessionState.AccessToken? grant)
+    {
+        var approved = GitHubRepoRef.Parse(config[$"TeamDelivery:PrivateRepositories:{projectId:D}"]);
+        return grant?.Value ?? (string.Equals(repo, approved, StringComparison.OrdinalIgnoreCase) ? config["TeamDelivery:GitHubReadToken"] : null);
+    }
+
     /// <summary>Uses only fixed GitHub REST host routes built from validated project settings and provider IDs.</summary>
-    private async Task<(string Status, JsonElement Json)> Read(string path, CancellationToken ct, bool useCredential = false)
+    private async Task<(string Status, JsonElement Json)> Read(string path, CancellationToken ct, string? credential = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/" + path);
         request.Headers.UserAgent.ParseAdd("DevPrism/1.0");
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
         request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
-        if (useCredential && config["TeamDelivery:GitHubReadToken"] is { Length: > 0 and <= 4096 } token && !token.Any(char.IsWhiteSpace))
+        if (credential is { Length: > 0 and <= 4096 } token && !token.Any(char.IsWhiteSpace))
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         try
         {
             using var response = await http.SendAsync(request, ct);
             if (!response.IsSuccessStatusCode) return (response.StatusCode switch
             {
+                HttpStatusCode.Forbidden when response.Headers.RetryAfter is not null || response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining)
+                    && remaining.Contains("0") => "RateLimited",
                 HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized => "AccessDenied",
                 HttpStatusCode.NotFound => "NotFoundOrPrivate",
                 HttpStatusCode.TooManyRequests => "RateLimited",

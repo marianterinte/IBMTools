@@ -1,8 +1,8 @@
 // Documentation V3/03-review-si-dovezi.md — review from the registered feature, independent of the coding runner.
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router'
-import { deliveryPost, featureDeliveryRequest } from './featureDeliveryApi'
+import { Link, useSearchParams } from 'react-router'
+import { deliveryPost, FeatureRequestError, featureDeliveryRequest } from './featureDeliveryApi'
 import { PageIntro } from './WorkspaceUi'
 import { useTeamMembers } from './teamApi'
 import { TeamMemoryReview } from './TeamMemoryReview'
@@ -53,6 +53,8 @@ export function TeamReview({ projectId, featureId, closed, canManage, localPropo
   const api = `/api/v1/projects/${projectId}/features/${featureId}/team-delivery`
   const key = ['project', projectId, 'team-review', featureId]
   const cache = useQueryClient()
+  const [params] = useSearchParams()
+  const callback = params.get('repositoryAuth')
   const actor = useWorkspaceSession()?.account.id
   const members = useTeamMembers(projectId)
   const query = useQuery({ queryKey: key, queryFn: ({ signal }) => featureDeliveryRequest<View>(api, { signal }) })
@@ -64,6 +66,13 @@ export function TeamReview({ projectId, featureId, closed, canManage, localPropo
       void cache.invalidateQueries({ queryKey: ['team-activity'] })
     },
   })
+  const authorize = useMutation({ mutationFn: async () => {
+    const { authorizationUrl } = await featureDeliveryRequest<{ authorizationUrl: string }>('/api/v1/mcp/github/connect',
+      deliveryPost({ projectId, publicationFeature: featureId, createRepository: true, returnToTeamReview: true }))
+    const target = new URL(authorizationUrl)
+    if (target.origin !== 'https://github.com' || target.pathname !== '/login/oauth/authorize') throw new Error('Unexpected GitHub authorization address.')
+    window.location.assign(target.href)
+  } })
   const [edit, setEdit] = useState<{ version: number; criteria: Criterion[] }>()
   if (!query.data) return <section className="panel">{query.isError ? <p role="alert">{query.error.message}</p> : <p role="status">Loading team review…</p>}</section>
   const data = query.data
@@ -80,6 +89,7 @@ export function TeamReview({ projectId, featureId, closed, canManage, localPropo
   }
   return <section className="panel" aria-label="Team review">
     <h2>Team review</h2><p>Review the criteria and evidence for this feature. You can attach a pull request created in any IDE.</p>
+    {callback ? <p role="status">{callback === 'connected' ? 'GitHub authorized. Retry the pull request operation.' : 'GitHub authorization did not complete.'}</p> : null}
     {closed ? <p className="notice">Reopen this feature before editing the review.</p> : null}
     <p><strong>{data.ready ? 'Evidence approved in Prism' : work.requested ? 'Review requested' : 'Preparing review'}</strong>
       {data.author ? ` · proposed by ${lookup(data.author)}` : ''}{work.reviewer ? ` · reviewer: ${lookup(work.reviewer)}` : ''}</p>
@@ -147,5 +157,8 @@ export function TeamReview({ projectId, featureId, closed, canManage, localPropo
       {work.verdicts.map((verdict, index) => <li key={index}>{new Date(verdict.at).toLocaleString()} · {lookup(verdict.actor)} · {verdict.criterionText ? `${verdict.criterionText} · ` : ''}revision {verdict.revision} · {verdict.head?.slice(0, 12) ?? 'local'} · {verdict.passed ? 'Passed' : 'Failed'} · {verdict.note}</li>)}
     </ul></details> : null}
     {command.error ? <p role="alert" className="notice error">{command.error.message}{' '}<button type="button" className="button button-secondary" onClick={() => { command.reset(); void query.refetch() }}>Reload review</button></p> : null}
+    {canManage && command.error instanceof FeatureRequestError && command.error.code === 'RepositoryAuthorization' ?
+      <button type="button" className="button button-primary" disabled={authorize.isPending} onClick={() => authorize.mutate()}>Authorize GitHub repository access</button> : null}
+    {authorize.error ? <p role="alert">{authorize.error.message} <Link to={`/projects/${projectId}/connections?provider=github&settings=1`}>GitHub connection</Link></p> : null}
   </section>
 }

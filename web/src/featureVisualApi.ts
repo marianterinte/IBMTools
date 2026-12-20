@@ -9,7 +9,7 @@ type Frame = { provider: VisualProvider; url: string }
 
 /** The specification, lifecycle and preceding design must all match the review. */
 export type VisualRevision = { version: number; lifecycleRevision: number; operation?: string }
-type VisualDesign = VisualRevision & { frame?: Frame; layout?: PenpotLayout }
+type VisualDesign = VisualRevision & { frame?: Frame; layout?: PenpotLayout; reference?: Frame }
 type VisualTarget = { provider: VisualProvider; url: string }
 type Destination = { status: string; url?: string; pageId?: string; name?: string; fileName?: string }
 

@@ -1,7 +1,7 @@
 // Spec: 03_UI_UX_SPEC, 12_SECURITY_AND_OPERATIONS, ADR-33. Review a saved brief before sharing it with GitHub.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { deliveryPost, featureDeliveryKey, featureDeliveryRequest, type Delivery } from './featureDeliveryApi'
 import { Badge, CreateDialog } from './WorkspaceUi'
 
@@ -9,11 +9,13 @@ type Approval = {
   repository: string; board: string; trackerVersion: string; projectVersion: number; briefVersion: string; expiresAt: string
   title: string; body: string; column: string; operation: 'CreateAndLink' | 'VerifyAndLink' | 'ReconcileAndLink'; issueUrl?: string
 }
-type Review = { reason?: string; approval?: Approval }
+type Review = { reason?: string; approval?: Approval; blocker?: 'RepositorySettings' | 'TrackerSettings' | 'RepositoryAuthorization' | 'BoardAuthorization' | 'GitCredential' }
 
 /** Shows local and remote outcomes independently and makes every publication attempt explicit. */
 export function FeatureBriefPublication({ projectId, featureId, delivery, openReview = false }: { projectId: string; featureId: string; delivery: Delivery; openReview?: boolean }) {
-  const [open, setOpen] = useState(openReview && delivery.state !== 'BriefPublished')
+  const [params, setParams] = useSearchParams()
+  const callback = params.get('publicationAuth')
+  const [open, setOpen] = useState((openReview || Boolean(callback)) && delivery.state !== 'BriefPublished')
   const [onlyClose, setOnlyClose] = useState(false)
   const path = `/api/v1/projects/${projectId}/features/${featureId}/brief-publication`
   const cache = useQueryClient()
@@ -22,13 +24,24 @@ export function FeatureBriefPublication({ projectId, featureId, delivery, openRe
     gcTime: 0, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
     queryFn: ({ signal }) => featureDeliveryRequest<Review>(path, { signal }) })
   const approval = review.isSuccess && !review.isFetching && !onlyClose ? review.data.approval : undefined
+  const authorize = useMutation({ mutationFn: async (blocker: Review['blocker']) => {
+    const { authorizationUrl } = await featureDeliveryRequest<{ authorizationUrl: string }>('/api/v1/mcp/github/connect', deliveryPost({ projectId,
+      publicationFeature: featureId, createRepository: blocker === 'RepositoryAuthorization', writeProjects: blocker === 'BoardAuthorization' }))
+    const target = new URL(authorizationUrl)
+    if (target.origin !== 'https://github.com' || target.pathname !== '/login/oauth/authorize') throw new Error('Unexpected GitHub authorization address.')
+    window.location.assign(target.href)
+  } })
+  const close = () => {
+    setOpen(false)
+    if (callback) setParams(previous => { const next = new URLSearchParams(previous); next.delete('publicationAuth'); return next }, { replace: true })
+  }
   const publish = useMutation({
     mutationFn: (value: Approval) => featureDeliveryRequest<Delivery>(path, deliveryPost({ approved: true, review: value })),
     onSuccess: async result => {
       await cache.cancelQueries({ queryKey: deliveryKey, exact: true })
       cache.setQueryData(deliveryKey, result)
       void cache.invalidateQueries({ queryKey: ['project', projectId, 'board'] })
-      setOpen(false)
+      close()
     },
     onError: () => {
       setOnlyClose(true)
@@ -49,15 +62,20 @@ export function FeatureBriefPublication({ projectId, featureId, delivery, openRe
       void review.refetch()
     }}>{pending ? 'Review GitHub status' : 'Review GitHub publication'}</button> : null}
     {open ? <CreateDialog title="Review GitHub publication" description="Confirm the repository, issue content and board operation. This will not create a branch, open a pull request or start implementation. The attached design link stays in Prism."
-      onDismiss={() => setOpen(false)} onSubmit={event => { event.preventDefault(); if (approval && !publish.isPending) publish.mutate(approval) }}
-      submitLabel={approval?.operation === 'CreateAndLink' ? 'Publish to GitHub' : 'Confirm reconciliation'} submitDisabled={!approval}
-      pendingLabel="Checking GitHub…" pending={publish.isPending} error={publish.error ?? review.error} cancelLabel="Close">
+      onDismiss={close} onSubmit={event => { event.preventDefault(); if (approval && !publish.isPending) publish.mutate(approval) }}
+      submitLabel={!approval || approval.operation === 'CreateAndLink' ? 'Publish to GitHub' : 'Confirm reconciliation'} submitDisabled={!approval}
+      pendingLabel="Checking GitHub…" pending={publish.isPending} error={publish.error ?? review.error ?? authorize.error} cancelLabel="Close">
       {review.isFetching ? <p role="status">Checking publication settings…</p> : null}
       {onlyClose ? <p role="status">The brief is still in Prism. Close and review the latest GitHub state before continuing.</p> : null}
       {!review.isFetching && !onlyClose && review.data?.reason ? <>
         <p className="notice" role="status">{review.data.reason}</p>
-        <div className="button-row"><Link to={`/projects/${projectId}/connections?provider=github&settings=1`}>GitHub connection</Link>
-          <Link to={`/projects/${projectId}/delivery`}>Delivery settings</Link><Link to={`/projects/${projectId}/features?view=tracker`}>Tracker settings</Link></div>
+        {callback && callback !== 'connected' ? <p role="status">GitHub authorization did not complete. You can try again here.</p> : null}
+        <div className="button-row">{review.data.blocker === 'RepositoryAuthorization' || review.data.blocker === 'BoardAuthorization' ? <>
+          <button className="button button-primary" type="button" disabled={authorize.isPending} onClick={() => authorize.mutate(review.data.blocker)}>
+            {review.data.blocker === 'RepositoryAuthorization' ? 'Authorize GitHub repository access' : 'Authorize GitHub Projects writing'}</button>
+          <Link to={`/projects/${projectId}/connections?provider=github&settings=1`}>GitHub connection</Link></>
+          : review.data.blocker === 'RepositorySettings' ? <Link to={`/projects/${projectId}/delivery`}>Delivery settings</Link>
+            : review.data.blocker === 'TrackerSettings' ? <Link to={`/projects/${projectId}/features?view=tracker`}>Tracker settings</Link> : null}</div>
       </> : null}
       {approval ? <>
         <dl className="record-fields"><div><dt>Issue repository</dt><dd>{approval.repository}</dd></div>

@@ -59,11 +59,20 @@ export function useLivePull(projectId: string, featureId: string, number?: numbe
 }
 
 /** Reports same-origin validation errors without losing the operator's edits. */
+export class FeatureRequestError extends Error {
+  readonly code?: string
+
+  constructor(message: string, code?: string) {
+    super(message)
+    this.code = code
+  }
+}
+
 export async function featureDeliveryRequest<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...options, cache: 'no-store', redirect: 'error' })
   if (!response.ok) {
-    const error = await response.json().catch(() => null) as { title?: string; errors?: Record<string, string[]> } | null
-    throw new Error((error?.errors ? Object.values(error.errors).flat()[0] : error?.title) ?? 'Prism could not complete the request. Try again.')
+    const error = await response.json().catch(() => null) as { title?: string; errors?: Record<string, string[]>; code?: string } | null
+    throw new FeatureRequestError((error?.errors ? Object.values(error.errors).flat()[0] : error?.title) ?? 'Prism could not complete the request. Try again.', error?.code)
   }
   return response.json()
 }

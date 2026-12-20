@@ -73,7 +73,14 @@ internal static class GitHubProjectsEndpoints
         {
             if (credentials.Current is null) return Results.Problem(statusCode: 409, title: "Set up a GitHub OAuth app on this PC first");
             if (input.ProjectId is Guid project && !await SourceSelectionEndpoints.OwnsProject(db, project, ct)) return Results.NotFound();
-            var (url, state) = auth.Start(input.ProjectId, input.WriteProjects, input.CreateRepository);
+            if (input.PublicationFeature is Guid feature && (input.ProjectId is not Guid projectId
+                || !await db.ProjectMemberships.AnyAsync(row => row.ProjectId == projectId && row.UserId == db.WorkspaceUserId && row.CanManageProject, ct)
+                || !await db.Features.AnyAsync(row => row.ProjectId == projectId && row.Id == feature, ct))) return Results.NotFound();
+            if (input.ReturnToWizard && (!input.CreateRepository || input.ProjectId is not Guid wizardProject
+                || !await db.ProjectMemberships.AnyAsync(row => row.ProjectId == wizardProject && row.UserId == db.WorkspaceUserId && row.CanManageProject, ct)))
+                return Results.NotFound();
+            var (url, state) = auth.Start(input.ProjectId, input.WriteProjects, input.CreateRepository, publicationFeature: input.PublicationFeature,
+                returnToTeamReview: input.ReturnToTeamReview, returnToWizard: input.ReturnToWizard);
             context.Response.Cookies.Append(GitHubAuthorization.Cookie, state, CallbackCookie());
             return Results.Ok(new AuthorizationStart(url));
         }
@@ -96,7 +103,14 @@ internal static class GitHubProjectsEndpoints
             context.Response.Cookies.Delete(GitHubAuthorization.Cookie, CallbackCookie());
             IResult Finish(string status) => attempt.CleanupActor is not null && attempt.ProjectId is Guid cleanupProject
                 ? Results.Redirect($"/projects/{cleanupProject:D}/details?cleanupAuth={status}")
-                : attempt.CreateRepository ? Results.Redirect("/projects?new=1&repositoryAuth=" + status) : Return(attempt.ProjectId, status);
+                : attempt.ReturnToWizard && attempt.ProjectId is Guid wizardProject
+                    ? Results.Redirect($"/projects/{wizardProject:D}/features/new?repositoryAuth={status}"
+                        + (attempt.PublicationFeature is Guid brief ? $"&brief={brief:D}" : ""))
+                 : attempt.PublicationFeature is Guid feature && attempt.ProjectId is Guid publicationProject
+                     ? Results.Redirect(attempt.ReturnToTeamReview
+                         ? $"/projects/{publicationProject:D}/features/{feature:D}?tab=team-review&repositoryAuth={status}"
+                         : $"/projects/{publicationProject:D}/features/{feature:D}?tab=overview&publicationAuth={status}")
+                     : attempt.CreateRepository ? Results.Redirect("/projects?new=1&repositoryAuth=" + status) : Return(attempt.ProjectId, status);
             if (query.ContainsKey("error")) return Finish("cancelled");
             if (query["code"] is not { Count: 1 } codes || codes[0] is not { } code) return Finish("failed");
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -107,7 +121,8 @@ internal static class GitHubProjectsEndpoints
                 if (!Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)
                     || attempt.CleanupActor is Guid expectedActor && actor != expectedActor) return Finish("failed");
                 if (attempt.ProjectId is Guid project && !await db.ProjectMemberships.AnyAsync(row => row.ProjectId == project
-                    && row.UserId == actor && (attempt.CleanupActor == null || row.CanManageProject), deadline.Token)) return Finish("failed");
+                    && row.UserId == actor && (attempt.CleanupActor == null && attempt.PublicationFeature == null && !attempt.ReturnToWizard || row.CanManageProject), deadline.Token))
+                    return Finish("failed");
                 var token = await auth.Exchange(code, attempt, deadline.Token);
                 if (token is null) return Finish("failed");
                 if (attempt.CleanupActor is not null && attempt.ProjectId is Guid target)
@@ -121,13 +136,20 @@ internal static class GitHubProjectsEndpoints
                 if (attempt.CreateRepository)
                 {
                     if (await GitHubRepositoryProvisioning.Owner(token, deadline.Token) is not { } owner) return Finish("unverified");
+                    if ((attempt.PublicationFeature is not null || attempt.ReturnToWizard) && attempt.ProjectId is Guid publicationId)
+                    {
+                        var destination = await db.Projects.AsNoTracking().SingleOrDefaultAsync(row => row.Id == publicationId, deadline.Token);
+                        if (destination is null || GitHubRepoRef.Parse(destination.GitHubRepository) is not { } repo
+                            || !ProjectEndpoints.IsProvisionedRepository(destination, repo)
+                            || !string.Equals(repo.Split('/')[0], owner, StringComparison.OrdinalIgnoreCase)) return Finish("unverified");
+                    }
                     auth.AcceptRepository(token, owner);
                     return Finish("connected");
                 }
                 var verification = await GitHubProjectsRemote.Read(token, null, logs.CreateLogger("DevPrism.GitHubProjects"), deadline.Token);
-                if (verification.Status != "Connected") return Return(attempt.ProjectId, "unverified");
+                if (verification.Status != "Connected") return Finish("unverified");
                 auth.Accept(token);
-                return Return(attempt.ProjectId, "connected");
+                return Finish("connected");
             }
             catch (Exception) when (!ct.IsCancellationRequested) { return Finish("failed"); }
         }
@@ -209,6 +231,7 @@ internal static class GitHubProjectsEndpoints
     private static IResult DatabaseUnavailable() => Results.Problem(statusCode: 503, title: "The local project database is unavailable");
     internal sealed record Status(bool Configured, bool CanEdit, string Source, bool Connected, bool CanWriteProjects);
     private sealed record CredentialInput(string? ClientId, string? ClientSecret);
-    private sealed record StartInput(Guid? ProjectId, bool WriteProjects = false, bool CreateRepository = false);
+    private sealed record StartInput(Guid? ProjectId, bool WriteProjects = false, bool CreateRepository = false, Guid? PublicationFeature = null,
+        bool ReturnToTeamReview = false, bool ReturnToWizard = false);
     private sealed record AuthorizationStart(string AuthorizationUrl);
 }

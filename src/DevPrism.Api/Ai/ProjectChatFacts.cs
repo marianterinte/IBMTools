@@ -18,7 +18,7 @@ internal static partial class ProjectChatEndpoints
         var scoped = db.Features.AsNoTracking().Where(row => row.ProjectId == projectId);
         if (selected is Guid id) return await scoped.SingleOrDefaultAsync(row => row.Id == id, ct);
         scoped = scoped.Where(row => row.ArchivedAt == null);
-        var terms = EvidenceTerms(text).Where(term => !FactTopic().IsMatch(term) && term is not ("mai" or "still" or "else" or "inca")).ToArray();
+        var terms = EvidenceTerms(text).Where(term => !FactTopic().IsMatch(term) && term is not ("mai" or "still" or "else" or "inca" or "what")).ToArray();
         if (FollowUp().IsMatch(NormalizeChat(text).TrimStart()) && terms.Length == 0) return await RecentFocus();
         var keys = FeatureKeyReference().Matches(NormalizeChat(text)).Select(match => match.Value).Distinct().Take(20).ToArray();
         var exact = await scoped.Where(row => keys.Contains(row.Key)).Take(2).ToArrayAsync(ct);
@@ -58,13 +58,13 @@ internal static partial class ProjectChatEndpoints
         var types = FactTopic().Matches(topic).Select(match => match.Value).ToHashSet(StringComparer.Ordinal);
         var selected = facts.Where(item => item.Label switch
         {
-            "Teste" or "Criteriu" => topic.Contains("test", StringComparison.Ordinal) || topic.Contains("check", StringComparison.Ordinal)
+            "Teste" or "Criteriu" or "Criteriu echipă" => topic.Contains("test", StringComparison.Ordinal) || topic.Contains("check", StringComparison.Ordinal)
                 || topic.Contains("verific", StringComparison.Ordinal) || topic.Contains("lipseste", StringComparison.Ordinal) || topic.Contains("missing", StringComparison.Ordinal),
             "Board" or "Board live" => topic.Contains("board", StringComparison.Ordinal) || topic.Contains("status", StringComparison.Ordinal),
             _ => item.Label.StartsWith("PR ", StringComparison.Ordinal) || item.Label == "Pull request"
                 ? types.Overlaps(["pr", "pull request", "status", "stare", "merge", "merged"])
                 : topic.Contains("decizi", StringComparison.Ordinal) || topic.Contains("decision", StringComparison.Ordinal),
-        }).OrderByDescending(item => item.Status == "read").Take(4).ToArray();
+        }).OrderByDescending(item => item.Status == "read").ThenByDescending(item => item.Label == "Criteriu echipă").Take(4).ToArray();
         if (selected.Length == 0) return $"Dovezi pentru {EscapeGroundedText(feature.Name)}. Stările înregistrate și cele citite live sunt marcate separat.";
         var lines = selected.Select(item => "- " + EscapeGroundedText(item.Label + ": " + item.Detail
             + (item.Revision is null ? "" : $" Referință: {item.Revision}.")));
@@ -113,10 +113,31 @@ internal static partial class ProjectChatEndpoints
 
         if (team is not null)
         {
-            foreach (var (criterion, evidence) in team.Criteria.Zip(team.Coverage()))
-                observations.Add(new("Criteriu", "recorded", $"{criterion.Text} — {(evidence.Passed ? "Dovezi pe ultima țintă observată" : "Dovezi lipsă sau nepromovate")}."
-                    + (evidence.Check is { } check ? $" CI: {check.Name} ({check.Result})." : ""), url + "?tab=team-review", team.Pull?.Head));
-            if (team.Pull is { } observed && string.Equals(await Repository(feature.ProjectId, db, ct), observed.Repo, StringComparison.OrdinalIgnoreCase))
+            var target = await db.Projects.AsNoTracking().Where(project => project.Id == feature.ProjectId)
+                .Select(project => new { project.GitHubRepository, project.TeamTargetBranch }).SingleOrDefaultAsync(ct);
+            var currentPull = team.Pull is { } saved && string.Equals(target?.GitHubRepository, saved.Repo, StringComparison.OrdinalIgnoreCase)
+                && (target?.TeamTargetBranch is null || target.TeamTargetBranch == saved.Branch) ? saved : null;
+            if (team.Pull is not null && currentPull is null)
+                observations.Add(new("Pull request", "unavailable", "PR-ul salvat nu mai corespunde repo-ului sau ramurii configurate.", url + "?tab=team-review"));
+            else
+                foreach (var (criterion, evidence) in team.Criteria.Zip(team.Coverage()))
+                {
+                    var detail = $"{criterion.Text} — {(evidence.Passed ? "Dovezi pe ultima țintă observată" : "Dovezi lipsă sau nepromovate")}.";
+                    if (evidence.Check is { } check) detail += $" CI: {check.Name} ({check.Result}).";
+                    if (evidence.Verdict is { } verdict) detail += verdict.Passed ? " Verificare manuală trecută." : " Verificare manuală respinsă.";
+                    else if (criterion.Mode != "automatic")
+                    {
+                        detail += " Verificare manuală necesară.";
+                        if (currentPull is not null && team.Verdicts.LastOrDefault(item => item.CriterionId == criterion.Id
+                            && item.PullId == currentPull.PullId && item.Head != currentPull.Head && GitHubRepoReader.ValidCommit(item.Head)) is { } previous)
+                        {
+                            detail += " Verdictul anterior nu acoperă acest commit.";
+                            observations.Add(new("Verificare istorică", "recorded", criterion.Text, url + "?tab=team-review", previous.Head));
+                        }
+                    }
+                    observations.Add(new("Criteriu echipă", "recorded", detail, url + "?tab=team-review", currentPull?.Head));
+                }
+            if (currentPull is { } observed)
                 observations.Add(new($"PR #{observed.Number}", "recorded", $"{observed.State} la observația din {observed.ObservedAt:O}."
                     + (observed.Author is { } author ? $" Deschis de {author.Login}." : "")
                     + (observed.MergedBy is { } merger ? $" Integrat de {merger.Login}." : "")

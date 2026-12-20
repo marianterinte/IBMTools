@@ -11,14 +11,14 @@ import { Icon, PageIntro } from './WorkspaceUi'
 import { TeamReviewQueue } from './TeamReview'
 
 /** Opens the project board, tracker settings, local registry, or a feature detail. */
-export function FeatureWorkspace({ projectId, featureId, canManage }: {
-  projectId: string; featureId?: string; canManage: boolean
+export function FeatureWorkspace({ projectId, featureId, canManage, penpotSpaceUrl }: {
+  projectId: string; featureId?: string; canManage: boolean; penpotSpaceUrl?: string
 }) {
   const page = `/projects/${projectId}/features`
   const tracker = useTrackerSettings(projectId)
   const [params] = useSearchParams()
   const view = params.get('view')
-  if (featureId) return <FeatureDetail key={`${projectId}:${featureId}`} projectId={projectId} featureId={featureId} page={page} canManage={canManage} prismOnly={tracker.isSuccess && !tracker.data.active} />
+  if (featureId) return <FeatureDetail key={`${projectId}:${featureId}`} projectId={projectId} featureId={featureId} page={page} canManage={canManage} prismOnly={tracker.isSuccess && !tracker.data.active} penpotSpaceUrl={penpotSpaceUrl} />
   if (view === 'review') return <TeamReviewQueue projectId={projectId} page={page} />
   if (view === 'pulls') return <OpenPullRequests key={projectId} projectId={projectId} page={page} />
   if (view === 'tracker' && canManage) return <>

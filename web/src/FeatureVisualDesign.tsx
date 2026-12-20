@@ -9,6 +9,7 @@ import { VisualFrameReview } from './VisualFrameReview'
 import { isMcpConnected, useMcpProfiles } from './mcpConnectionStatus'
 import { penpotCardStatus, usePenpotStatus } from './penpotLocalApi'
 import { useWorkspaceSession } from './workspaceSessionContext'
+import { FeatureDesignReference, type SavedDesignLink } from './FeatureDesignReference'
 
 const reasons: Record<string, string> = {
   SignInRequired: 'Connect Figma Remote MCP. A saved REST token or Desktop MCP connection does not grant canvas access.',
@@ -16,14 +17,15 @@ const reasons: Record<string, string> = {
   AccessDenied: 'Confirm that the connected account can edit this Figma file.',
   PluginNotConnected: 'Open the destination page and connect the Penpot MCP plugin.',
   OutsideDesignSpace: 'Open a file in this project’s Penpot design space and connect the plugin there.',
+  DifferentTarget: 'Open the selected Penpot file and page and connect the plugin there.',
   MultipleSessions: 'Leave only the destination tab connected to Penpot MCP.',
   ConnectPenpotAccount: 'Connect Penpot in Connectivity so Prism can identify the editor page.',
   RateLimited: 'Figma rate limited the request. Try checking again later.',
 }
 
 /** The review is independent from the delivery and stays bound to the displayed feature revision. */
-export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacyDesign }: {
-  projectId: string; featureId: string; canManage: boolean; hasLegacyDesign: boolean
+export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacyDesign, penpotSpaceUrl }: {
+  projectId: string; featureId: string; canManage: boolean; hasLegacyDesign: boolean; penpotSpaceUrl?: string
 }) {
   const account = useWorkspaceSession()
   const canEdit = canManage && account?.account.canManageWorkstation === true
@@ -42,14 +44,23 @@ export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacy
   const [dialog, setDialog] = useState(false)
   const [chosen, setChosen] = useState<VisualProvider>()
   const [figmaUrl, setFigmaUrl] = useState<string>()
+  const [penpotUrl, setPenpotUrl] = useState<string>()
   const [notes, setNotes] = useState('')
   const earlier = useQuery({ queryKey: ['project', projectId, 'design-link', featureId], enabled: canEdit && hasLegacyDesign, retry: false,
     queryFn: ({ signal }) => featureDeliveryRequest<{ url: string }>(`${featureDeliveryPath(projectId, featureId)}/design`, { signal }) })
-  const previousUrl = earlier.data?.url
+  const sources = useQuery({ queryKey: ['project', projectId, 'source-selections'], enabled: canManage, retry: false,
+    queryFn: ({ signal }) => featureDeliveryRequest<{ items: SavedDesignLink[]; truncated: boolean }>(`/api/v1/projects/${projectId}/source-selections`, { signal }) })
+  const saved = sources.data?.items.filter(item => item.provider === 'Figma' || item.provider === 'PenpotLocal') ?? []
+  const current = visual.data
+  const previousUrl = current?.reference?.url ?? earlier.data?.url
   const provider = chosen ?? (figmaConnected && (!penpotConnected || visual.data?.frame?.provider === 'Figma'
     || previousUrl?.startsWith('https://www.figma.com/')) ? 'Figma' : 'PenpotLocal')
-  const url = figmaUrl ?? (visual.data?.frame?.provider === 'Figma' ? visual.data.frame.url
-    : previousUrl?.startsWith('https://www.figma.com/') ? previousUrl : '')
+  const savedTarget = current?.frame?.provider === provider ? current.frame.url
+    : current?.reference?.provider === provider ? current.reference.url
+      : provider === 'Figma' && earlier.data?.url.startsWith('https://www.figma.com/') ? earlier.data.url : ''
+  const url = provider === 'Figma' ? figmaUrl ?? (savedTarget || saved.find(link => link.provider === 'Figma')?.sourceUrl || '')
+    : penpotUrl ?? savedTarget
+  const providerTargets = [...new Set([savedTarget, ...saved.filter(link => link.provider === provider).map(link => link.sourceUrl)].filter(Boolean))]
   const [draft, setDraft] = useState<{ layout: PenpotLayout; revision: VisualRevision }>()
   const { check, generate, create } = useFeatureVisualActions(source, {
     onGenerated: (layout, revision) => setDraft({ layout, revision }),
@@ -60,10 +71,10 @@ export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacy
     },
   })
   const busy = check.isPending || generate.isPending || create.isPending
-  const current = visual.data
   const destination = check.data?.status === 'Ready' && check.variables?.provider === provider && check.variables.url === url ? check.data : undefined
   const stale = draft && (draft.revision.version !== current?.version || draft.revision.lifecycleRevision !== current?.lifecycleRevision
     || draft.revision.operation !== current?.operation)
+  const reusable = !draft && !current?.frame && current?.layout ? current.layout : undefined
 
   /** Leaves the saved frame alone when dismissing an approved or ambiguous write. */
   function clearRecovery() {
@@ -73,9 +84,11 @@ export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacy
 
   /** Pins the checked destination to the draft's original revision. */
   function prepareReview() {
-    if (!draft || !destination?.url || stale) return
-    setReview({ operation: crypto.randomUUID(), provider, url: destination.url, pageId: destination.pageId, layout: draft.layout,
-      version: draft.revision.version, lifecycleRevision: draft.revision.lifecycleRevision, previousOperation: draft.revision.operation })
+    const revision = draft?.revision ?? current
+    const layout = draft?.layout ?? reusable
+    if (!layout || !revision || !destination?.url || stale) return
+    setReview({ operation: crypto.randomUUID(), provider, url: destination.url, pageId: destination.pageId, layout,
+      version: revision.version, lifecycleRevision: revision.lifecycleRevision, previousOperation: revision.operation })
     create.reset()
     setDialog(true)
   }
@@ -87,7 +100,15 @@ export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacy
       <p><a href={current.frame.url} target="_blank" rel="noreferrer">Open latest frame in {current.frame.provider === 'Figma' ? 'Figma' : 'Penpot'}</a></p>
       {current.layout ? <PenpotPreviewControls layout={current.layout} title="Latest visual design" url={current.frame.url}
         provider={current.frame.provider === 'Figma' ? 'Figma' : 'Penpot'} /> : null}
-    </> : <p>{visual.isPending ? 'Loading visual design…' : hasLegacyDesign ? 'The earlier design is shown with the saved reference.' : 'No visual design has been saved yet.'}</p>}
+    </> : current?.layout ? <>
+      <p>This preview is saved in Prism. It is not an editable frame.</p>
+      <PenpotLayoutPreview layout={current.layout} label="Design preview saved in Prism" />
+      <PenpotPreviewControls layout={current.layout} title="Design preview saved in Prism" saved />
+    </> : !current?.reference ? <p>{visual.isPending ? 'Loading visual design…' : hasLegacyDesign ? 'The earlier design is shown with the saved reference.' : 'No visual design has been saved yet.'}</p> : null}
+    {current?.reference ? <p>Attached reference: <a href={current.reference.url} target="_blank" rel="noreferrer">
+      Open in {current.reference.provider === 'Figma' ? 'Figma' : 'Penpot'}</a></p> : null}
+    {canManage && current && !review ? <FeatureDesignReference key={current.operation ?? 'unattached'} source={source} revision={current}
+      saved={saved} loading={sources.isPending} unavailable={sources.isError} projectId={projectId} disabled={busy} /> : null}
     {canEdit ? <>
       <p>Generate a visual draft from the saved feature description and acceptance criteria. Creating a new frame keeps earlier frames available in their editor.</p>
       {review ? <div className="button-row">
@@ -108,10 +129,20 @@ export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacy
             <option value="PenpotLocal">Penpot MCP{penpotConnected ? ' · account connected' : ''}</option>
             <option value="Figma">Figma Remote MCP{figmaConnected ? ' · connected' : ''}</option>
           </select></div>
-        {provider === 'Figma' ? <div className="form-field"><label htmlFor="feature-figma-file">Figma Design file URL</label>
+         {providerTargets.length ? <div className="form-field"><label htmlFor="feature-visual-saved-target">Saved {provider === 'Figma' ? 'Figma' : 'Penpot'} destination</label>
+           <select id="feature-visual-saved-target" value={providerTargets.includes(url) ? url : ''} disabled={busy} onChange={event => {
+             if (provider === 'Figma') setFigmaUrl(event.target.value)
+             else setPenpotUrl(event.target.value)
+             check.reset()
+           }}>
+             <option value="">{provider === 'Figma' ? 'Use another link' : 'Use the connected Penpot page'}</option>
+             {providerTargets.map(target => <option key={target} value={target}>{target}</option>)}
+           </select></div> : null}
+         {provider === 'Figma' ? <div className="form-field"><label htmlFor="feature-figma-file">Figma Design file URL</label>
           <input id="feature-figma-file" type="url" value={url} maxLength={2048} disabled={busy} onChange={event => { setFigmaUrl(event.target.value); check.reset() }} />
           <small>Paste a file or frame link. Prism checks the linked page, or the first page for a plain file link.</small></div> :
-          <small>Open the destination page in Penpot and connect its MCP plugin. Leave only that editor tab connected.</small>}
+           <><small>Open the destination page in Penpot and connect its MCP plugin. Leave only that editor tab connected.</small>
+             {url || penpotSpaceUrl ? <p><a href={url || penpotSpaceUrl} target="_blank" rel="noreferrer">{url ? 'Open selected Penpot file' : 'Open project design space in Penpot'}</a></p> : null}</>}
         <div className="button-row"><button type="button" className="button button-secondary" disabled={busy || provider === 'Figma' && !url.trim()}
           onClick={() => { setChosen(provider); check.mutate({ provider, url }) }}>{check.isPending ? 'Checking…' : 'Check destination'}</button>
           <Link to={`/projects/${projectId}/connections?settings=1&provider=${provider === 'Figma' ? 'figma-mcp' : 'penpot'}`}>Connectivity</Link></div>
@@ -125,7 +156,9 @@ export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacy
         <div className="button-row"><button type="button" className="button button-primary" disabled={busy || !current}
           onClick={() => { if (current) { setChosen(provider); generate.mutate({ revision: current, provider, notes }) } }}>{generate.isPending ? 'Generating…' : draft || current?.frame || hasLegacyDesign ? 'Regenerate design' : 'Generate design'}</button></div>
         {generate.error ? <p className="notice error" role="alert">{generate.error.message}</p> : null}
-        {stale ? <p className="notice">The feature changed. Generate a new draft from the current version.</p> : null}
+         {stale ? <p className="notice">The feature changed. Generate a new draft from the current version.</p> : null}
+         {reusable ? <div className="button-row"><button type="button" className="button button-primary" disabled={busy || !destination?.url}
+           onClick={prepareReview}>Use saved preview</button>{!destination ? <small>Check the destination first.</small> : null}</div> : null}
         {draft && !stale ? <>
           <p>Draft preview</p><PenpotLayoutPreview layout={draft.layout} label="Proposed feature design" />
           <div className="button-row"><PenpotPreviewControls layout={draft.layout} title="Proposed feature design" />

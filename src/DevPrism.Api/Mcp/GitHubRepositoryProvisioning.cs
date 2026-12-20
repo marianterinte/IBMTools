@@ -45,7 +45,7 @@ internal static partial class GitHubRepositoryProvisioning
 
     private static string Marker(Guid operation) => $"Created by Prism ({operation:D})";
 
-    private static bool Matches(JsonElement value, string repository, Guid operation) =>
+    internal static bool Matches(JsonElement value, string repository, Guid operation) =>
         string.Equals(McpJson.Text(value, "full_name"), repository, StringComparison.OrdinalIgnoreCase)
         && McpJson.Text(value, "description") == Marker(operation)
         && McpJson.Property(value, "private", out var visibility) && visibility.ValueKind == JsonValueKind.True;

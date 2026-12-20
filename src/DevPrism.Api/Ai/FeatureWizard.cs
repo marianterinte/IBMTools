@@ -59,6 +59,8 @@ internal static partial class ProjectChatEndpoints
         var checks = new WizardPrerequisites(repoConfigured, aiStatus.ToString(), runnerStatus, boardConfigured);
         if (!repoConfigured) return Results.Ok(new WizardCapability(false, "DeliverySettings",
             "Save the .NET and React stack and the GitHub repository in Delivery settings.", runnerStatus, checks));
+        if (runnerStatus == "NotConfigured") return Results.Ok(new WizardCapability(false, "RunnerProfile",
+            "This project has no local coding runner. You can still work on the brief and attach an existing pull request in Team review.", runnerStatus, checks));
         if (aiStatus != TestState.Ready) return Results.Ok(new WizardCapability(false, "AiSettings",
             "Select OpenCode and save its key and model in AI settings.", runnerStatus, checks));
         return Results.Ok(new WizardCapability(true, Runner: runnerStatus, Prerequisites: checks));
@@ -66,12 +68,32 @@ internal static partial class ProjectChatEndpoints
 
     /// <summary>Checks the exact repository and tracker without calling IBM, Figma or writing to GitHub.</summary>
     private static Task<IResult> CheckWizardSetup(Guid projectId, DevPrismDbContext db, IConfiguration configuration,
-        GitHubRepoReader reader, GitHubAuthorization github, ILoggerFactory logs, TimeProvider clock, CancellationToken ct) =>
+        GitHubRepoReader reader, GitHubAuthorization github, TeamGitHub repositoryReader, DotNetReactBootstrap runner,
+        ILoggerFactory logs, TimeProvider clock, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
-            var repo = GitHubRepoRef.Parse(await Repository(projectId, db, ct));
+            var project = await db.Projects.AsNoTracking().SingleAsync(row => row.Id == projectId, ct);
+            var repo = GitHubRepoRef.Parse(project.GitHubRepository);
             var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
-            var main = repo is null ? null : await reader.CheckMain(repo, ct);
+            var usesRunner = repo is not null && runner.IsFeatureConfigured(projectId, repo);
+            var repository = new TeamGitHub.BranchObservation("RepositoryRequired", null, null);
+            if (repo is not null)
+            {
+                if (usesRunner)
+                {
+                    var main = await reader.CheckMain(repo, ct);
+                    repository = new(main.Status, "main", main.Commit);
+                }
+                else
+                {
+                    var provisioned = ProjectEndpoints.IsProvisionedRepository(project, repo);
+                    var grant = ProjectEndpoints.ProvisionedRepositoryGrant(project, repo, github);
+                    repository = await repositoryReader.ObserveBranch(projectId, repo, project.TeamTargetBranch, ct, grant,
+                        grant is not null ? projectId : null);
+                    if (provisioned && repository.Status is ("NotFoundOrPrivate" or "AccessDenied"))
+                        repository = repository with { Status = "RepositoryAuthorization" };
+                }
+            }
             var boardStatus = "NotConfigured";
             var boardWritable = false;
             string[] columns = [];
@@ -84,9 +106,9 @@ internal static partial class ProjectChatEndpoints
                 boardWritable = (await ProjectEndpoints.BoardGrant(projectId, board, db, github, ct))?.CanWriteProjects == true;
             }
             if (tracker != await ProjectTrackerEndpoints.LoadActive(projectId, db, ct)
-                || repo != GitHubRepoRef.Parse(await Repository(projectId, db, ct))) return Conflict("Project setup changed. Check it again.");
-            return Results.Ok(new WizardSetup(main?.Status ?? "RepositoryRequired", main?.Commit, boardStatus,
-                 boardWritable, columns, clock.GetUtcNow()));
+                || !await db.Projects.AnyAsync(row => row.Id == projectId && row.Version == project.Version, ct)) return Conflict("Project setup changed. Check it again.");
+            return Results.Ok(new WizardSetup(repository.Status, repository.Commit, boardStatus,
+                 boardWritable, columns, clock.GetUtcNow(), repository.Branch, RepositoryReadMessage(repository.Status, usesRunner)));
         });
 
     /// <summary>Projects the exact inputs consulted and the pinned target; a design link is not AI evidence.</summary>
@@ -98,12 +120,12 @@ internal static partial class ProjectChatEndpoints
 
     /// <summary>Produces a one-shot draft from project context without creating a feature, session or remote artifact.</summary>
     private static Task<IResult> DraftWizardPlan(Guid projectId, WizardInput input, DevPrismDbContext db, IConfiguration configuration,
-        GitHubRepoReader reader, IbmProfiles profiles, OpenCodeModelProbe probe, GitHubAuthorization github,
+        GitHubRepoReader reader, IbmProfiles profiles, OpenCodeModelProbe probe, GitHubAuthorization github, DotNetReactBootstrap runner,
         TimeProvider clock, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
     {
         if (!input.AllowIbm) return Invalid("allowIbm", "Allow sending this request and limited code context to IBM before drafting.");
         var checkProfile = input.CheckProfile ?? DotNetReactBootstrap.StandardChecks;
-        if (!DotNetReactBootstrap.ValidCheckProfile(checkProfile)) return Invalid("checkProfile", "Choose a supported verification profile.");
+        if (checkProfile != DotNetReactBootstrap.StandardChecks) return Invalid("checkProfile", "New plans use standard runner checks. Map feature-specific checks in Team review.");
         var text = input.Request?.Trim();
         var answer = input.Answer?.Trim();
         if (text is not { Length: > 0 and <= 2200 } || text.Contains('\0') || answer is { Length: > 500 } || answer?.Contains('\0') == true)
@@ -111,6 +133,7 @@ internal static partial class ProjectChatEndpoints
         var project = await db.Projects.AsNoTracking().SingleAsync(row => row.Id == projectId, ct);
         if (project is not { BackendStack: ".NET", FrontendStack: "React" } || GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo)
             return Conflict("Configure a .NET + React delivery repository for this project.");
+        if (!runner.IsFeatureConfigured(projectId, repo)) return RunnerProfileRequired();
         var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
         var boardUrl = tracker is not null && TryWizardBoard(tracker, out var board) ? board.Url : "";
         if (input.DesignId is { } designId && await LoadWizardFrame(projectId, designId, db, ct) is null)
@@ -138,7 +161,7 @@ internal static partial class ProjectChatEndpoints
             }
             var source = await reader.ReadMain(repo, text, ct);
             if (source is not { Status: "Ready", Commit: { } basis, Excerpts: { } excerpts })
-                return Conflict($"GitHub main could not be read ({source.Status}). Try Review plan again.");
+                return MainReadProblem(source.Status);
             var context = await ReadPlanningContext(projectId, db, null, text, ct);
             if (context.Limited) return Results.Problem(statusCode: 422,
                 title: "This request matches more local work items or decisions than Prism can safely include. Narrow it to one feature before reviewing the plan.");
@@ -193,5 +216,30 @@ internal static partial class ProjectChatEndpoints
 
     internal static Task<bool> CodeRulesCurrent(Guid projectId, WizardSnapshot target, DevPrismDbContext db, CancellationToken ct) =>
         db.Projects.AnyAsync(row => row.Id == projectId && row.CodeRulesRevision == target.CodeRulesRevision, ct);
+
+    private static IResult RunnerProfileRequired() => Results.Problem(statusCode: 409,
+        title: "Local implementation requires a coding runner configured for this project and repository. Use Team review to attach a PR from your IDE.",
+        extensions: new Dictionary<string, object?> { ["code"] = "RunnerProfile" });
+
+    private static IResult MainReadProblem(string status) => Results.Problem(statusCode: 409, title: RepositoryReadMessage(status, usesRunner: true),
+        extensions: new Dictionary<string, object?> { ["code"] = status });
+
+    private static string RepositoryReadMessage(string status, bool usesRunner) => status switch
+    {
+        "Ready" => usesRunner ? "Runner source verified." : "GitHub confirmed the branch and commit. Local implementation still requires a configured runner.",
+        "RepositoryRequired" => "Set the repository in Delivery settings.",
+        "RepositoryAuthorization" => "Prism could not read this private repository. Authorize repository access separately from the board.",
+        "NotFoundOrPrivate" => "GitHub did not expose this repository. Check the repo name and access for the account used by Prism.",
+        "AccessDenied" => "GitHub denied repository access. Check the connected account's repository permissions.",
+        "AccessRequired" => "Git could not access this repository. Sign in with the workstation Git credential helper; GitHub Projects writing does not grant Git access.",
+        "MainMissing" => "The local runner reads main, but this repository has no main branch.",
+        "BranchMissing" => "GitHub did not find the selected branch. Verify the branch name and push its first commit.",
+        "EmptyRepository" => "The repository has no readable commit. Push its initial source files.",
+        "NoReadableFiles" => "The branch exists, but no build source was found. A README-only repository is not a runnable application.",
+        "GitRequired" => "Git is not available to the workstation runner.",
+        "RateLimited" => "GitHub rate-limited this repository check. Try again later.",
+        "Busy" or "TimedOut" => "The repository read did not finish. Try again shortly.",
+        _ => $"The repository could not be verified ({status}). Check the repository, credentials and network before retrying.",
+    };
 
 }

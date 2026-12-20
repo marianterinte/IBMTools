@@ -10,7 +10,7 @@ internal static partial class ProjectChatEndpoints
         WizardPrerequisites? Prerequisites = null);
     internal sealed record WizardPrerequisites(bool RepositoryConfigured, string Model, string Runner, bool BoardConfigured);
     internal sealed record WizardSetup(string RepositoryStatus, string? Commit, string BoardStatus, bool HasBoardWriteGrant,
-        string[] Columns, DateTimeOffset ObservedAt);
+        string[] Columns, DateTimeOffset ObservedAt, string? RepositoryBranch = null, string? RepositoryMessage = null);
     internal sealed record WizardInput(string? Request, bool AllowIbm, string? Answer = null, Guid? DesignId = null, Guid? RequestId = null,
         string? CheckProfile = null);
     internal sealed record WizardExecute(bool Approved, PlanningProposal? Proposal);
@@ -28,7 +28,8 @@ internal static partial class ProjectChatEndpoints
         Guid? BriefFeatureId = null, string? Branch = null, DateTimeOffset? PreviousRevision = null,
         string[]? Files = null, string? Clarification = null, string? CheckProfile = null, bool ManualBrief = false,
         BriefDesignReference? BriefDesign = null, PenpotAttempt? PenpotAttempt = null, ReviewedPenpotContext? PenpotContext = null,
-        long? CodeRulesRevision = null, string[]? CodeRules = null, long? ExistingRecordVersion = null, FeatureVisualAttempt? VisualAttempt = null);
+        long? CodeRulesRevision = null, string[]? CodeRules = null, long? ExistingRecordVersion = null, FeatureVisualAttempt? VisualAttempt = null,
+        CanvasLayout? DesignPreview = null);
     internal sealed record WizardEvidence(DotNetReactBootstrap.Result Run, string? Diff = null, FeatureReview? Review = null);
     internal sealed record WizardPublication(DotNetReactBootstrap.DeliveryResult Result, string? BoardStatus, BriefApproval? BriefApproval = null,
         bool IssueAttempted = false);

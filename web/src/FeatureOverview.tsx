@@ -12,17 +12,16 @@ import { Badge, Icon } from './WorkspaceUi'
 import { TeamFeatureSummary } from './TeamReview'
 
 /** Presents the saved feature and keeps unresolved publication visible before implementation. */
-export function FeatureOverview({ projectId, item, delivery, canManage, canWork, canCreateIssue, justSaved, openPublicationReview, awaitingReconciliation }: {
+export function FeatureOverview({ projectId, item, delivery, canManage, canWork, canCreateIssue, openPublicationReview, awaitingReconciliation }: {
   projectId: string; item: Feature; delivery?: Delivery | null
   canManage: boolean; canWork: boolean; canCreateIssue: boolean
-  justSaved: boolean; openPublicationReview: boolean; awaitingReconciliation: boolean
+  openPublicationReview: boolean; awaitingReconciliation: boolean
 }) {
   const featureId = item.id
   const isBrief = delivery?.state.startsWith('Brief') ?? false
   return <>
     <section className="panel" aria-labelledby="feature-overview-title">
       <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="feature-overview-title">{isBrief ? 'Feature brief' : 'Feature overview'}</h2><p>Stored in this workspace.</p></div><Badge tone="accent">{isBrief ? 'Saved brief' : 'Local record'}</Badge></div>
-      {isBrief && justSaved ? <p className="notice" role="status">Brief saved in Prism. No implementation was started.</p> : null}
       {delivery ? <FeatureBrief delivery={delivery} /> : <>
         <p className="record-text">{item.description || 'No description has been recorded.'}</p>
         {canWork && canCreateIssue ? <IssueDelivery key={featureId} item={item} projectId={projectId} /> : null}

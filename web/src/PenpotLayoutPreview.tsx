@@ -19,8 +19,8 @@ export function PenpotLayoutPreview({ layout, label, expanded = false }: { layou
 }
 
 /** Shows the bounded snapshot at full viewport size without embedding the Penpot editor. */
-export function PenpotPreviewControls({ layout, title, url, provider = 'Penpot' }: {
-  layout: PenpotLayout; title: string; url?: string; provider?: 'Figma' | 'Penpot'
+export function PenpotPreviewControls({ layout, title, url, provider = 'Penpot', saved = false }: {
+  layout: PenpotLayout; title: string; url?: string; provider?: 'Figma' | 'Penpot'; saved?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -38,7 +38,7 @@ export function PenpotPreviewControls({ layout, title, url, provider = 'Penpot' 
     <button ref={trigger} type="button" className="button button-secondary" aria-haspopup="dialog" onClick={() => setOpen(true)}>View full screen</button>
     {open ? <dialog ref={dialog} className="feature-review-dialog penpot-preview-dialog" aria-labelledby={id}
       onCancel={event => { event.preventDefault(); setOpen(false) }}>
-      <header className="feature-review-header"><div><h2 id={id}>{title}</h2><p>{url ? 'Saved Prism snapshot. Open the frame to see any later edits.' : 'Draft only · no canvas changes yet'}</p></div>
+      <header className="feature-review-header"><div><h2 id={id}>{title}</h2><p>{url ? 'Saved Prism snapshot. Open the frame to see any later edits.' : saved ? 'Saved preview in Prism' : 'Draft only · no canvas changes yet'}</p></div>
         <div className="button-row">
           {url ? <a className="button button-secondary" href={url} target="_blank" rel="noreferrer">Open frame in {provider}</a> : null}
           <button type="button" className="button button-primary" onClick={() => setOpen(false)}>Close preview</button>

@@ -22,6 +22,7 @@ Demo-ul ar trebui să răspundă la trei întrebări pe același feature:
 | [06 — Ordine de implementare și acceptanță](06-plan-si-acceptanta.md) | În ce ordine construim, ce probăm și cum comparăm cu board + PR + CI? |
 | [07 — Monitoring: Team Activity](07-monitoring-team-activity.md) | Cum vede echipa ce a făcut fiecare developer, pe un proiect sau pe mai multe, și cum verifică sursa fiecărui total? |
 | [08 — Implementare și repetiție](08-implementare-si-repetitie.md) | Cum parcurgi fluxul implementat și ce s-a verificat local sau cu date simulate? |
+| [Propunere UI/UX — audit, redesign și validare](ui-ux/README.md) | Cum ar arăta un Prism în care utilizatorul știe ce s-a salvat, ce s-a verificat și ce urmează? |
 
 ## Limita P0
 

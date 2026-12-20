@@ -190,14 +190,15 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
   </Suspense>
   const current = designer ? 'design-feature' : featureId ? 'features' : section
   if (!current) return <Navigate to={`${base}/features`} replace />
+  const penpotSpaceUrl = project.data.integrations?.find(item => item.provider === 'Penpot' && item.state === 'Created')?.url ?? undefined
   return (
     <WorkspaceFrame {...frame} project={project.data}>
       {current === 'features' && !featureId ? <ProjectSetupLinks project={project.data} canRecheck={project.data.canManage === true && session?.account.canManageWorkstation === true} /> : null}
-      {current === 'features' ? <FeatureWorkspace projectId={project.data.id} featureId={featureId} canManage={project.data.canManage === true} /> : null}
+      {current === 'features' ? <FeatureWorkspace projectId={project.data.id} featureId={featureId} canManage={project.data.canManage === true} penpotSpaceUrl={penpotSpaceUrl} /> : null}
       {current === 'code' ? <ProjectCode key={project.data.id} projectId={project.data.id} canManage={project.data.canManage === true} /> : null}
       {designer ? <Suspense fallback={<p role="status">Opening Design feature…</p>}>
          <FeatureDesigner key={`${project.data.id}:${search}`} projectId={project.data.id} revise={params.get('revise') ?? undefined}
-           penpotSpaceUrl={project.data.integrations?.find(item => item.provider === 'Penpot' && item.state === 'Created')?.url ?? undefined} />
+            penpotSpaceUrl={penpotSpaceUrl} />
       </Suspense> : null}
       {current === 'chat' ? <ProjectChat key={project.data.id} projectId={project.data.id} /> : null}
        {current === 'preview' ? <AppPreview key={project.data.id} projectId={project.data.id} projectName={project.data.name} canManage={project.data.canManage === true} /> : null}

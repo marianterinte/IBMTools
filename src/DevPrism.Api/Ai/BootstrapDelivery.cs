@@ -173,7 +173,8 @@ internal sealed partial class DotNetReactBootstrap
     /// <summary>Creates or verifies the approved task without pushing a branch or publishing any code.</summary>
     internal async Task<DeliveryResult> PrepareFeatureTask(Guid projectId, string repo, Guid featureId, OpenCodeModelProbe.PlanningProposal proposal,
         GitHubProjectRef board, McpSessionState.AccessToken? boardToken, string column, CancellationToken ct, string? expectedIssue = null,
-        bool includeAssumptions = false, bool reconcileOnly = false, bool reviewedBrief = false)
+        bool includeAssumptions = false, bool reconcileOnly = false, bool reviewedBrief = false, string? provisionedCredential = null,
+        Func<bool, CancellationToken, Task>? recordAttempt = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(32));
@@ -183,12 +184,15 @@ internal sealed partial class DotNetReactBootstrap
         {
             if (reviewedBrief && boardToken?.CanWriteProjects != true)
                 return new("BoardPermissionRequired", "GitHub Projects write access is no longer available.");
-            if (Target(projectId, repo, feature: true) is not { } target || !await CheckOrigin(target, token))
-                return new("IssueUnavailable", "The configured repository could not be verified.");
-            var login = await Run(target.Git, ["-C", target.Directory, "credential", "fill"],
-                $"protocol=https\nhost=github.com\npath={repo}.git\n\n", token, 8192, nonInteractiveGit: true);
-            var secret = login.Exit == 0 ? login.Output.Split('\n').Select(line => line.TrimEnd('\r'))
-                .FirstOrDefault(line => line.StartsWith("password=", StringComparison.Ordinal))?[9..] : null;
+            string? directory = null;
+            var secret = provisionedCredential;
+            if (secret is null)
+            {
+                if (Target(projectId, repo, feature: true) is not { } target)
+                    return new("IssueUnavailable", "The configured repository could not be verified.");
+                directory = target.Directory;
+                secret = await ReadDemoRepositoryCredential(projectId, repo, token);
+            }
             if (string.IsNullOrWhiteSpace(secret)) return new("IssueAuthRequired", "Sign in through Git to let Prism create the GitHub issue.");
             if (reviewedBrief && new[] { proposal.Title, FeatureIssueBody(proposal, featureId, null, null, includeAssumptions) }
                 .Any(text => OpenCodeModelProbe.Sensitive(text, secret) || OpenCodeModelProbe.Sensitive(text, boardToken?.Value)))
@@ -196,7 +200,8 @@ internal sealed partial class DotNetReactBootstrap
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
             http.DefaultRequestHeaders.UserAgent.ParseAdd("DevPrism/1.0");
             http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-            var issue = await EnsureFeatureIssue(http, repo, target.Directory, secret, proposal, featureId, null, null, token, expectedIssue, includeAssumptions, reconcileOnly);
+            var issue = await EnsureFeatureIssue(http, repo, directory, secret, proposal, featureId, null, null, token, expectedIssue,
+                includeAssumptions, reconcileOnly, recordAttempt);
             issueUrl = issue.Url;
             if (issue.Node is null) return new(issue.Status, issue.Message, IssueUrl: issueUrl);
             if (boardToken?.CanWriteProjects != true)
@@ -225,7 +230,7 @@ internal sealed partial class DotNetReactBootstrap
     private static string FeatureIssueKey(Guid? id) => id is { } featureId ? "dishrating-feature-" + featureId.ToString("N") : "dishrating-starter-v1";
 
     /// <summary>Resolves one issue by its stable marker or recorded identity before attempting creation.</summary>
-    private static async Task<IssueResult> EnsureFeatureIssue(HttpClient http, string repo, string directory, string secret,
+    private static async Task<IssueResult> EnsureFeatureIssue(HttpClient http, string repo, string? directory, string secret,
         OpenCodeModelProbe.PlanningProposal? feature, Guid? featureId, string? branchUrl, string? commit, CancellationToken token, string? expectedIssue = null,
         bool includeAssumptions = false, bool reconcileOnly = false, Func<bool, CancellationToken, Task>? recordAttempt = null)
     {
@@ -239,7 +244,8 @@ internal sealed partial class DotNetReactBootstrap
                     || !int.TryParse(expectedIssue.AsSpan(prefix.Length), out var expectedNumber) || expectedNumber <= 0)
                     return new("IssueUnconfirmed", "The recorded issue does not belong to this repository.");
                 using var found = await Send(http, HttpMethod.Get, endpoint + "/" + expectedNumber, secret, null, token);
-                if (!found.IsSuccessStatusCode) return new("IssueUnconfirmed", "GitHub could not read the recorded issue.", expectedIssue);
+                if (!found.IsSuccessStatusCode) return new(found.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden
+                    ? "IssueAuthRequired" : "IssueUnconfirmed", "GitHub could not read the recorded issue.", expectedIssue);
                 using var issue = await ReadJson(found, token);
                 var value = issue.RootElement;
                 if (!string.Equals(McpJson.Text(value, "html_url"), expectedIssue, StringComparison.OrdinalIgnoreCase)
@@ -247,10 +253,10 @@ internal sealed partial class DotNetReactBootstrap
                     return new("IssueUnconfirmed", "GitHub could not verify the recorded issue identity.", expectedIssue);
                 return new("IssueConfirmed", "GitHub issue confirmed.", expectedIssue, expectedNumber, node);
             }
-            var ledger = Path.Combine(directory, ".git", featureId is null ? "prism-dishrating-starter-issue" : "prism-" + key + "-issue");
+             var ledger = directory is null ? null : Path.Combine(directory, ".git", featureId is null ? "prism-dishrating-starter-issue" : "prism-" + key + "-issue");
             int issueNumber;
             string? nodeId = null;
-            var known = File.Exists(ledger) ? (await File.ReadAllTextAsync(ledger, token)).Trim() : "";
+             var known = ledger is not null && File.Exists(ledger) ? (await File.ReadAllTextAsync(ledger, token)).Trim() : "";
             if (!int.TryParse(known, out issueNumber) || issueNumber <= 0)
             {
                 var more = false;
@@ -258,7 +264,8 @@ internal sealed partial class DotNetReactBootstrap
                 for (var page = 1; page <= 4; page++)
                 {
                     using var list = await Send(http, HttpMethod.Get, $"{endpoint}?state=all&per_page=100&page={page}", secret, null, token);
-                    if (!list.IsSuccessStatusCode) return new("IssueUnavailable", $"GitHub rejected the issue lookup (HTTP {(int)list.StatusCode}).");
+                     if (!list.IsSuccessStatusCode) return new(list.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden
+                         ? "IssueAuthRequired" : "IssueUnavailable", $"GitHub rejected the issue lookup (HTTP {(int)list.StatusCode}).");
                     using var issues = await ReadJson(list, token);
                     foreach (var issue in issues.RootElement.EnumerateArray())
                     {
@@ -280,7 +287,7 @@ internal sealed partial class DotNetReactBootstrap
                 {
                     if (reconcileOnly || known == "attempted") return new("IssueUnconfirmed", "An earlier issue request was not confirmed; Prism did not create another issue.");
                     if (recordAttempt is not null) await recordAttempt(true, token);
-                    await File.WriteAllTextAsync(ledger, "attempted", token);
+                     if (ledger is not null) await File.WriteAllTextAsync(ledger, "attempted", token);
                     using var created = await Send(http, HttpMethod.Post, endpoint, secret, new
                     {
                         title = feature?.Title ?? "Initialize DishRating (.NET + React)",
@@ -291,16 +298,18 @@ internal sealed partial class DotNetReactBootstrap
                         var rejected = (int)created.StatusCode is 400 or 401 or 403 or 404 or 410 or 422 or 429;
                         if (rejected)
                         {
-                            File.Delete(ledger);
+                             if (ledger is not null) File.Delete(ledger);
                             if (recordAttempt is not null) await recordAttempt(false, token);
                         }
-                        return new(rejected ? "IssueUnavailable" : "IssueUnconfirmed", $"GitHub issue creation was not confirmed (HTTP {(int)created.StatusCode}).");
+                         var status = created.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden
+                             ? "IssueAuthRequired" : rejected ? "IssueUnavailable" : "IssueUnconfirmed";
+                         return new(status, $"GitHub issue creation was not confirmed (HTTP {(int)created.StatusCode}).");
                     }
                     using var issue = await ReadJson(created, token);
                     issueNumber = issue.RootElement.GetProperty("number").GetInt32();
                     nodeId = McpJson.Text(issue.RootElement, "node_id");
                 }
-                await File.WriteAllTextAsync(ledger, issueNumber.ToString(System.Globalization.CultureInfo.InvariantCulture), token);
+                 if (ledger is not null) await File.WriteAllTextAsync(ledger, issueNumber.ToString(System.Globalization.CultureInfo.InvariantCulture), token);
             }
             var issueUrl = $"https://github.com/{repo}/issues/{issueNumber}";
             if (nodeId is null)

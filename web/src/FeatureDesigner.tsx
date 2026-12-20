@@ -5,7 +5,7 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { deliveryPost, featureDeliveryRequest, useFeatureDelivery } from './featureDeliveryApi'
 import { useDesignProviders } from './mcpConnectionStatus'
 import { McpProviderIcon } from './McpProviderIcon'
-import { Badge, ContextCard, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
+import { Badge, ContextCard, CreateDialog, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
 import { ToggleSwitch } from './ToggleSwitch'
 import { useWorkspaceSession } from './workspaceSessionContext'
 import { PenpotLayoutPreview, PenpotPreviewControls, type PenpotLayout } from './PenpotLayoutPreview'
@@ -91,6 +91,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
   const [dispatched, setDispatched] = useState(Boolean(recovered))
   const [created, setCreated] = useState(recovered?.created)
   const [canvasSaveId, setCanvasSaveId] = useState(recovered?.saveId)
+  const [confirmExit, setConfirmExit] = useState(false)
   const attempt = useRef<{ content: string; requestId: string }>(undefined)
   const active = providers.find(item => item.id === provider) ?? connected[0] ?? providers[0]
   const saved = useQuery({ queryKey: ['project', projectId, 'source-selections'], enabled: mode === 'existing', retry: false,
@@ -130,15 +131,16 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
     },
   })
   const save = useMutation({
-    mutationFn: (body: Specification & { requestId: string; designOperationId?: string; designSelectionId?: string; designUrl?: string; designProvider?: DesignProvider }) =>
+    mutationFn: (body: Specification & { requestId: string; designOperationId?: string; designSelectionId?: string; designUrl?: string; designProvider?: DesignProvider; designPreview?: PenpotLayout }) =>
       featureDeliveryRequest<{ featureId: string }>(`${api}/feature-briefs`, deliveryPost({ ...body,
         featureId: revision?.featureId, expectedRevision: revision?.expectedRevision, usageGroup })),
     onSuccess: ({ featureId }, body) => {
       try { sessionStorage.removeItem(recoveryKey) } catch { /* Optional browser storage. */ }
       void cache.invalidateQueries({ queryKey: ['project', projectId, 'features'] })
       void cache.invalidateQueries({ queryKey: ['project', projectId, 'design-link', featureId] })
-      void navigate(`${page}/${featureId}${body.designOperationId && !publish ? '?tab=design' : ''}`, { replace: true,
-        state: { featureBriefSaved: true, reviewBriefPublication: publish } })
+      const designSaved = body.designOperationId ? 'penpot' : body.designPreview ? 'preview' : body.designUrl || body.designSelectionId ? 'link' : 'brief'
+      void navigate(`${page}/${featureId}${designSaved !== 'brief' && !publish ? '?tab=design' : ''}`, { replace: true,
+        state: { designSaved, reviewBriefPublication: publish, featureListSearch: back.toString() || '?view=prism' } })
     },
   })
 
@@ -149,6 +151,17 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
   const destination = dispatched ? lockedUrl : target.data?.status === 'Ready' && !target.isError ? target.data.url : undefined
   const destinationLabel = dispatched ? lockedLabel : target.data?.fileName && target.data.pageName ? `${target.data.fileName} / ${target.data.pageName}` : undefined
   const manifestUrl = 'http://localhost:4400/manifest.json'
+  const showSave = mode !== 'penpot-ai' || Boolean(currentVisual && (created || !dispatched && !revision))
+  const saveLabel = mode !== 'penpot-ai' ? 'Save feature' : created ? 'Retry saving feature' : 'Save feature and preview in Prism'
+  const exit = revision ? `${page}/${revision.featureId}?tab=design` : { pathname: page, search: back.toString() }
+
+  /** Closing a generated preview is explicit; an in-flight or recoverable canvas write is kept intact. */
+  function closeDesigner() {
+    if (busy) return
+    if (!dispatched && (visual || (!revision && (idea || title || description || criteria))
+      || (revision && JSON.stringify(revision.brief) !== JSON.stringify(brief)))) setConfirmExit(true)
+    else void navigate(exit)
+  }
 
   useEffect(() => {
     if (!dispatched || !visual || !destination) return
@@ -168,12 +181,13 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
   /** Holds the request ID stable on unchanged retry when a save response was lost. */
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (save.isPending) return
+    if (busy || !showSave) return
     const data = new FormData(event.currentTarget)
     const designUrl = String(data.get('designUrl') ?? '').trim()
     const body = {
       ...brief,
       ...(mode === 'penpot-ai' && created ? { designOperationId: created.designOperationId }
+        : mode === 'penpot-ai' && currentVisual ? { designPreview: currentVisual.layout }
         : mode === 'existing' && attachment !== 'paste' ? { designSelectionId: attachment }
           : (mode === 'existing' || mode === 'manual') && designUrl ? { designUrl, designProvider: active.id } : {}),
     }
@@ -183,7 +197,6 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
       criteria.reportValidity()
       return
     }
-    if (busy || (mode === 'penpot-ai' && (!created || !currentVisual))) return
     if (mode === 'penpot-ai' && created) {
       const requestId = canvasSaveId ?? crypto.randomUUID()
       setCanvasSaveId(requestId)
@@ -198,8 +211,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
   return <>
     <PageIntro eyebrow="Project / Features" title={revision ? 'Recreate design' : 'Design feature'} description={revision
       ? 'Edit the specification and review a new frame. The previous frame stays in Penpot.' : 'Shape an idea, attach a design, and save it for implementation later.'}
-      action={revision ? <Link className="button button-secondary" to={`${page}/${revision.featureId}?tab=design`}>Back to design</Link>
-        : <Link className="button button-secondary" to={{ pathname: page, search: back.toString() }}><Icon name="back" /> Features</Link>} />
+      action={<button type="button" className="button button-secondary" disabled={busy} onClick={closeDesigner}><Icon name="back" /> {revision ? 'Back to design' : 'Back to features'}</button>} />
     <WorkspaceColumns context={<>
       <ContextCard title="Brainstorm" icon="chat"><ul className="compact-list"><li>Who needs this, and what gets in their way today?</li><li>What should change for them? What is out of scope?</li><li>Which outcomes would show that it works?</li></ul></ContextCard>
       <ContextCard title="What gets saved" icon="database"><p>The reviewed specification and any design link stay in this Prism project. GitHub publication and code implementation each have their own approval.</p></ContextCard>
@@ -258,9 +270,10 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
                 {destination ? <div>
                   <p><a href={destination} target="_blank" rel="noreferrer">{destinationLabel ?? 'Open the reviewed Penpot page'}</a></p>
                   <details><summary>Exact destination link</summary><p className="record-text"><code>{destination}</code></p></details>
-                </div>
-                  : <p role="status">{target.isFetching ? 'Checking the MCP editor connection…'
-                    : target.error?.message ?? penpotInstructions[target.data?.status ?? ''] ?? 'Prism could not verify the Penpot destination.'}</p>}
+               </div>
+                   : <div role="status"><p>{target.isFetching ? 'Checking the MCP editor connection…'
+                     : target.error?.message ?? penpotInstructions[target.data?.status ?? ''] ?? 'Prism could not verify the Penpot destination.'}</p>
+                     {!dispatched && !revision ? <small>You can still save the preview and specification in Prism without Penpot.</small> : null}</div>}
                 {!dispatched ? <div className="button-row">
                    {!destination ? <a className="button button-secondary" href={penpotSpaceUrl ?? 'http://127.0.0.1:9001/'} target="_blank" rel="noreferrer">
                      {penpotSpaceUrl ? 'Open project design space' : 'Open local Penpot'}</a> : null}
@@ -283,23 +296,22 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
                   ? <Link to={`${base}/connections?provider=penpot&settings=1`}>Open Penpot settings</Link> : null}
                 {!dispatched && destination ? <small>Prism uses this connected tab to create the frame. Keep it open on this page and make sure your Penpot account can edit the file.</small> : null}
               </div>
-               {!dispatched ? <button type="button" className="button button-generate-spec" disabled={!readyBrief || busy}
+                {!dispatched ? <button type="button" className="button button-generate-spec" disabled={!readyBrief || busy}
                  onClick={() => generation.mutate({ brief })}>
                   {generation.isPending && generation.variables && 'brief' in generation.variables ? 'Generating visual draft…'
-                    : visual || revision ? 'Recreate design with IBM' : 'Generate visual draft with IBM'}</button> : null}
+                     : visual ? 'Regenerate preview with IBM' : 'Generate visual draft with IBM'}</button> : null}
                {generation.error && generation.variables && 'brief' in generation.variables ? <p className="notice error" role="alert">{generation.error.message}</p> : null}
               {!dispatched && !readyBrief ? <small>Generate a specification or fill in the feature name and specification above first.</small> : null}
                {currentVisual ? <>
-                 <div role="status"><Badge tone={created ? 'good' : 'neutral'}>{created ? 'Created in Penpot' : dispatched ? 'Penpot write not yet confirmed' : 'Draft only · not saved in Penpot'}</Badge></div>
+                  <div role="status"><Badge tone={created ? 'good' : 'neutral'}>{created ? 'Created in Penpot' : dispatched ? 'Penpot write not yet confirmed' : 'Preview ready · not saved yet'}</Badge></div>
                   <PenpotLayoutPreview layout={currentVisual.layout} label="Proposed Penpot frame" />
                   <div className="button-row"><PenpotPreviewControls layout={currentVisual.layout} title="Penpot design preview" url={created?.url} /></div>
-                 {created ? <p><a href={created.url} target="_blank" rel="noreferrer">Open the frame in Penpot</a>. {save.error ? 'The feature was not confirmed saved. Use Save designed feature to retry attaching this frame.' : null}</p>
-                   : <><p>{dispatched ? 'Keep the reviewed page connected. Retry checks the same operation so an existing frame is not duplicated.'
-                     : 'Approval creates one editable frame on the page above and saves the feature with the confirmed link.'}</p>
-                    <button type="button" className="button button-primary" disabled={busy || target.isFetching || !destination}
-                      onClick={() => createFrame(currentVisual)}>{dispatched ? 'Retry / check Penpot frame' : 'Create in Penpot and save feature'}</button></>}
+                  {created ? <p><a href={created.url} target="_blank" rel="noreferrer">Open the frame in Penpot</a>. {save.error ? 'The feature was not confirmed saved. Use Retry saving feature to attach this same frame.' : null}</p>
+                    : <p>{dispatched ? 'Keep the reviewed page connected. Retry checks the same operation so an existing frame is not duplicated.'
+                      : destination ? revision ? 'Save the revised frame to the connected Penpot page.' : 'Save an editable frame to the connected Penpot page, or keep the preview in Prism.'
+                        : revision ? 'Connect the Penpot page above to save this revision.' : 'Save this preview in Prism now, or connect a Penpot page to save an editable frame.'}</p>}
                </> : visual ? <p>The specification changed. Generate a fresh visual draft before creating a frame.</p> : null}
-               {!created && !revision ? <button type="button" className="button button-secondary" onClick={() => setMode('none')}>Continue without a visual design</button> : null}
+                {!created && !revision ? <button type="button" className="button button-secondary" onClick={() => setMode('none')}>Use specification only</button> : null}
               {createDesign.error ? <p className="notice error" role="alert">{createDesign.error.message}</p> : null}
               {dispatched ? <button type="button" className="button button-secondary" onClick={() => {
                 if (!window.confirm('Start another design review? Any frame already written will stay in Penpot.')) return
@@ -324,8 +336,18 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
         </section>
         {save.error ? <p className="notice error" role="alert">{save.error.message}</p> : null}
          <ToggleSwitch checked={publish} disabled={busy} onChange={setPublish}>Publish to GitHub board (review after saving)</ToggleSwitch>
-        <div className="button-row feature-design-actions"><button type="submit" className="button button-primary" disabled={busy || (mode === 'penpot-ai' && (!created || !currentVisual))}><Icon name="check" /> {save.isPending ? 'Saving…' : 'Save designed feature'}</button></div>
+         <div className="button-row feature-design-actions">
+           <button type="button" className="button button-secondary" disabled={busy} onClick={closeDesigner}>Close</button>
+           {mode === 'penpot-ai' && currentVisual && !created && (destination || dispatched) ?
+             <button type="button" className={`button ${revision || dispatched ? 'button-primary' : 'button-secondary'}`} disabled={busy || target.isFetching}
+               onClick={() => createFrame(currentVisual)}>{dispatched ? 'Retry / check Penpot frame' : 'Create in Penpot and save feature'}</button> : null}
+           {showSave ? <button type="submit" className="button button-primary" disabled={busy}>
+             <Icon name="check" /> {save.isPending ? 'Saving…' : saveLabel}</button> : null}
+         </div>
       </form>
     </WorkspaceColumns>
+    {confirmExit ? <CreateDialog title="Close without saving?" description="Any unsaved changes on this page will be discarded."
+      submitLabel="Close without saving" cancelLabel="Keep editing" pendingLabel="Closing…" pending={false} error={null} submitIcon={false}
+      onDismiss={() => setConfirmExit(false)} onSubmit={event => { event.preventDefault(); void navigate(exit) }}>{null}</CreateDialog> : null}
   </>
 }
