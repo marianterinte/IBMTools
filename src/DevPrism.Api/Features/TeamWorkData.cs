@@ -5,15 +5,20 @@ using System.Text.Json;
 using DevPrism.Api.Mcp;
 using DevPrism.Infrastructure.Persistence;
 
-internal sealed record TeamCriterion(Guid Id, int Revision, string Text, string Mode, string? CheckKey, string? CheckRepoId = null);
+internal sealed record TeamCriterion(Guid Id, int Revision, string Text, string Mode, string? CheckKey, string? CheckRepoId = null,
+    long? SupersededCheckRun = null);
 internal sealed record TeamVerdict(Guid CriterionId, int Revision, string? Head, Guid Actor, bool Passed, string Note, DateTimeOffset At,
     string? PullId = null, string? CriterionText = null);
 internal sealed record TeamReview(int Revision, string? Head, Guid Actor, DateTimeOffset At, string? Base = null, string? PullId = null,
     DateTimeOffset? SupersededAt = null, long[]? CheckRuns = null);
 internal sealed record MemoryReview(Guid FeatureId, string Kind, string EvidenceKey, string Verdict, string Note, Guid Actor, DateTimeOffset At,
-    string? Source = null, string? SourceRevision = null, string? SourceExcerpt = null, string? ProposedExcerpt = null);
+    string? Source = null, string? SourceRevision = null, string? SourceExcerpt = null, string? ProposedExcerpt = null,
+    string? Origin = null, Guid? SourceId = null);
+internal sealed record DecisionCriterionLink(Guid DecisionFeatureId, string Key, Guid DecisionId, int DecisionRevision,
+    Guid CriterionId, int CriterionRevision, Guid Actor, DateTimeOffset At, string Note, string Action);
 internal sealed record TeamWorkData(TeamCriterion[] Criteria, int Revision, Guid? Reviewer, bool Requested, TeamPullObservation? Pull,
-    TeamVerdict[] Verdicts, TeamReview[] Reviews, TeamPullObservation[] PriorPulls, MemoryReview[]? Relationships = null)
+    TeamVerdict[] Verdicts, TeamReview[] Reviews, TeamPullObservation[] PriorPulls, MemoryReview[]? Relationships = null,
+    DecisionCriterionLink[]? DecisionLinks = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     internal static TeamWorkData Empty { get; } = new([], 0, null, false, null, [], [], []);
@@ -27,7 +32,7 @@ internal sealed record TeamWorkData(TeamCriterion[] Criteria, int Revision, Guid
             ? Pull.Checks.FirstOrDefault(item => item.Key == criterion.CheckKey) : null;
         var verdict = Verdicts.LastOrDefault(item => item.CriterionId == criterion.Id && item.Revision == criterion.Revision
             && item.Head == Pull?.Head && item.PullId == Pull?.PullId && item.Actor == Reviewer);
-        var passed = (criterion.Mode == "manual" || Pull?.CheckCoverage == "Read" && check?.Result == "success")
+        var passed = (criterion.Mode == "manual" || Pull?.CheckCoverage == "Read" && check?.Result == "success" && check.RunId != criterion.SupersededCheckRun)
             && (criterion.Mode == "automatic" || verdict?.Passed == true);
         return new CriterionStatus(criterion.Id, passed, check, verdict);
     }).ToArray();
@@ -48,5 +53,5 @@ internal sealed record TeamWorkData(TeamCriterion[] Criteria, int Revision, Guid
     internal static long[] EvidenceRuns(CriterionStatus[] coverage) => coverage.Where(item => item.Check is not null)
         .Select(item => item.Check!.RunId).Distinct().Order().ToArray();
 
-    internal sealed record CriterionStatus(Guid CriterionId, bool Passed, TeamCheck? Check, TeamVerdict? Verdict);
+    internal sealed record CriterionStatus(Guid CriterionId, bool Passed, TeamCheck? Check, TeamVerdict? Verdict, bool DecisionChanged = false);
 }

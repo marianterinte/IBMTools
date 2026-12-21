@@ -1,5 +1,11 @@
 # Core feature E2E tests
 
+## Conflicte semantice și impact
+
+Din rădăcina repo-ului, rulează `pwsh -NoProfile -File tools/e2e/run-business-rules.ps1`. Sunt necesare dependențele npm din `web` și `tools/e2e`, SDK-urile fixate, `dotnet tool restore`, Chrome, certificatul HTTPS local de încredere, Podman rootless pornit și imaginea locală `docker.io/library/postgres:17.9`. Porturile `5082` și `55440` trebuie să fie libere. Scriptul pornește o copie izolată a aplicației și un PostgreSQL temporar; nu modifică instanța demo și nu citește configurația ei locală.
+
+Testul [business-rules](business-rules.test.mjs) parcurge în Chrome previzualizarea înaintea trimiterii, verifică respingerea citatelor inventate și a surselor depășite, apoi confirmă impactul unei decizii noi doar pe criteriul legat. Verifică aceeași stare în Team review și Ask Prism, păstrarea istoricului și o nouă aprobare după reverificare. Rularea include și regresia [team-v3](team-v3.test.mjs). Modelul este simulat: suita verifică integrarea și contractul, nu calitatea semantică live sau disponibilitatea MCP.
+
 `npm ci` and `npm run test:core-features` in this directory run the Chrome suite for **Design feature** and **New feature**.
 
 For desktop interaction regressions, build `web/dist` (`npm run build` in `web`), then run `npm run test:desktop` in this directory. This suite serves the compiled frontend and simulated API responses inside Chrome through Playwright. It needs Chrome and installed npm dependencies; it does not need a running Prism server, accounts, PostgreSQL or remote providers.

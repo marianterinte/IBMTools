@@ -22,6 +22,9 @@ Demo-ul ar trebui să răspundă la trei întrebări pe același feature:
 | [06 — Ordine de implementare și acceptanță](06-plan-si-acceptanta.md) | În ce ordine construim, ce probăm și cum comparăm cu board + PR + CI? |
 | [07 — Monitoring: Team Activity](07-monitoring-team-activity.md) | Cum vede echipa ce a făcut fiecare developer, pe un proiect sau pe mai multe, și cum verifică sursa fiecărui total? |
 | [08 — Implementare și repetiție](08-implementare-si-repetitie.md) | Cum parcurgi fluxul implementat și ce s-a verificat local sau cu date simulate? |
+| [09 — Detectarea semantică a conflictelor](09-detectare-conflicte-semantice.md) | Cum analizăm la cerere reguli reformulate, cu citate verificate și verdict uman? |
+| [10 — Analiza impactului](10-analiza-impactului.md) | Ce criterii, teste și aprobări necesită reverificare după schimbarea unei reguli? |
+| [11 — Showcase MCP cu Ask Prism](11-showcase-mcp-ask-prism.md) | Ce arătăm live prin MCP și cum distingem verificarea pe fixture de o probă live? |
 | [Propunere UI/UX — audit, redesign și validare](ui-ux/README.md) | Cum ar arăta un Prism în care utilizatorul știe ce s-a salvat, ce s-a verificat și ce urmează? |
 
 ## Limita P0

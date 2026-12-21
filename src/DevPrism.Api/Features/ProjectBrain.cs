@@ -154,6 +154,7 @@ internal static partial class ProjectBrain
     private static string[] Segments(string value) => SentenceBreak().Split(value, 24).Select(item => item.Trim()).Where(item => item.Length > 0).ToArray();
     private static string Normalize(string value) => string.Join(' ', Word().Matches(new string(value.Normalize(NormalizationForm.FormD)
         .Where(ch => CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark).ToArray()).ToLowerInvariant()).Select(word => word.Value));
+    internal static HashSet<string> RetrievalTerms(string value) => Terms(Normalize(value));
     private static HashSet<string> Terms(string text) => text.Split(' ', StringSplitOptions.RemoveEmptyEntries)
         .Where(word => word.Length >= 3 && !Common.Contains(word)).ToHashSet(StringComparer.Ordinal);
 

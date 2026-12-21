@@ -120,6 +120,12 @@ internal static partial class ProjectChatEndpoints
                 if (count >= MaxTurns) return SessionFull();
                 var focus = await ResolveAskFeature(projectId, sessionId, input.FocusFeatureId, text, db, ct);
                 if (input.FocusFeatureId.HasValue && focus is null) return Results.NotFound();
+                if (ImpactQuestion().IsMatch(NormalizeChat(text)))
+                {
+                    var impact = await AskDecisionImpact(projectId, focus, text, db, ct);
+                    return await PersistTurn(projectId, sessionId, input, text, db, clock,
+                        impact with { VerifiedSources = input.VerifySources, RequestedFeatureId = input.FocusFeatureId }, ct, count);
+                }
                 if (input.Intent == "feature-facts" || (focus is not null && FactTopic().IsMatch(NormalizeChat(text))))
                 {
                     if (focus is null && SearchFilter(text) is { } filter && !input.VerifySources)

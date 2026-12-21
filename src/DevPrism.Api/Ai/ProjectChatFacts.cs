@@ -120,9 +120,11 @@ internal static partial class ProjectChatEndpoints
             if (team.Pull is not null && currentPull is null)
                 observations.Add(new("Pull request", "unavailable", "PR-ul salvat nu mai corespunde repo-ului sau ramurii configurate.", url + "?tab=team-review"));
             else
+            {
+                var pending = await DecisionImpact.PendingCriteria(feature.ProjectId, team, db, ct);
                 foreach (var (criterion, evidence) in team.Criteria.Zip(team.Coverage()))
                 {
-                    var detail = $"{criterion.Text} — {(evidence.Passed ? "Dovezi pe ultima țintă observată" : "Dovezi lipsă sau nepromovate")}.";
+                    var detail = $"{criterion.Text} — {(pending.Contains(criterion.Id) ? "Legătura cu decizia necesită revalidare; probele de mai jos sunt doar observații înregistrate" : evidence.Passed ? "Dovezi pe ultima țintă observată" : "Dovezi lipsă sau nepromovate")}.";
                     if (evidence.Check is { } check) detail += $" CI: {check.Name} ({check.Result}).";
                     if (evidence.Verdict is { } verdict) detail += verdict.Passed ? " Verificare manuală trecută." : " Verificare manuală respinsă.";
                     else if (criterion.Mode != "automatic")
@@ -137,6 +139,7 @@ internal static partial class ProjectChatEndpoints
                     }
                     observations.Add(new("Criteriu echipă", "recorded", detail, url + "?tab=team-review", currentPull?.Head));
                 }
+            }
             if (currentPull is { } observed)
                 observations.Add(new($"PR #{observed.Number}", "recorded", $"{observed.State} la observația din {observed.ObservedAt:O}."
                     + (observed.Author is { } author ? $" Deschis de {author.Login}." : "")

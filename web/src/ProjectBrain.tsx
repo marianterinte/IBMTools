@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { deliveryPost, featureDeliveryRequest } from './featureDeliveryApi'
+import { SemanticMemory } from './SemanticMemory'
 
 type Match = { featureId: string; key: string; title: string; kind: string; source: string; revision: string; excerpt: string; proposedExcerpt: string;
   shared: string[]; status: string; pull?: { url: string; number: number; state: string; observedAt: string; mergedAt?: string;
@@ -39,5 +40,6 @@ export function ProjectBrain({ projectId, text, exclude }: { projectId: string; 
             {match.pull.mergedBy ? ` by ${match.pull.mergedBy.login}` : ''}</p> : null}
         </li>)}</ul> : null}
         <small>Suggestions need human review. A record or historical merge does not establish behavior on the current branch.</small></>}
+    <SemanticMemory key={`${projectId}:${exclude ?? ''}:${input}`} projectId={projectId} text={input} exclude={exclude} />
   </section>
 }

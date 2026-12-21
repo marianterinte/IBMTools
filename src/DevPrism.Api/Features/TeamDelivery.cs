@@ -6,6 +6,7 @@ using DevPrism.Api.Mcp;
 using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Npgsql;
 
 internal static partial class TeamDelivery
@@ -19,6 +20,9 @@ internal static partial class TeamDelivery
         feature.MapGet("", Get).Produces<View>().Produces(404);
         feature.MapGet("/memory", ReadMemory).Produces<ProjectBrain.Report>().Produces(404);
         feature.MapPost("/memory", ReviewMemory).AllowProjectMember().Produces<View>().Produces(403).Produces(404).ProducesProblem(409);
+        feature.MapPost("/semantic-review", ReviewSemantic).AllowProjectMember();
+        feature.MapGet("/decision-links", DecisionImpact.ListLinks);
+        feature.MapPost("/decision-links", UpdateDecisionLink).AllowProjectMember();
         feature.MapPut("/criteria", SaveCriteria).AllowProjectMember().Produces<View>().Produces(403).Produces(404).ProducesProblem(409);
         feature.MapPost("/pull", Pull).AllowProjectMember().Produces<View>().Produces(403).Produces(404).ProducesProblem(409).ProducesProblem(502);
         feature.MapPost("/request", RequestReview).AllowProjectMember().Produces<View>().Produces(403).Produces(404).ProducesProblem(409);
@@ -42,11 +46,14 @@ internal static partial class TeamDelivery
                           where row.ProjectId == projectId && feature.ArchivedAt == null && feature.DoneAt == null
                           orderby feature.Name, feature.Id
                           select new { feature.Id, feature.Name, row.Data, row.Version }).ToArrayAsync(ct);
-        return rows.Where(row =>
+        var queue = new List<QueueItem>();
+        foreach (var row in rows)
         {
             var data = TeamWorkData.Read(new() { Version = row.Version, Data = row.Data });
-            return data.Requested && data.Reviewer == actor && !data.HasCurrentReview();
-        }).Select(row => new QueueItem(row.Id, row.Name)).ToArray();
+            if (data.Requested && data.Reviewer == actor && (!data.HasCurrentReview()
+                || (await DecisionImpact.PendingCriteria(projectId, data, db, ct)).Count > 0)) queue.Add(new(row.Id, row.Name));
+        }
+        return queue.ToArray();
     }
 
     private static async Task<IResult> Get(Guid projectId, Guid featureId, HttpContext context, DevPrismDbContext db, TimeProvider clock, CancellationToken ct)
@@ -56,9 +63,7 @@ internal static partial class TeamDelivery
         var row = await db.TeamFeatureWork.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId && row.FeatureId == featureId, ct);
         var project = await db.Projects.AsNoTracking().SingleAsync(row => row.Id == projectId, ct);
         var data = row is null ? TeamWorkData.Empty : TeamWorkData.Read(row);
-        var view = Summary(feature, row?.Version ?? 0, data, project, context, db, clock);
-        if (view.Ready && HasUnresolvedConflict(await ReadCurrentMemory(feature, data, db, ct), data)) view = view with { Ready = false };
-        return Results.Ok(view);
+        return Results.Ok(await CurrentView(feature, row?.Version ?? 0, data, project, context, db, clock, ct));
     }
 
     private static async Task<IResult> ReadMemory(Guid projectId, Guid featureId, DevPrismDbContext db, CancellationToken ct)
@@ -89,6 +94,36 @@ internal static partial class TeamDelivery
         return data with { Relationships = (data.Relationships ?? []).Append(review).ToArray() };
     });
 
+    private static Task<IResult> ReviewSemantic(Guid projectId, Guid featureId, SemanticReviewInput input, HttpContext context,
+        DevPrismDbContext db, IMemoryCache cache, TimeProvider clock, CancellationToken ct) =>
+        Change(projectId, featureId, input.Version, context, db, clock, ct, async (state, data) =>
+        {
+            if (!state.Owner && !CanReview(state, data)) return Denied();
+            var note = input.Note?.Trim();
+            if (input.Verdict is not ("confirmed" or "dismissed" or "clarify") || note is not { Length: > 0 and <= 500 }
+                || note.Any(char.IsControl)) return Invalid("Choose a verdict and enter a short reason.");
+            var match = await SemanticMemory.Resolve(projectId, featureId, state.Actor, input.Receipt, input.Source, db, cache, ct);
+            if (match is null) return Conflict("The semantic result expired or the evidence changed. Analyze again.");
+            if (match.Kind == "conflict" && input.Verdict == "confirmed" && !context.CanManageProject()) return Denied();
+            if (match.Kind == "uncertain" && input.Verdict == "confirmed") return Invalid("Clarify an uncertain candidate before confirming a relationship.");
+            var key = $"ai:{match.EvidenceKey}";
+            var history = data.Relationships ?? [];
+            if (history.LastOrDefault(item => item.EvidenceKey == key) is { } previous && previous.Verdict == input.Verdict
+                && previous.Note == note && previous.Actor == state.Actor) return data;
+            return data with { Relationships = history.Append(new MemoryReview(match.Source.FeatureId, match.Kind, key, input.Verdict,
+                note, state.Actor, clock.GetUtcNow(), match.Source.Kind, match.Source.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                match.SourceQuote, match.ProposedQuote, "Semantic", match.Source.SourceId)).ToArray() };
+        }, underLock: true);
+
+    private static Task<IResult> UpdateDecisionLink(Guid projectId, Guid featureId, DecisionImpact.LinkInput input, HttpContext context,
+        DevPrismDbContext db, TimeProvider clock, CancellationToken ct) =>
+        Change(projectId, featureId, input.Version, context, db, clock, ct, async (state, data) =>
+        {
+            if (!context.CanManageProject() && !CanReview(state, data)) return Denied();
+            var (updated, error) = await DecisionImpact.UpdateLink(projectId, input, data, state.Actor, db, clock, ct);
+            return error is not null ? Result.From(error) : updated!;
+        }, underLock: true);
+
     private static Task<ProjectBrain.Report> ReadCurrentMemory(FeatureRecord feature, TeamWorkData data, DevPrismDbContext db, CancellationToken ct) =>
         ProjectBrain.Discover(feature.ProjectId, string.Join('\n', new[] { feature.Name, feature.Description }.Concat(data.Criteria.Select(item => item.Text))),
             feature.Id, db, ct, (data.Relationships ?? []).GroupBy(item => item.EvidenceKey)
@@ -113,7 +148,8 @@ internal static partial class TeamDelivery
             var text = edit.Text!.Trim();
             var unchanged = prior is not null && prior.Text == text && prior.Mode == edit.Mode && prior.CheckKey == check && prior.CheckRepoId == repoId;
             if (!state.Owner && (!CanReview(state, data) || prior is null || prior.Text != text || prior.Mode != edit.Mode)) return Denied();
-            criteria.Add(new(prior?.Id ?? Guid.NewGuid(), unchanged ? prior!.Revision : (prior?.Revision ?? 0) + 1, text, edit.Mode!, check, repoId));
+            criteria.Add(new(prior?.Id ?? Guid.NewGuid(), unchanged ? prior!.Revision : (prior?.Revision ?? 0) + 1, text, edit.Mode!, check, repoId,
+                check == prior?.CheckKey && repoId == prior?.CheckRepoId ? prior?.SupersededCheckRun : null));
         }
         if (!state.Owner && !criteria.Select(item => item.Id).SequenceEqual(data.Criteria.Select(item => item.Id))) return Denied();
         if (data.Criteria.SequenceEqual(criteria)) return data;
@@ -225,7 +261,7 @@ internal static partial class TeamDelivery
 
     /// <summary>Commits changes with both project and feature revisions still current after any provider read.</summary>
     private static async Task<IResult> Change(Guid projectId, Guid featureId, long version, HttpContext context, DevPrismDbContext db,
-        TimeProvider clock, CancellationToken ct, Func<State, TeamWorkData, Task<Result>> update, bool validateApproval = false)
+        TimeProvider clock, CancellationToken ct, Func<State, TeamWorkData, Task<Result>> update, bool validateApproval = false, bool underLock = false)
     {
         if (db.WorkspaceUserId is not Guid actor) return Results.Unauthorized();
         var feature = await db.Features.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId && row.Id == featureId, ct);
@@ -235,9 +271,9 @@ internal static partial class TeamDelivery
         var row = await db.TeamFeatureWork.SingleOrDefaultAsync(row => row.ProjectId == projectId && row.FeatureId == featureId, ct);
         if ((row?.Version ?? 0) != version) return Conflict("Feature review changed. Reload before retrying.").Error!;
         var state = new State(actor, context.CanManageProject() || feature.CreatedBy == actor, feature, project);
-        var result = await update(state, row is null ? TeamWorkData.Empty : TeamWorkData.Read(row));
-        if (result.Error is not null) return result.Error;
-        var data = result.Data!;
+        var prior = row is null ? TeamWorkData.Empty : TeamWorkData.Read(row);
+        Result? result = underLock ? null : await update(state, prior);
+        if (result?.Error is { } earlyError) return earlyError;
         try
         {
             await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -249,8 +285,19 @@ internal static partial class TeamDelivery
                 .Select(item => (bool?)item.CanManageProject).SingleOrDefaultAsync(ct);
             if (role is null) return Results.NotFound();
             if (role.Value != context.CanManageProject()) return Denied().Error!;
+            var currentVersion = await db.TeamFeatureWork.Where(item => item.ProjectId == projectId && item.FeatureId == featureId)
+                .Select(item => (long?)item.Version).SingleOrDefaultAsync(ct) ?? 0;
+            if (currentVersion != version) return Conflict("Feature review changed. Reload before retrying.").Error!;
+            result ??= await update(state, prior);
+            if (result.Error is { } error) return error;
+            var data = result.Data!;
+            var pendingImpact = await DecisionImpact.PendingCriteria(projectId, data, db, ct);
+            if (validateApproval && pendingImpact.Count > 0)
+                return Conflict("A linked decision changed. Revalidate its criteria before approving evidence.").Error!;
             if (validateApproval && HasUnresolvedConflict(await ReadCurrentMemory(feature, data, db, ct), data))
                 return Conflict("A possible project-memory conflict needs a manager's resolution before approval.").Error!;
+            if (ReferenceEquals(prior, data))
+                return Results.Ok(await CurrentView(feature, version, data, project, context, db, clock, ct, pendingImpact));
             if (row is null)
             {
                 row = new() { ProjectId = projectId, FeatureId = featureId };
@@ -258,8 +305,7 @@ internal static partial class TeamDelivery
             }
             row.Version++;
             row.Data = data.Serialize();
-            var view = Summary(feature, row.Version, data, project, context, db, clock);
-            if (view.Ready && !validateApproval && HasUnresolvedConflict(await ReadCurrentMemory(feature, data, db, ct), data)) view = view with { Ready = false };
+            var view = await CurrentView(feature, row.Version, data, project, context, db, clock, ct, pendingImpact);
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
             return Results.Ok(view);
@@ -267,6 +313,16 @@ internal static partial class TeamDelivery
         catch (DbUpdateConcurrencyException) { return Conflict("Feature review changed. Reload before retrying.").Error!; }
         catch (DbUpdateException error) when (error.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         { return Conflict("Feature review changed. Reload before retrying.").Error!; }
+    }
+
+    private static async Task<View> CurrentView(FeatureRecord feature, long version, TeamWorkData data, ProjectRecord project,
+        HttpContext context, DevPrismDbContext db, TimeProvider clock, CancellationToken ct, HashSet<Guid>? pending = null)
+    {
+        var view = Summary(feature, version, data, project, context, db, clock);
+        pending ??= await DecisionImpact.PendingCriteria(feature.ProjectId, data, db, ct);
+        if (pending.Count > 0) return view with { Ready = false, Coverage = view.Coverage.Select(item => pending.Contains(item.CriterionId)
+            ? item with { Passed = false, DecisionChanged = true } : item).ToArray() };
+        return view.Ready && HasUnresolvedConflict(await ReadCurrentMemory(feature, data, db, ct), data) ? view with { Ready = false } : view;
     }
 
     private static View Summary(FeatureRecord feature, long version, TeamWorkData data, ProjectRecord project, HttpContext context, DevPrismDbContext db, TimeProvider clock)
@@ -315,4 +371,5 @@ internal static partial class TeamDelivery
     internal sealed record VerdictInput(long Version, Guid Criterion, int CriterionRevision, string? Head, bool? Passed, string? Note);
     internal sealed record ApproveInput(long Version, string? Head);
     internal sealed record MemoryInput(long Version, string? EvidenceKey, string? Verdict, string? Note);
+    internal sealed record SemanticReviewInput(long Version, Guid Receipt, int Source, string? Verdict, string? Note);
 }

@@ -18,6 +18,7 @@ builder.WebHost.ConfigureKestrel(options =>
     options.ListenLocalhost(LocalWorkspace.Port, endpoint => endpoint.UseHttps());
 });
 builder.Services.AddProblemDetails();
+builder.Services.AddMemoryCache();
 builder.Services.AddWorkspaceAuth();
 builder.Services.AddOpenApi("v1");
 builder.Services.AddDbContext<DevPrismDbContext>(options =>
@@ -86,8 +87,10 @@ McpOperations.MapCallbacks(app, api);
 api.MapFeatures();
 api.MapFeatureBoardLinks();
 api.MapDecisions();
+api.MapDecisionImpact();
 api.MapFeatureCollaboration();
 api.MapProjectBrain();
+api.MapSemanticMemory();
 api.MapTeamDelivery();
 api.MapTeamActivity();
 api.MapSyncRuns();

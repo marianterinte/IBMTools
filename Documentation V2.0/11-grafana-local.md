@@ -6,7 +6,9 @@ Grafana OSS `13.4.0` rulează la [http://127.0.0.1:3000/](http://127.0.0.1:3000/
 
 ## Pornire și autentificare
 
-Din rădăcina repo-ului, cu mașina Podman rootless pornită:
+Pentru a vedea dashboardurile pe stația demo deja configurată, folosește contul **Viewer** din [tabelul de conturi demo](conturi-demo-prism.local.md#grafana-local). Acesta este separat de conturile Prism și nu este creat automat pe o instalare Grafana nouă.
+
+Pentru o instalare nouă sau pentru operații administrative, folosește contul `admin`. Din rădăcina repo-ului, cu mașina Podman rootless pornită:
 
 ```powershell
 powershell.exe -NoProfile -File .\infra\grafana-local.ps1 -Action Start

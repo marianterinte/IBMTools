@@ -2,6 +2,7 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
 import { Badge, ContextCard, EmptyState, Icon } from './WorkspaceUi'
+import { DecisionImpact } from './DecisionImpact'
 
 type Decision = {
   id: string; key: string; revision: number; statement: string; rationale: string
@@ -79,7 +80,12 @@ export function DecisionMemory({ projectId, featureId, canManage }: {
     }),
     onSuccess: () => setReview(null),
     onError: () => setReview(null),
-    onSettled: () => client.invalidateQueries({ queryKey: key }),
+    onSettled: async () => {
+      await Promise.all([client.invalidateQueries({ queryKey: key }),
+        client.invalidateQueries({ queryKey: ['project', projectId, 'decision-intelligence'] }),
+        client.invalidateQueries({ queryKey: ['project', projectId, 'team-review'] }),
+        client.invalidateQueries({ queryKey: ['project', projectId, 'team-review-queue'] })])
+    },
   })
 
   /** Saves a draft only; approval remains a different user action. */
@@ -102,6 +108,7 @@ export function DecisionMemory({ projectId, featureId, canManage }: {
                   <div className="decision-title"><strong>{entry.key} · v{entry.revision}</strong><Badge tone={entry.state === 'Approved' ? 'good' : entry.state === 'Draft' ? 'accent' : 'neutral'}>{entry.state}</Badge></div>
                   <p className="record-text">{entry.statement}</p><p className="record-text secondary">{entry.rationale}</p>
                   {entry.approvedAt ? <p className="secondary">Approved <time dateTime={entry.approvedAt}>{new Date(entry.approvedAt).toLocaleString()}</time></p> : null}
+                  <DecisionImpact projectId={projectId} featureId={featureId} decisionId={entry.id} />
                   {canManage && entry.state === 'Draft' ? (
                     <button className="button button-secondary" type="button" disabled={approve.isPending} onClick={() => {
                       approve.reset()

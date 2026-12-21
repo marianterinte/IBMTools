@@ -6,6 +6,8 @@ import { deliveryPost, FeatureRequestError, featureDeliveryRequest } from './fea
 import { PageIntro } from './WorkspaceUi'
 import { useTeamMembers } from './teamApi'
 import { TeamMemoryReview } from './TeamMemoryReview'
+import { SemanticMemory } from './SemanticMemory'
+import { DecisionLinks } from './DecisionImpact'
 import { FeatureProposalEdit } from './FeatureProposalEdit'
 import { type Feature } from './featureRegistry'
 import { useWorkspaceSession } from './workspaceSessionContext'
@@ -13,12 +15,13 @@ import { useWorkspaceSession } from './workspaceSessionContext'
 type Criterion = { id?: string; revision?: number; text: string; mode: string; checkKey?: string }
 type Check = { key: string; name: string; result: string; runId: number }
 type Verdict = { criterionId: string; criterionText?: string; actor: string; revision: number; head?: string; passed: boolean; note: string; at: string }
+type Approval = { revision: number; actor: string; head?: string; at: string; checkRuns?: number[] }
 type Pull = { number: number; url: string; branch: string; base: string; head: string; state: string; observedAt: string; checkCoverage: string; checks: Check[];
   author?: { login: string }; mergedAt?: string; mergedBy?: { login: string } }
 type View = { version: number; author?: string; repo?: string; canEdit: boolean; canReview: boolean; ready: boolean; observationCurrent: boolean;
-  work: { criteria: Criterion[]; pull?: Pull; reviewer?: string; requested: boolean; verdicts: Verdict[]; priorPulls: Pull[];
+  work: { criteria: Criterion[]; pull?: Pull; reviewer?: string; requested: boolean; verdicts: Verdict[]; priorPulls: Pull[]; reviews?: Approval[];
     relationships?: { evidenceKey: string; verdict: string; note: string; actor: string; at: string }[] | null };
-  coverage: { criterionId: string; passed: boolean; check?: Check; verdict?: Verdict }[] }
+  coverage: { criterionId: string; passed: boolean; check?: Check; verdict?: Verdict; decisionChanged?: boolean }[] }
 
 export function TeamReviewQueue({ projectId, page }: { projectId: string; page: string }) {
   const query = useQuery({ queryKey: ['project', projectId, 'team-review-queue'], queryFn: ({ signal }) =>
@@ -64,6 +67,7 @@ export function TeamReview({ projectId, featureId, closed, canManage, localPropo
       cache.setQueryData(key, data)
       void cache.invalidateQueries({ queryKey: ['project', projectId, 'team-review-queue'] })
       void cache.invalidateQueries({ queryKey: ['team-activity'] })
+      void cache.invalidateQueries({ queryKey: ['project', projectId, 'decision-intelligence'] })
     },
   })
   const authorize = useMutation({ mutationFn: async () => {
@@ -126,6 +130,12 @@ export function TeamReview({ projectId, featureId, closed, canManage, localPropo
     <TeamMemoryReview projectId={projectId} featureId={featureId} version={data.version} relationships={work.relationships}
       canRecord={!running && (data.canEdit || data.canReview)} canManage={canManage}
       onReview={(evidenceKey, verdict, note) => command.mutate({ path: 'memory', body: { version: data.version, evidenceKey, verdict, note } })} />
+    <SemanticMemory key={`${featureId}:${localProposal?.version ?? ''}:${work.criteria.map(item => `${item.id}:${item.revision}`).join(',')}`}
+      projectId={projectId} featureId={featureId} canManage={canManage} disabled={running}
+      onVerdict={data.canEdit || data.canReview ? (receipt, source, verdict, note) => command.mutate({ path: 'semantic-review',
+        body: { version: data.version, receipt, source, verdict, note } }) : undefined} />
+    {work.criteria.length ? <DecisionLinks projectId={projectId} featureId={featureId} version={data.version} criteria={work.criteria}
+      canEdit={canManage || data.canReview} disabled={running} onSave={body => command.mutate({ path: 'decision-links', body: { version: data.version, ...body } })} /> : null}
     {data.canEdit && work.criteria.length ? <form className="form-divider" onSubmit={event => submit(event, 'request', form => ({ reviewer: form.get('reviewer') }))}>
       <label>Reviewer <select name="reviewer" key={work.reviewer} required defaultValue={work.reviewer ?? ''}><option value="">Select project member</option>
         {members.data?.filter(member => member.id !== data.author && member.id !== actor).map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
@@ -134,11 +144,11 @@ export function TeamReview({ projectId, featureId, closed, canManage, localPropo
     <div className="form-divider"><h3>Evidence on this target</h3>
       {!work.criteria.length ? <p>No criteria recorded for team review.</p> : <ul className="compact-list">{work.criteria.map(criterion => {
         const evidence = data.coverage.find(item => item.criterionId === criterion.id)
-        return <li key={criterion.id}><strong>{criterion.text}</strong> · {evidence?.passed ? data.observationCurrent ? 'Evidence passes' : 'Passed on last observed head' : 'Evidence needed'}
+        return <li key={criterion.id}><strong>{criterion.text}</strong> · {evidence?.decisionChanged ? 'Decision changed: revalidate the linked rule' : evidence?.passed ? data.observationCurrent ? 'Evidence passes' : 'Passed on last observed head' : 'Evidence needed'}
           {evidence?.check ? <p>CI: {evidence.check.name} · {evidence.check.result} · check #{evidence.check.runId}</p>
             : criterion.mode !== 'manual' ? <p>No matching CI check.</p> : null}
           {evidence?.verdict ? <p>Manual (reviewer-reported): {evidence.verdict.passed ? 'Passed' : 'Failed'} · {lookup(evidence.verdict.actor)} · {evidence.verdict.note}</p> : null}
-          {data.canReview && criterion.mode !== 'automatic' ? <form key={`${criterion.revision}:${pull?.head ?? 'local'}`} onSubmit={event => submit(event, 'verdict', form => ({
+          {data.canReview && criterion.mode !== 'automatic' && !evidence?.decisionChanged ? <form key={`${criterion.revision}:${pull?.head ?? 'local'}`} onSubmit={event => submit(event, 'verdict', form => ({
             criterion: criterion.id, criterionRevision: criterion.revision, head: pull?.head, note: form.get('note'), passed: form.get('verdict') === 'pass',
           }))}>
             <label>Review note <input name="note" required maxLength={500} defaultValue={evidence?.verdict?.note} /></label>{' '}
@@ -151,7 +161,9 @@ export function TeamReview({ projectId, featureId, closed, canManage, localPropo
       {data.canReview ? <button type="button" className="button button-primary" disabled={running || data.ready || !work.criteria.length || data.coverage.some(item => !item.passed)}
         onClick={() => command.mutate({ path: 'approve', body: { version: data.version, head: pull?.head } })}>Approve evidence in Prism</button> : null}
     </div>
-    {work.verdicts.length || work.priorPulls.length ? <details className="form-divider"><summary>Recorded history</summary><ul className="compact-list">
+    {work.verdicts.length || work.priorPulls.length || work.reviews?.length ? <details className="form-divider"><summary>Recorded history</summary><ul className="compact-list">
+      {work.reviews?.map((approval, index) => <li key={`approval:${index}`}><strong>Approval recorded</strong> · {lookup(approval.actor)} · {new Date(approval.at).toLocaleString()}
+        {' · '}review rev. {approval.revision} · {approval.head?.slice(0, 12) ?? 'local'}{approval.checkRuns?.length ? ` · CI runs ${approval.checkRuns.join(', ')}` : ''}.</li>)}
       {work.priorPulls.map(item => <li key={`${item.url}:${item.head}:${item.base}`}><a href={item.url}>PR #{item.number}</a> · {item.state} · head {item.head.slice(0, 12)} · base {item.base.slice(0, 12)}
         {item.checks.length ? <ul>{item.checks.map(check => <li key={check.key}>{check.name} · {check.result} · check #{check.runId}</li>)}</ul> : null}</li>)}
       {work.verdicts.map((verdict, index) => <li key={index}>{new Date(verdict.at).toLocaleString()} · {lookup(verdict.actor)} · {verdict.criterionText ? `${verdict.criterionText} · ` : ''}revision {verdict.revision} · {verdict.head?.slice(0, 12) ?? 'local'} · {verdict.passed ? 'Passed' : 'Failed'} · {verdict.note}</li>)}
