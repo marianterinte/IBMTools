@@ -94,7 +94,7 @@ internal static class StartupMigrations
     }
 
     /// <summary>Confirms the explicitly opted-in endpoint and requires certificate verification off loopback.</summary>
-    private static NpgsqlConnectionStringBuilder VerifiedTarget(IConfiguration config)
+    internal static NpgsqlConnectionStringBuilder VerifiedTarget(IConfiguration config)
     {
         var host = config["Database:ExpectedHost"];
         var database = config["Database:ExpectedName"];

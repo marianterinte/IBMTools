@@ -9,16 +9,28 @@ Construiește [pachetul Prism](05-pornire-si-operare.md#1-construiește-pachetul
 Remove-Item Env:DemoAuth__ManagerPassword,Env:DemoAuth__DeveloperPassword -ErrorAction SilentlyContinue
 ```
 
-Pentru o bază demonstrativă nouă, aplică întâi migrările, apoi folosește `-CreateProject` cu un UUID ales pentru demo. Fără acel opțional, proiectul trebuie să existe deja. Seed-ul creează tranzacțional doar conturile și asocierile lipsă; nu schimbă parole, roluri deja salvate sau datele proiectului. Un rol incompatibil într-o asociere existentă oprește operația. Proiectele vechi rămân în DB și devin vizibile dacă au o apartenență explicită; nu sunt autoatribuite prin upgrade.
+Pentru o bază demonstrativă nouă, aplică întâi migrările, apoi folosește `-CreateProject` cu un UUID ales pentru demo. Fără acel opțional, proiectul trebuie să existe deja. Fără `-SimplePasswords`, seed-ul creează tranzacțional doar conturile și asocierile lipsă; nu schimbă parole, roluri deja salvate sau datele proiectului. Un rol incompatibil într-o asociere existentă oprește operația. Proiectele vechi rămân în DB și devin vizibile dacă au o apartenență explicită; nu sunt autoatribuite prin upgrade.
+
+### Parole simple doar pentru DishRating demo
+
+[Conturile și parolele demo](conturi-demo-prism.local.md) sunt deja configurate pe baza Neon verificată. Nu trebuie să le recreezi pe fiecare PC conectat la aceeași bază. Pentru **o altă bază dedicată exclusiv demo-ului**, aplică întâi toate migrările și asigură-te că proiectul DishRating există. Configurează `DemoReset:ProjectId` și `Database:ExpectedHost`, `Database:ExpectedPort`, `Database:ExpectedName` în profilul `appsettings.Production.json` din pachetul publicat, sau furnizează aceleași setări prin variabile de mediu. Furnizează `ConnectionStrings__DevPrism` privat, ca pentru pornirea obișnuită. Din rădăcina repo-ului, rulează o singură dată:
+
+```powershell
+$env:DOTNET_ENVIRONMENT = 'Production'
+$demo = Get-Content .local/publish/appsettings.Production.json -Raw | ConvertFrom-Json
+.\infra\seed-team-demo.ps1 -ProjectId $demo.DemoReset.ProjectId -PublishDirectory .local/publish -SimplePasswords
+```
+
+Comanda creează cele patru conturi lipsă sau actualizează hashurile parolelor lor, fără să schimbe ID-urile, rolurile sau datele proiectului. Refuză ținte neconfirmate, migrări lipsă și conturile cu rol neașteptat sau acces la alt proiect. Pornirea obișnuită nu aplică parolele simple. Nu folosi această opțiune pe o bază cu date reale.
 
 | Cont | Acces în demo |
 |---|---|
 | `manager@prism.demo` | Setările stației și ale proiectului atribuit: integrări, tracker, decizii, operații de livrare și preview. Acțiunile către furnizori păstrează aprobările proprii. |
-| `developer@prism.demo` | Citește proiectul atribuit, boardul și livrarea; folosește comentariile, verificarea de rating și Ask Prism. Nu poate modifica setările proiectului sau executa publicări. |
+| `developer@prism.demo`, `developer1@prism.demo`, `developer2@prism.demo` | Citește proiectul atribuit, boardul și livrarea; folosește comentariile, verificarea de rating și Ask Prism. Nu poate modifica setările proiectului sau executa publicări. Conturile numerotate sunt create de seed-ul pentru parole simple sau separat din **Admin dashboard**. |
 
-Pornește pachetul și autentifică-te la `https://localhost:5081`. Folosește două profiluri de browser sau **Profile → Sign out** (bara de sus) între roluri. LED-ul indică disponibilitatea workspace-ului; meniul de profil afișează numele, rolul și starea **Online** când workspace-ul este disponibil. Cookie-ul local este `Secure` și `HttpOnly`; sesiunea durează cel mult 8 ore. Nu există înregistrare publică sau SSO. Providerii folosesc în continuare credențiale comune pe această stație, nu identitățile Prism. Demo-ul rămâne pe loopback și presupune conturi și surse dedicate.
+Pornește pachetul și autentifică-te la `https://localhost:5081`. Folosește profiluri de browser separate sau **Profile → Sign out** (bara de sus) între roluri. LED-ul indică disponibilitatea workspace-ului; meniul de profil afișează numele, rolul și starea **Online** când workspace-ul este disponibil. Cookie-ul local este `Secure` și `HttpOnly`; sesiunea durează cel mult 8 ore. Nu există înregistrare publică sau SSO. Providerii folosesc în continuare credențiale comune pe această stație, nu identitățile Prism. Demo-ul rămâne pe loopback și presupune conturi și surse dedicate.
 
-**Pe stația demo:** ambele conturi sunt deja create în PostgreSQL și asociate proiectului **DishRating**. Pentru autentificare la [Prism](https://localhost:5081/), deschide [Conturi demo Prism — utilizatori și parole](conturi-demo-prism.local.md). Fișierul este versionat și conține în text clar doar parolele acestor două conturi de test Prism. Copia protejată prin Windows DPAPI este în `IBMTools/.local/team-demo-credentials.dpapi`.
+[Conturi demo Prism](conturi-demo-prism.local.md) listează parolele simple pentru baza demo provisionată. Readiness `ready` confirmă conexiunea și schema bazei, nu prezența conturilor. Dacă loginurile diferă între PC-uri, compară hostul, portul și numele bazei, fără să copiezi parola PostgreSQL, și verifică dacă seed-ul a fost rulat pentru proiectul vizat.
 
 ### Adaugă un Developer din Admin dashboard
 
@@ -62,11 +74,11 @@ Probele ulterioare sunt consemnate separat: [Penpot MCP a creat și recitit un f
 
 ### Test E2E de autentificare
 
-[Scenariul automat](../tools/e2e/team-auth.test.mjs) folosește Chrome instalat, Node.js și instanța Prism de la `https://localhost:5081`, cu certificatul HTTPS de încredere și conturile deja provisionate. Setează în terminal `PRISM_E2E_PROJECT_ID` cu UUID-ul proiectului demo și `PRISM_E2E_MANAGER_PASSWORD` / `PRISM_E2E_DEVELOPER_PASSWORD` din store-ul local. Din rădăcina `IBMTools`:
+[Scenariul automat](../tools/e2e/team-auth.test.mjs) folosește Chrome instalat, Node.js și instanța Prism de la `https://localhost:5081`, cu certificatul HTTPS de încredere și conturile deja provisionate. Setează în terminal `PRISM_E2E_PROJECT_ID` cu UUID-ul proiectului demo și `PRISM_E2E_MANAGER_PASSWORD` / `PRISM_E2E_DEVELOPER_PASSWORD` cu parolele bazei testate. Pentru a verifica și Developer 1 și Developer 2, furnizează împreună și `PRISM_E2E_DEVELOPER1_PASSWORD` și `PRISM_E2E_DEVELOPER2_PASSWORD`. Pentru baza demo Neon verificată, valorile sunt cele din [tabel](conturi-demo-prism.local.md). Din rădăcina `IBMTools`:
 
 ```powershell
 npm.cmd --prefix tools/e2e ci
 npm.cmd --prefix tools/e2e test
 ```
 
-Pe 15 decembrie 2026, testul a trecut pe instanța demo de la 5081 (`1/1`): accesul anonim a primit `401`, managerul a putut deschide formularul de setări, developerul a putut vedea proiectul dar nu și setările, API-ul a refuzat salvarea pentru developer (`403`), iar după fiecare logout accesul la proiect a cerut din nou autentificare. Scenariul nu creează date demo și nu testează integrările externe.
+Pe 21 decembrie 2026, testul a trecut în Chrome pe instanța Prism de la 5081, conectată la Neon: Manager, Developer, Developer 1 și Developer 2 s-au autentificat cu parolele simple și au deschis DishRating cu rolurile așteptate. Developerii au primit `403` la lista administrativă, iar accesul anonim și după logout a primit `401`. Testul pe instanța live nu scrie date de proiect și nu verifică integrări externe. Proba de refuz pentru salvarea setărilor rulează doar cu `PRISM_E2E_DISPOSABLE=1`, pe instanța de test de la 5082.

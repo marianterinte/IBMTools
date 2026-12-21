@@ -1,20 +1,28 @@
 // Spec: Documentation V2.0/09-demo-echipa.md. Explicit provisioning for a dedicated demo project.
 namespace DevPrism.Api.Local;
 
+using System.Data;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
-/// <summary>Seeds accounts and memberships without changing existing credentials or project data.</summary>
+/// <summary>Provisions accounts for an explicitly selected demo project.</summary>
 internal static class WorkspaceSeed
 {
-    /// <summary>Provisions the two demo identities for the explicitly selected project.</summary>
+    /// <summary>Preserves existing credentials unless the operator explicitly requests the simple demo accounts.</summary>
     internal static async Task<int> Run(IServiceProvider services, IConfiguration config, ILogger logger)
     {
         if (!Guid.TryParse(config["DemoAuth:ProjectId"], out var projectId) || projectId == Guid.Empty)
         {
             logger.LogError("Set DemoAuth__ProjectId to the dedicated demo project before seeding.");
+            return 1;
+        }
+        var simple = config.GetValue<bool>("DemoAuth:SimplePasswords");
+        var create = config.GetValue<bool>("DemoAuth:CreateProject");
+        if (simple && (create || !Guid.TryParse(config["DemoReset:ProjectId"], out var demoProject) || demoProject != projectId))
+        {
+            logger.LogError("Simple demo passwords require the existing dedicated project configured in DemoReset:ProjectId.");
             return 1;
         }
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -24,27 +32,52 @@ internal static class WorkspaceSeed
         var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<WorkspaceUser>>();
         try
         {
-            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            if (simple)
+            {
+                try { _ = StartupMigrations.VerifiedTarget(config); }
+                catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+                {
+                    logger.LogError("Simple demo passwords require Database:ExpectedHost, ExpectedPort and ExpectedName to match the configured database.");
+                    return 1;
+                }
+                if ((await db.Database.GetPendingMigrationsAsync(ct)).Any())
+                {
+                    logger.LogError("Apply the Prism migrations before provisioning simple demo accounts.");
+                    return 1;
+                }
+            }
+            await using var tx = await db.Database.BeginTransactionAsync(simple ? IsolationLevel.Serializable : IsolationLevel.ReadCommitted, ct);
             await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(129691246, 1)", ct);
             var project = await db.Projects.FindAsync([projectId], ct);
-            if (project is null && !config.GetValue<bool>("DemoAuth:CreateProject"))
+            if (project is null && !create)
             {
                 logger.LogError("The demo project does not exist. Set DemoAuth__CreateProject only for a fresh demo target.");
                 return 1;
             }
-            var manager = await EnsureUser(db, hasher, "manager@prism.demo", "Demo Manager", true, config["DemoAuth:ManagerPassword"], ct);
-            var developer = await EnsureUser(db, hasher, "developer@prism.demo", "Demo Developer", false, config["DemoAuth:DeveloperPassword"], ct);
-            if (manager is null || developer is null)
+            if (simple)
             {
-                logger.LogError("Supply private demo passwords (12–256 characters) for new accounts; existing roles must match.");
-                return 1;
+                if (!await ProvisionSimpleAccounts(db, hasher, projectId, ct))
+                {
+                    logger.LogError("An existing demo account has an unexpected role or access to another project. No account was changed.");
+                    return 1;
+                }
             }
-            if (project is null)
-                db.Projects.Add(new() { Id = projectId, OwnerId = manager.Id, Name = "DishRating demo", Slug = "dishrating-demo", CreatedAt = DateTimeOffset.UtcNow });
-            if (!await EnsureMembership(db, projectId, manager.Id, true, ct) || !await EnsureMembership(db, projectId, developer.Id, false, ct))
+            else
             {
-                logger.LogError("An existing demo membership has a different role; review it before provisioning.");
-                return 1;
+                var manager = await EnsureUser(db, hasher, "manager@prism.demo", "Demo Manager", true, config["DemoAuth:ManagerPassword"], ct);
+                var developer = await EnsureUser(db, hasher, "developer@prism.demo", "Demo Developer", false, config["DemoAuth:DeveloperPassword"], ct);
+                if (manager is null || developer is null)
+                {
+                    logger.LogError("Supply private demo passwords (12–256 characters) for new accounts; existing roles must match.");
+                    return 1;
+                }
+                if (project is null)
+                    db.Projects.Add(new() { Id = projectId, OwnerId = manager.Id, Name = "DishRating demo", Slug = "dishrating-demo", CreatedAt = DateTimeOffset.UtcNow });
+                if (!await EnsureMembership(db, projectId, manager.Id, true, ct) || !await EnsureMembership(db, projectId, developer.Id, false, ct))
+                {
+                    logger.LogError("An existing demo membership has a different role; review it before provisioning.");
+                    return 1;
+                }
             }
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
@@ -56,6 +89,36 @@ internal static class WorkspaceSeed
             logger.LogError("Demo provisioning failed. Check the dedicated database connection and current migrations.");
             return 1;
         }
+    }
+
+    /// <summary>Sets known test passwords only for the reserved demo identities, without replacing account IDs.</summary>
+    private static async Task<bool> ProvisionSimpleAccounts(DevPrismDbContext db, IPasswordHasher<WorkspaceUser> hasher,
+        Guid projectId, CancellationToken ct)
+    {
+        (string Email, string Name, string Password, bool Manager)[] accounts =
+        [
+            ("manager@prism.demo", "Demo Manager", "manager", true),
+            ("developer@prism.demo", "Demo Developer", "developer", false),
+            ("developer1@prism.demo", "Developer 1", "developer", false),
+            ("developer2@prism.demo", "Developer 2", "developer", false),
+        ];
+        foreach (var (email, name, password, manager) in accounts)
+        {
+            var user = await db.WorkspaceUsers.SingleOrDefaultAsync(row => row.Email == email, ct);
+            if (user is null)
+            {
+                user = new WorkspaceUser { Id = Guid.NewGuid(), Email = email, Name = name, CanManageWorkstation = manager, PasswordHash = "" };
+                db.WorkspaceUsers.Add(user);
+            }
+            else if (user.CanManageWorkstation != manager ||
+                await db.ProjectMemberships.AnyAsync(row => row.UserId == user.Id && row.ProjectId != projectId, ct) ||
+                await db.Projects.AnyAsync(row => row.OwnerId == user.Id && row.Id != projectId, ct)) return false;
+
+            if (!await EnsureMembership(db, projectId, user.Id, manager, ct)) return false;
+            if (user.PasswordHash.Length == 0 || hasher.VerifyHashedPassword(user, user.PasswordHash, password) == PasswordVerificationResult.Failed)
+                user.PasswordHash = hasher.HashPassword(user, password);
+        }
+        return true;
     }
 
     /// <summary>Uses an existing account as-is and requires a password only for a new row.</summary>
