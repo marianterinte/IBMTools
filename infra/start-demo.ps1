@@ -1,3 +1,4 @@
+#Requires -Version 7.4
 # Documentation V2.0/08-demo-local.md — one-command startup on a provisioned Windows workstation.
 [CmdletBinding()]
 param([switch]$Restart, [switch]$PrismOnly, [switch]$NoBrowser)
@@ -5,8 +6,9 @@ param([switch]$Restart, [switch]$PrismOnly, [switch]$NoBrowser)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root '.local'
-$launcher = Join-Path $local 'start-bootstrap-preview.ps1'
+$legacyLauncher = Join-Path $local 'start-bootstrap-preview.ps1'
 $profilePath = Join-Path $local 'starter.settings.json'
+$credentialsPath = Join-Path $local 'starter.credentials.ps1'
 $pidPath = Join-Path $local 'starter-process.json'
 $ps = Join-Path $PSHOME 'pwsh.exe'
 $url = 'https://localhost:5081'
@@ -27,9 +29,31 @@ function Test-Http([string]$Url, [string]$Method = 'GET') {
     } catch { return $false }
 }
 
-function Test-Prism {
-    try { return (Invoke-RestMethod "$url/api/v1/health" -TimeoutSec 3 -NoProxy).database -eq 'ready' }
-    catch { return $false }
+function Get-PrismDatabaseStatus {
+    try {
+        $status = (Invoke-RestMethod "$url/api/v1/health" -TimeoutSec 5 -NoProxy -SkipHttpErrorCheck).database
+        if ($status -in 'ready', 'notConfigured', 'migrationRequired', 'unreachable') { return $status }
+    } catch { }
+    return 'no response'
+}
+
+function Test-PrismFrontend {
+    try {
+        $page = Invoke-WebRequest "$url/projects" -Headers @{ Accept = 'text/html' } -TimeoutSec 5 -NoProxy
+        return $page.StatusCode -eq 200 -and $page.Content -match '<div id="root"' -and $page.Content -match '/assets/[^" ]+\.js'
+    } catch { return $false }
+}
+
+function Wait-Prism([Diagnostics.Process]$Process) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(110)
+    do {
+        if ($Process -and $Process.HasExited) { break }
+        $status = Get-PrismDatabaseStatus
+        if ($status -eq 'ready' -and (Test-PrismFrontend)) { return }
+        if ($status -in 'migrationRequired', 'notConfigured') { break }
+        Start-Sleep -Seconds 1
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Prism is not ready (database: $($status ?? 'no response'))."
 }
 
 function Wait-Http([string]$Url, [int]$Seconds, [string]$Method = 'GET') {
@@ -50,9 +74,26 @@ function Invoke-Optional([string]$Name, [scriptblock]$Action) {
 }
 
 function Find-Executable([string]$Portable, [string]$Name) {
-    $path = Join-Path $root $Portable
-    if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+    foreach ($base in '.tools', '.local/toolchains') {
+        $path = Join-Path $root $base $Portable
+        if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+    }
     return (Get-Command $Name -CommandType Application | Select-Object -First 1).Source
+}
+
+function Get-BuildRevision {
+    $git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$git) { return }
+    $revision = & $git.Source rev-parse --verify HEAD 2>$null
+    if ($LASTEXITCODE -ne 0) { return }
+    $changes = & $git.Source status --porcelain --untracked-files=normal -- src web Directory.Build.props global.json .node-version 2>$null
+    if ($LASTEXITCODE -eq 0 -and !$changes) { return $revision }
+}
+
+function Get-PrismListeners {
+    netstat.exe -ano -p tcp | ForEach-Object {
+        if ($_ -match '^\s*TCP\s+\S+:5081\s+\S+:0\s+\S+\s+(\d+)\s*$') { [int]$Matches[1] }
+    } | Sort-Object -Unique
 }
 
 function Start-Postgres {
@@ -68,31 +109,47 @@ function Start-Postgres {
 }
 
 function Start-Prism {
-    $listeners = @(Get-NetTCPConnection -LocalPort 5081 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique)
-    $ready = !$Restart -and (Test-Prism)
-    if ($ready -and ($PrismOnly -or (Test-Http "$previewUrl/api/health"))) { Write-Host "Prism already ready: $url"; return }
-    if ($ready -and !(Test-Path -LiteralPath $pidPath -PathType Leaf)) {
-        Write-Host "Prism already ready: $url"
-        return
-    }
-    if (!(Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'Missing .local/start-bootstrap-preview.ps1. Provision this workstation first (see the demo runbook).' }
-    $previous = 0
-    if ($listeners.Count) {
-        if ($listeners.Count -ne 1 -or !(Test-Path -LiteralPath $pidPath -PathType Leaf)) { throw 'Port 5081 is occupied. Stop the existing Prism instance before restarting with starter.bat.' }
+    $listeners = @(Get-PrismListeners)
+    $revision = Get-BuildRevision
+    $ready = !$Restart -and (Get-PrismDatabaseStatus) -eq 'ready' -and (Test-PrismFrontend)
+    $previous = $null
+    if ($listeners.Count -eq 1 -and (Test-Path -LiteralPath $pidPath -PathType Leaf)) {
         $record = Get-Content -LiteralPath $pidPath -Raw | ConvertFrom-Json
         $process = Get-Process -Id $listeners[0]
-        # PowerShell may read the JSON timestamp as a string or a DateTime, depending on its version.
-        $recordedStart = ([datetimeoffset]$record.Started).UtcDateTime
-        if ($record.ProcessId -ne $process.Id -or $recordedStart -ne $process.StartTime.ToUniversalTime()) {
-            throw 'Port 5081 belongs to a process this starter did not launch. Stop it explicitly before restarting.'
+        if ($record.ProcessId -eq $process.Id -and ([datetimeoffset]$record.Started).UtcDateTime -eq $process.StartTime.ToUniversalTime()) {
+            $previous = $process
         }
-        $previous = $process.Id
+    }
+    if ($ready -and !$previous) {
+        Write-Host "Prism is already running outside the starter: $url (build revision not verified)."
+        return
+    }
+    if ($ready -and $revision -and $record.Revision -eq $revision -and
+        ($PrismOnly -or $record.Demo -or (Test-Http "$previewUrl/api/health"))) {
+        Write-Host "Prism already ready: $url ($($revision.Substring(0, 8)))"
+        return
+    }
+    if ($listeners.Count -and !$previous) {
+        throw 'Port 5081 is occupied by a process not started here. Stop it explicitly before starting Prism.'
+    }
+
+    $environment = @{}
+    $useLegacy = !(Test-Path -LiteralPath $credentialsPath -PathType Leaf) -and
+        !$env:ConnectionStrings__DevPrism -and !$profile.ConnectionStrings.DevPrism -and
+        (Test-Path -LiteralPath $legacyLauncher -PathType Leaf)
+    if (!$useLegacy -and (Test-Path -LiteralPath $credentialsPath -PathType Leaf)) {
+        try {
+            $environment = & $credentialsPath
+            if ($environment -isnot [hashtable]) { throw 'Expected a hashtable.' }
+        } catch { throw 'Could not load the private environment from .local/starter.credentials.ps1.' }
+    }
+    if (!$useLegacy -and !$environment['ConnectionStrings__DevPrism'] -and !$env:ConnectionStrings__DevPrism -and !$profile.ConnectionStrings.DevPrism) {
+        throw 'No PostgreSQL connection is configured. See the demo runbook for .local/starter.credentials.ps1 or ConnectionStrings__DevPrism.'
     }
 
     $sdk = (Get-Content -LiteralPath (Join-Path $root 'global.json') -Raw | ConvertFrom-Json).sdk.version
-    $nodeVersion = (Get-Content -LiteralPath (Join-Path $root '.node-version') -Raw).Trim()
-    $dotnet = Find-Executable ".tools/dotnet-$sdk/dotnet.exe" 'dotnet.exe'
-    $node = Find-Executable ".tools/node-v$nodeVersion-win-x64/node.exe" 'node.exe'
+    $dotnet = Find-Executable "dotnet-$sdk/dotnet.exe" 'dotnet.exe'
+    $node = Find-Executable "node-v$nodeVersion-win-x64/node.exe" 'node.exe'
     if ((& $node --version) -ne "v$nodeVersion") { throw "Node.js $nodeVersion is required (see .node-version)." }
     $env:DOTNET_ROOT = Split-Path -Parent $dotnet
     $env:Path = "$(Split-Path -Parent $node);$env:DOTNET_ROOT;$env:Path"
@@ -101,7 +158,7 @@ function Start-Prism {
     # Publish to a fresh directory before stopping the running instance; Windows locks loaded DLLs.
     $package = 'starter-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
     $output = Join-Path $local $package
-    $npm = Find-Executable ".tools/node-v$nodeVersion-win-x64/npm.cmd" 'npm.cmd'
+    $npm = Find-Executable "node-v$nodeVersion-win-x64/npm.cmd" 'npm.cmd'
     $lock = Join-Path $root 'web/package-lock.json'
     $stamp = Join-Path $root 'web/node_modules/.prism-starter-lock'
     $fingerprint = "$nodeVersion/$((Get-FileHash -LiteralPath $lock).Hash)"
@@ -114,19 +171,35 @@ function Start-Prism {
     if (Test-Path -LiteralPath $profilePath -PathType Leaf) {
         Copy-Item -LiteralPath $profilePath -Destination (Join-Path $output 'appsettings.Production.json')
     }
-    $env:ASPNETCORE_ENVIRONMENT = 'Production'
-    $env:DOTNET_ENVIRONMENT = 'Production'
-    $env:AppPreview__StartOnStartup = if ($PrismOnly) { 'false' } else { 'true' }
-    $argsForLaunch = @('-NoProfile', '-File', $launcher, '-Publish', $package)
-    if ($previous) { $argsForLaunch += @('-PreviousProcess', $previous) }
-    Write-Host "`nStarting Prism"
-    & $ps @argsForLaunch
-    if ($LASTEXITCODE -ne 0 -or !(Test-Prism)) {
-        throw "Prism did not become ready. Check .local/$package.stdout.log and .local/$package.stderr.log."
-    }
-    $id = Get-NetTCPConnection -LocalPort 5081 -State Listen | Select-Object -ExpandProperty OwningProcess -Unique
-    $process = Get-Process -Id $id
-    @{ ProcessId = $process.Id; Started = $process.StartTime.ToUniversalTime().ToString('o') } | ConvertTo-Json | Set-Content -LiteralPath $pidPath
+    $environment['ASPNETCORE_ENVIRONMENT'] = 'Production'
+    $environment['DOTNET_ENVIRONMENT'] = 'Production'
+    $environment['AppPreview__StartOnStartup'] = if ($PrismOnly) { 'false' } else { 'true' }
+    $stdout = Join-Path $local "$package.stdout.log"
+    $stderr = Join-Path $local "$package.stderr.log"
+    Write-Host "`nStarting Prism (backend + frontend)"
+    try {
+        if ($useLegacy) {
+            $arguments = '-NoProfile -File "' + $legacyLauncher + '" -Publish ' + $package
+            if ($previous) { $arguments += " -PreviousProcess $($previous.Id)" }
+            $legacy = Start-Process $ps -ArgumentList $arguments -Environment $environment -PassThru -NoNewWindow
+            $legacy.WaitForExit()
+            if ($legacy.ExitCode -ne 0) { throw 'The private launcher failed.' }
+            Wait-Prism
+            $process = Get-Process -Id (Get-PrismListeners)
+        } else {
+            if ($previous -and !$previous.HasExited) {
+                $previous.Kill()
+                if (!$previous.WaitForExit(5000)) { throw 'The previous Prism process did not stop.' }
+            }
+            if (@(Get-PrismListeners).Count) { throw 'Port 5081 is still occupied.' }
+            $process = Start-Process $dotnet -ArgumentList 'DevPrism.Api.dll' -Environment $environment -WorkingDirectory $output `
+                -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+        }
+        @{ ProcessId = $process.Id; Started = $process.StartTime.ToUniversalTime().ToString('o');
+           Revision = $revision; Demo = !$PrismOnly } | ConvertTo-Json | Set-Content -LiteralPath $pidPath
+        Wait-Prism $process
+        Write-Host "Prism backend, PostgreSQL and frontend ready: $url"
+    } catch { throw "$($_.Exception.Message) See .local/$package.stdout.log and .local/$package.stderr.log." }
 }
 
 function Start-Dependencies {
@@ -161,16 +234,21 @@ function Start-Dependencies {
         if ($monitoringId -ne [guid]::Empty) { Write-Host 'Loki ready' }
         elseif (!(Test-Http $loki)) { throw 'Loki needs Monitoring:ProjectId in .local/starter.settings.json.' }
     }
-    Invoke-Optional 'Penpot MCP' {
-        $manifest = 'http://localhost:4400/manifest.json'
-        if (!(Test-Http $manifest)) {
-            $script = Join-Path $PSScriptRoot 'penpot-mcp-local.ps1'
-            $process = Start-Process $ps -ArgumentList @('-NoProfile', '-File', ('"' + $script + '"')) -WorkingDirectory $root -PassThru -WindowStyle Hidden `
-                -RedirectStandardOutput (Join-Path $local 'starter-penpot-mcp.stdout.log') -RedirectStandardError (Join-Path $local 'starter-penpot-mcp.stderr.log')
-            if (!(Wait-Http $manifest 45)) { throw "Plugin manifest not ready (process $($process.Id)). See .local/starter-penpot-mcp.stderr.log." }
-        }
-        Write-Host 'Penpot MCP manifest ready; canvas operations require the editor plugin session.'
+}
+
+function Start-PenpotMcp {
+    $manifest = 'http://localhost:4400/manifest.json'
+    if (!(Test-Http $manifest)) {
+        $script = Join-Path $PSScriptRoot 'penpot-mcp-local.ps1'
+        $node = Find-Executable "node-v$nodeVersion-win-x64/node.exe" 'node.exe'
+        if ((& $node --version) -ne "v$nodeVersion") { throw "Node.js $nodeVersion is required (see .node-version)." }
+        $nodeDir = Split-Path -Parent $node
+        $process = Start-Process $ps -ArgumentList @('-NoProfile', '-File', ('"' + $script + '"')) -WorkingDirectory $root -PassThru -WindowStyle Hidden `
+            -Environment @{ Path = "$nodeDir;$env:Path" } `
+            -RedirectStandardOutput (Join-Path $local 'starter-penpot-mcp.stdout.log') -RedirectStandardError (Join-Path $local 'starter-penpot-mcp.stderr.log')
+        if (!(Wait-Http $manifest 60)) { throw "Plugin manifest not ready (process $($process.Id)). See .local/starter-penpot-mcp.stderr.log." }
     }
+    Write-Host 'Penpot MCP manifest ready; canvas operations require the editor plugin session.'
 }
 
 $mutex = [System.Threading.Mutex]::new($false, 'Local\DevPrismDemoStarter')
@@ -179,10 +257,20 @@ try {
     try { $locked = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $locked = $true }
     if (!$locked) { throw 'Another Prism starter is already running.' }
     Set-Location $root
+    # Preserve certificate verification for npm, including on workstations with private roots.
+    if ($env:NODE_TLS_REJECT_UNAUTHORIZED -eq '0') { Remove-Item Env:NODE_TLS_REJECT_UNAUTHORIZED }
+    $env:NODE_USE_SYSTEM_CA = '1'
     New-Item -ItemType Directory -Force -Path $local | Out-Null
-    $profile = if (Test-Path -LiteralPath $profilePath -PathType Leaf) { Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json }
+    $nodeVersion = (Get-Content -LiteralPath (Join-Path $root '.node-version') -Raw).Trim()
+    $profile = if (Test-Path -LiteralPath $profilePath -PathType Leaf) {
+        try { Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json -ErrorAction Stop }
+        catch { throw 'Invalid JSON in .local/starter.settings.json.' }
+    }
     Start-Postgres
-    if (!$PrismOnly) { Invoke-Optional 'Demo dependencies' { Start-Dependencies } }
+    if (!$PrismOnly) {
+        Invoke-Optional 'Podman / Penpot / Grafana' { Start-Dependencies }
+        Invoke-Optional 'Penpot MCP' { Start-PenpotMcp }
+    }
     Start-Prism
     if (!$NoBrowser) { Invoke-Optional 'Opening browser' { Start-Process "$url/projects" } }
     if (!$PrismOnly) {
