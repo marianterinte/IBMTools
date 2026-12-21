@@ -1,6 +1,6 @@
 # DEV PRISM AI — Documentation V3
 
-**Stare: primul increment implementat.** [Starea implementării și repetiția](08-implementare-si-repetitie.md) arată ce a fost verificat și ce rămâne deschis. [Documentation V2.0](../Documentation%20V2.0/README.md) rămâne ghidul fluxurilor anterioare. V3 nu este o versiune lansată.
+**Stare: implementare inițială, nu o versiune lansată.** Peste fluxul de review și dovezi pe revizie, Prism include acum [comparația semantică la cerere](09-detectare-conflicte-semantice.md) și [analiza impactului unei reguli](10-analiza-impactului.md), disponibilă și în Ask Prism. [Ghidul de repetiție](08-implementare-si-repetitie.md) separă verificările izolate cu model simulat de probele live rămase. Pentru prezentare, începe cu [Ask Prism și scenariile MCP](11-showcase-mcp-ask-prism.md). [Documentation V2.0](../Documentation%20V2.0/README.md) rămâne ghidul fluxurilor anterioare.
 
 ## Propunerea de produs
 

@@ -5,7 +5,7 @@
 ## Parcurs disponibil
 
 1. În **Team review → Decision links**, managerul sau reviewerul desemnat confirmă asocierea unui criteriu la o decizie aprobată și consemnează motivul.
-2. În **Decision memory**, salvează un draft cu aceeași cheie și apasă **Analyze impact** pe noua versiune. Lista confirmată este separată de candidații lexicografici. Previzualizarea nu schimbă dovezile.
+2. În **Decision memory**, salvează un draft cu aceeași cheie și apasă **Analyze impact** pe noua versiune. Lista confirmată este separată de candidații găsiți lexical. Previzualizarea nu schimbă dovezile.
 3. După aprobarea deciziei, criteriul asociat apare **Needs revalidation**, iar aprobarea nu mai este curentă. Criteriile fără legătură nu își pierd dovada. **Recorded history** păstrează aprobările și verdictele vechi.
 4. În **Decision links**, reviewerul justifică **Criterion meaning unchanged** sau alege **Require fresh evidence**. A doua opțiune cere o nouă probă pentru criteriu; un check deja observat nu se consideră o rulare nouă. Aprobarea review-ului rămâne o acțiune separată.
 5. În Ask Prism, întreabă „Impact decizie BOOKING-GAP v2”, cu cheia și revizia reale. Fără revizie, interogarea exactă vizează regula aprobată. Răspunsul citește date locale chiar dacă IBM este activ în conversație; nu reverifică MCP, GitHub sau CI.
@@ -16,7 +16,7 @@ Legăturile sunt salvate în documentul de review existent; incrementul nu cere 
 
 „Dacă modificăm regula X, ce feature-uri, criterii, teste și aprobări trebuie să reverificăm? Din ce motiv, pe ce revizie și cât de completă e lista?” O căutare după text oferă puncte de plecare, dar nu poate spune ce dovezi sunt încă valabile. Prism trebuie să separe legăturile verificate de ipoteze și să evite atât transferul unei aprobări vechi, cât și invalidarea în masă a unor verificări fără legătură.
 
-**Astăzi:** [Team review](03-review-si-dovezi.md) are criterii și revizii, PR activ, mapări explicite la checks, verdicte manuale și istoric. [Codul de acoperire](../src/DevPrism.Api/Features/TeamWorkData.cs:8) verifică revizia criteriilor și ținta PR-ului; analiza între mai multe feature-uri la schimbarea unei decizii nu există. Un build verde nu dovedește implicit un criteriu de business.
+**Punctul de plecare:** [Team review](03-review-si-dovezi.md) verifică dovezile în raport cu revizia criteriului și ținta PR-ului. Analiza de impact adaugă relațiile confirmate către criterii, inclusiv din alte feature-uri ale aceluiași proiect; nu le deduce din cod. Un build verde nu dovedește implicit un criteriu de business.
 
 ## Prima livrare: preview + reevaluare după revizie aprobată
 

@@ -4,17 +4,22 @@
 
 | Unde | Ce poți face |
 |---|---|
-| **New feature**, **Design feature**, **Edit proposal** | **What already exists** caută după o pauză în feature-urile aceluiași proiect, criteriile salvate și deciziile aprobate. Marchează candidații ca duplicat, suprapunere sau posibil conflict și citează sursa. Deschide un rezultat într-un tab separat ca să păstrezi draftul. |
+| **New feature**, **Design feature**, **Edit proposal** | **What already exists** caută automat și lexical în feature-urile aceluiași proiect, criteriile salvate și deciziile aprobate. Marchează candidații ca duplicat, suprapunere sau posibil conflict și citează sursa. Deschide un rezultat într-un tab separat ca să păstrezi draftul. |
+| **What already exists / Team review → Project memory** | [**Analyze conflicts with AI**](09-detectare-conflicte-semantice.md) previzualizează fragmentele selectate local; **Send these excerpts to IBM** cere acord separat pentru lot și model. Serverul verifică citatele, iar echipa consemnează verdictul pe un feature salvat. Sugestia semantică nu blochează singură livrarea. |
 | **Admin dashboard → Assign an existing developer** | Managerul poate atribui un cont existent altui proiect prin email, fără să îi schimbe parola. |
 | **Features → My proposals / My reviews** | Developerul își găsește propunerile și cererile de review alocate. Poate crea și revizui un record local fără runner. Poate propune o decizie din **Overview**; aprobarea rămâne la Manager. |
-| **Feature → Team review** | Autorul atașează un PR existent după număr și configurează criterii cu dovadă manuală, automată sau ambele. Alege un coleg pentru review. Colegul poate verifica maparea la un check CI, salva verdictul manual și aproba dovezile. La un head nou, rezultatele vechi rămân în istoric. Dacă memoria găsește un posibil conflict nerezolvat, Managerul îl examinează înainte de aprobarea dovezilor. |
+| **Feature → Team review** | Autorul atașează un PR existent după număr, configurează criterii cu dovadă manuală, automată sau ambele și alege un coleg pentru review. Colegul poate verifica maparea la un check CI, salva verdictul manual și aproba dovezile. La un head nou, rezultatele vechi rămân în istoric. Dacă verificarea lexicală găsește un posibil conflict nerezolvat, Managerul îl examinează înainte de aprobarea dovezilor. |
+| **Decision memory → Analyze impact** | [Previzualizarea impactului](10-analiza-impactului.md) pe un draft salvat separă criteriile legate explicit de candidații neconfirmați, fără să schimbe dovezile. |
+| **Team review → Decision links** | Managerul sau reviewerul desemnat confirmă legătura dintre o decizie aprobată și un criteriu. După aprobarea unei noi revizii a regulii, revalidează criteriul legat, justificând că sensul nu s-a schimbat sau cerând probe noi. Aprobările anterioare rămân în **Recorded history**. |
+| **Ask Prism** | Întrebarea „Impact decizie BOOKING-GAP v2” folosește cheia și revizia reale pentru a citi aceleași legături și dovezi, fără IBM sau MCP. Citirea unui board salvat prin MCP este o acțiune separată; vezi [scenariile de prezentare](11-showcase-mcp-ask-prism.md). |
 | **Monitoring → Team Activity** | Managerul vede contribuții per proiect sau pentru proiectele administrate și poate filtra după perioadă, persoană și tip. Developerul vede propriul raport. Raportul folosește numai activitatea înregistrată și PR-urile asociate. |
 
 ## Setup pentru o stație de test
 
-1. Construiește frontendul și pachetul API folosind [runbook-ul Windows](../Documentation%20V2.0/05-pornire-si-operare.md). Aplică migrarea aditivă `20261220060143_TeamDeliveryWorkspace` pe baza aleasă pentru V3. Feature-urile anterioare rămân accesibile, iar cele fără autor înregistrat nu sunt atribuite retroactiv.
+1. Construiește frontendul și pachetul API folosind [runbook-ul Windows](../Documentation%20V2.0/05-pornire-si-operare.md). Baza aleasă pentru V3 trebuie să includă migrarea aditivă `20261220060143_TeamDeliveryWorkspace`. Analiza semantică și cea de impact nu adaugă o migrare. Feature-urile anterioare rămân accesibile, iar cele fără autor înregistrat nu sunt atribuite retroactiv.
 2. Intră ca Manager, alege un proiect dedicat și adaugă sau atribuie doi Developeri. Pentru fluxul fără runner, sunt suficiente proiectul și conturile. Configurează repo-ul GitHub în **Delivery settings** pentru a atașa PR-uri. În **Monitoring → Team Activity → Team delivery settings** poți configura branch-ul țintă (de exemplu `trunk`) și asocia conturile GitHub pentru raport.
 3. Repo-urile publice se citesc fără credential de provider. Pentru un repo privat, operatorul injectează un credential GitHub limitat la **metadata, pull requests și checks, doar citire**, prin `TeamDelivery__GitHubReadToken`, și aprobă destinația exactă în `TeamDelivery__PrivateRepositories__<project-guid>=owner/repo`. O schimbare din UI nu poate redirecționa credentialul către alt repo. Folosește un store privat; setup-ul OAuth pentru GitHub Projects este separat.
+4. Numai pentru comparația semantică live, activează `ProjectIntelligence:SemanticProjects:<project-id>` pentru proiectul aprobat și configurează un [model aprobat IBM Coding Agents → OpenCode](../Documentation%20V2.0/02-ask-prism.md#configurează-ibm). Verificarea lexicală și raportul de impact funcționează fără această configurare.
 
 ## Repetiția cu trei conturi
 
@@ -37,8 +42,14 @@
 - **API cu fixture GitHub:** aprobarea rămâne legată de rulările CI examinate. Un rerun reușit pe același SHA cere un nou review; un răspuns CI parțial nu mai poate acoperi criteriul automat. Schimbarea head-ului păstrează rezultatele istorice fără să le aplice noii revizii.
 - **API cu PostgreSQL izolat:** două reguli în conflict de pe același feature pot fi revizuite separat; rezolvarea uneia nu permite aprobarea cât timp cealaltă este deschisă. Verdictul manual cere o alegere explicită.
 
+### Conflicte semantice și impact
+
+- **Chrome și PostgreSQL izolate: 2 trecute, 0 eșuate, 0 omise.** Rularea separată a inclus fluxul de reguli de business și regresia Team review V3. Comparația a folosit un model simulat și a verificat consimțământul, citatele literale, respingerea citatelor inventate și a rezultatelor depășite, precum și permisiunile pentru verdict.
+- Proba de impact a verificat previzualizarea fără scrieri, revalidarea doar a criteriului legat, păstrarea aprobării istorice, o nouă aprobare după reverificare și răspunsul factual din Ask Prism. Nu a verificat IBM sau MCP live și nu a modificat instanța demo. Pentru reproducere, vezi [suita de conflicte și impact](../tools/e2e/README.md#conflicte-semantice-și-impact).
+
 ### Limite rămase
 
-- Project Brain folosește căutare lexicală și semnale de negație, cu acoperire afișată. Nu există încă scorul măsurat pe setul de 24 de cazuri, căutare semantică, reguli structurale despre actori/excepții sau inferență a funcționalității din cod. Un candidat cere verdict uman.
+- Project Brain caută automat local, lexical, cu semnale de negație. Comparația semantică la cerere analizează numai fragmentele selectate lexical; nu caută semantic în toate sursele și nu deduce comportamentul din cod. Un candidat cere verdict uman. Calitatea pe corpusul propus de minimum 24 de cazuri și o probă IBM live rămân de măsurat.
+- Raportul de impact acoperă legăturile confirmate din proiect. Lipsa unei legături nu dovedește lipsa impactului, iar candidații neconfirmați nu modifică starea dovezilor.
 - PR-urile se atașează explicit. Citirea folosește GitHub REST și Check Runs pe SHA, iar Prism nu atribuie un build generic drept test de business fără o mapare explicită. Verdictul manual înregistrează declarația reviewerului pe ținta observată; Prism nu certifică automat SHA-ul buildului dintr-un preview extern.
 - Repetiția live pe un repo RoomBooking cu CI real, măsurătorile de utilizare și cazul live de provider privat rămân deschise. Scenariile de test au rulat separat de stația de demo.
