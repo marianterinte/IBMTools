@@ -12,5 +12,5 @@ if errorlevel 1 (
 )
 set "PS_EXE=pwsh.exe"
 :run
-"%PS_EXE%" -NoProfile -File "%~dp0infra\start-demo.ps1" %*
+"%PS_EXE%" -NoProfile -NonInteractive -File "%~dp0infra\start-demo.ps1" %*
 exit /b %errorlevel%

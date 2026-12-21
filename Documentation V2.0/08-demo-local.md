@@ -4,6 +4,8 @@
 
 Din rădăcina `IBMTools`, rulează `starter.bat` (în PowerShell: `./starter.bat`) **fără argumente** sau deschide fișierul din Explorer. Starterul verifică PostgreSQL, pornește Podman rootless, Penpot și Penpot MCP, Grafana, Grafana MCP și Loki, apoi pornește Prism (API + frontend React în același pachet HTTPS) și preview-ul DishRating. Nu este necesar Vite. Browserul se deschide la [Prism](https://localhost:5081/projects) după ce API-ul și frontendul răspund.
 
+Pentru comanda `starter.bat` din orice director, rulează o singură dată `./infra/install-starter.ps1` din rădăcina `IBMTools`. Scriptul înregistrează comanda în PATH-ul utilizatorului. Dacă terminalul integrat din OpenCode rulează deja, acesta poate avea încă PATH-ul vechi, chiar și într-un tab nou. În acel terminal, rulează o dată `$env:Path += ";$env:LOCALAPPDATA\DevPrismAi\bin"`, apoi `starter`. În PowerShell, `start` este aliasul pentru `Start-Process` și cere un `FilePath`; comanda Prism este `starter` sau `starter.bat`.
+
 Starterul construiește automat din checkout-ul curent. Refolosește instanța sănătoasă pe care a pornit-o dacă revizia Git este aceeași, sursele de build nu au modificări locale și modul pornit este suficient. O instanță sănătoasă pornită din altă parte nu este înlocuită automat, iar revizia ei nu este verificată. `-NoBrowser`, `-PrismOnly` și `-Restart` sunt opționale; `-Restart` forțează reconstruirea chiar pe aceeași revizie, dar nu oprește un proces lansat din altă parte.
 
 **Configurare o singură dată pe stație:**
