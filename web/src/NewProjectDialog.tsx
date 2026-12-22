@@ -10,7 +10,9 @@ import { ProjectIntegrationCard } from './ProjectIntegrationCard'
 import { ProjectSetupLinks } from './ProjectSetupLinks'
 import { TechnologyStackFields } from './TechnologyStackFields'
 import { ToggleSwitch } from './ToggleSwitch'
-import { CreateDialog, Icon } from './WorkspaceUi'
+import { BusyStatus, CreateDialog, Icon, Spinner } from './WorkspaceUi'
+import { FeatureActivity } from './FeatureActivity'
+import { useAppPreview } from './appPreviewApi'
 import './NewProjectDialog.css'
 
 type Setup = { gitHubOwner: string | null; penpotTeams: { id: string; name: string }[]; grafanaOrganization: number | null; grafanaStatus?: string }
@@ -88,6 +90,9 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
     draft.penpot && (!team || penpot.isFetching) ? 'Penpot team' : null,
     draft.grafana && (!organization || grafana.isFetching) ? 'Grafana folder permission' : null].filter(Boolean)
   const finish = useMutation({ mutationFn: completeDeliverySetup })
+  const codePublished = finish.data?.status === 'CodePublished' || result?.deliverySetup?.status === 'CodePublished'
+  const preview = useAppPreview(result?.id ?? '', Boolean(result && fullSetup && codePublished))
+  const previewStarting = codePublished && (preview.status.isPending || preview.active)
   const create = useMutation({ mutationFn: () => featureDeliveryRequest<DeliveryProject>('/api/v1/projects', deliveryPost({
     name: draft.name, slug, backendStack: draft.backend || null, frontendStack: draft.frontend || null,
     initializeStarter, operation: external || initializeStarter ? draft.operation : undefined,
@@ -123,6 +128,7 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
   const connected = githubConnection.isSuccess && githubConnection.data.connected
   const gitHubSettings = <Link className="text-link" to="/settings/mcp?provider=github" target="_blank" rel="noopener">GitHub settings</Link>
   const loadingGitHub = github.isFetching || (githubConnection.isPending && githubConnection.isFetching)
+  const checkingConnections = loadingGitHub || penpot.isFetching || grafana.isFetching
 
   return <CreateDialog className="new-project-dialog" title={result ? 'Project created' : 'Create a project'}
     description={result ? 'Your workspace is saved. Open any confirmed resource or continue in Prism.' : 'Set up your workspace in three short steps.'}
@@ -176,11 +182,17 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
 
     {configuring ? <>
       <h3 className="project-integrations-title" ref={integrationHeading} tabIndex={-1}>Project integrations</h3>
+      {busy ? <FeatureActivity title={authorize.isPending ? 'Opening GitHub authorization' : 'Creating your project'}
+        detail={authorize.isPending ? 'Prism is preparing GitHub’s consent page.'
+          : external ? 'Prism is saving the project and verifying the selected integrations. Confirmed results will be shown separately.'
+          : 'Prism is saving your project to the workspace.'}
+        waitingHint="Keep this dialog open until Prism confirms what was created." /> : null}
       <fieldset className="project-setup-step project-setup-providers" aria-label="Project integrations" disabled={busy}>
       <ProjectIntegrationCard provider="GitHubProjects" title="GitHub" summary="Private repository and Projects board" toggleLabel="Create private GitHub repo and board"
         selected={draft.github} onSelect={github => update({ github })}
         connection={owner || connected ? 'Connected' : undefined}
-        status={loadingGitHub ? { label: 'Checking…', tone: 'neutral' } : owner ? { label: 'Ready to create', tone: 'good' }
+        checking={loadingGitHub}
+        status={loadingGitHub ? undefined : owner ? { label: 'Ready to create', tone: 'good' }
           : { label: 'Authorization required', tone: 'warning' }}
         action={!loadingGitHub && !owner ? <>{gitHubSettings}<button className="button button-secondary" type="button" onClick={() => authorize.mutate()}>Authorize GitHub setup</button></> : undefined}>
         {owner ? <p className="secondary">Repository to create: <code>{owner}/{slug || 'project-slug'}</code>. The linked board becomes the active tracker.</p>
@@ -189,7 +201,8 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
       </ProjectIntegrationCard>
       <ProjectIntegrationCard provider="PenpotLocal" title="Penpot" summary="Design space for this project" toggleLabel="Create Penpot design space"
         selected={draft.penpot} onSelect={penpot => update({ penpot })}
-        status={penpot.isFetching ? { label: 'Checking…', tone: 'neutral' } : team ? { label: 'Ready to create', tone: 'good' }
+        checking={penpot.isFetching}
+        status={penpot.isFetching ? undefined : team ? { label: 'Ready to create', tone: 'good' }
           : { label: teams.length ? 'Choose a team' : 'Editable team required', tone: 'warning' }}
         action={!penpot.isFetching && !teams.length ? <Link className="text-link" to="/settings/mcp?provider=penpot" target="_blank" rel="noopener">Connect Penpot</Link> : undefined}>
         {teams.length ? <div className="form-field"><label htmlFor="new-project-penpot-team">Penpot team</label>
@@ -199,23 +212,23 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
       </ProjectIntegrationCard>
       <ProjectIntegrationCard provider="GrafanaLocal" title="Grafana" summary="Dashboard folder for this project" toggleLabel="Create Grafana folder"
         selected={draft.grafana} onSelect={grafana => update({ grafana })}
-        status={grafana.isFetching ? { label: 'Checking…', tone: 'neutral' } : organization ? { label: 'Ready to create', tone: 'good' }
+        checking={grafana.isFetching}
+        status={grafana.isFetching ? undefined : organization ? { label: 'Ready to create', tone: 'good' }
           : { label: 'Folder access required', tone: 'warning' }}
         action={!grafana.isFetching && !organization ? <Link className="text-link" to="/settings/mcp?provider=grafana" target="_blank" rel="noopener">Grafana settings</Link> : undefined}>
         <p className="secondary">{organization ? `Organization #${organization}` : grafanaMessages[grafana.data?.grafanaStatus ?? 'Unavailable'] ?? grafanaMessages.Unavailable}</p>
       </ProjectIntegrationCard>
       <div className="project-setup-note">
-        <p className="secondary" role="status">{create.isPending ? external ? 'Prism is creating the project and checking the requested integrations. Confirmed results will appear separately.' : 'Prism is saving the local project.'
-          : !validIdentity ? 'Complete the project name and slug in Project details.' : blockers.length ? `Still required: ${blockers.join(', ')}.`
+        {!busy && !checkingConnections ? <p className="secondary" role="status">{!validIdentity ? 'Complete the project name and slug in Project details.' : blockers.length ? `Still required: ${blockers.join(', ')}.`
           : fullSetup ? `Complete .NET + React setup: create the selected resources, test and publish the initial app to ${owner}/${slug} on main, prepare the local runner, and start App preview. Setup does not publish a feature or PR.`
           : external ? `The selected resources${initializeStarter ? ' and local starter' : ''} will be created when you confirm.`
-            : initializeStarter ? 'Create a local Prism workspace with a .NET + React starter.' : 'Continue with a local Prism workspace.'}</p>
-        {external ? <button className="button button-secondary" type="button" disabled={github.isFetching || penpot.isFetching || grafana.isFetching}
+            : initializeStarter ? 'Create a local Prism workspace with a .NET + React starter.' : 'Continue with a local Prism workspace.'}</p> : null}
+        {external ? <button className="button button-secondary" type="button" disabled={checkingConnections || busy}
           onClick={() => {
             if (draft.github) { void github.refetch(); void githubConnection.refetch() }
             if (draft.penpot) void penpot.refetch()
             if (draft.grafana) void grafana.refetch()
-          }}><Icon name="refresh" /> Check connections</button> : null}
+          }}>{checkingConnections ? <><Spinner small /> Checking connections…</> : <><Icon name="refresh" /> Check connections</>}</button> : null}
       </div>
       </fieldset>
     </> : null}
@@ -228,15 +241,21 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
           <div><dt>Frontend</dt><dd>{result.frontendStack || 'Not configured'}</dd></div>
           <div><dt>Delivery repository</dt><dd>{result.gitHubRepository ? <code>{result.gitHubRepository}</code> : 'Not configured'}</dd></div>
         </dl>
-        {fullSetup ? <div className="notice">
-          <p role="status">{finish.isPending ? 'Preparing the runner and testing the starter before publishing its initial code…'
-            : finish.data?.message ?? (result.deliverySetup?.status === 'CodePublished' ? 'The initial code is confirmed.'
-              : 'Delivery setup is incomplete. Your project and confirmed integrations are saved.')}</p>
-          {finish.error ? <p role="alert">{finish.error.message}</p> : null}
-          {finish.data?.status === 'CodePublished' || result.deliverySetup?.status === 'CodePublished'
-            ? <Link className="text-link" to={`/projects/${result.id}/features/new`}>New feature</Link>
-            : !finish.isPending ? <Link className="text-link" to={`/projects/${result.id}/details`}>Open delivery setup</Link> : null}
-        </div> : result.starterTemplate ? <p className="notice">Your .NET + React starter is initialized. Open <strong>App preview</strong> to run it or download the source.</p> : null}
+        {finish.isPending ? <FeatureActivity title="Preparing the local runner and starter"
+          detail="Prism verifies the repository, builds and tests the starter in Podman, then publishes the initial code."
+          waitingHint="Your project is saved. Keep this dialog open to see whether the starter was published." />
+          : fullSetup ? <div className="notice">
+            {codePublished ? <>
+              <p>The initial code is confirmed on GitHub.</p>
+              {previewStarting ? <BusyStatus>{preview.data?.message ?? 'Checking whether App preview is starting…'}</BusyStatus>
+                : <p role="status">{preview.appUrl ? 'App preview is ready.' : preview.data?.message ?? 'Open App preview to check the runtime.'}</p>}
+              <Link className="text-link" to={`/projects/${result.id}/features/new`}>New feature</Link>
+            </> : <>
+              <p role="status">{finish.data?.message ?? 'Delivery setup is incomplete. Your project and confirmed integrations are saved.'}</p>
+              {finish.error ? <p role="alert">{finish.error.message}</p> : null}
+              <Link className="text-link" to={`/projects/${result.id}/details`}>Open delivery setup</Link>
+            </>}
+          </div> : result.starterTemplate ? <p className="notice">Your .NET + React starter is initialized. Open <strong>App preview</strong> to run it or download the source.</p> : null}
       </section>
       <ProjectSetupLinks project={result} canRecheck inline onUpdated={setResult} />
     </div> : null}

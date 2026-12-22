@@ -5,7 +5,7 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { deliveryPost, featureDeliveryRequest, useFeatureDelivery } from './featureDeliveryApi'
 import { useDesignProviders } from './mcpConnectionStatus'
 import { McpProviderIcon } from './McpProviderIcon'
-import { Badge, ContextCard, CreateDialog, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
+import { Badge, BusyStatus, ContextCard, CreateDialog, Icon, PageIntro, Spinner, WorkspaceColumns } from './WorkspaceUi'
 import { ToggleSwitch } from './ToggleSwitch'
 import { useWorkspaceSession } from './workspaceSessionContext'
 import { PenpotLayoutPreview, PenpotPreviewControls, type PenpotLayout } from './PenpotLayoutPreview'
@@ -52,7 +52,7 @@ function ReviseDesign({ projectId, featureId, penpotSpaceUrl }: { projectId: str
     queryFn: ({ signal }) => featureDeliveryRequest<{ canRecreate: boolean; url: string }>(
       `/api/v1/projects/${projectId}/features/${encodeURIComponent(featureId)}/delivery/design`, { signal }) })
   const account = useWorkspaceSession()
-  if (delivery.isPending || reference.isPending) return <p role="status">Loading the saved specification…</p>
+  if (delivery.isPending || reference.isPending) return <BusyStatus>Loading the saved specification…</BusyStatus>
   const brief = delivery.data
   if (!brief || !reference.data?.canRecreate || !account?.account.canManageWorkstation) return <p className="notice">
     {delivery.error?.message ?? reference.error?.message ?? 'This design can only be recreated before publication or implementation.'}{' '}
@@ -232,7 +232,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
                 placeholder="What should change, and what should stay the same?" />
               <small>Generate specification sends this idea to the configured IBM model. You can also write the specification yourself.</small>
                 <button type="button" className="button button-generate-spec" disabled={busy || !idea.trim()} onClick={() => generation.mutate({ idea: idea.trim() })}>
-                 {generation.isPending && generation.variables && 'idea' in generation.variables ? 'Generating specification…' : 'Generate specification with AI'}</button></div>
+                 {generation.isPending && generation.variables && 'idea' in generation.variables ? <><Spinner small /> Generating specification…</> : 'Generate specification with AI'}</button></div>
              {generation.error && generation.variables && 'idea' in generation.variables ? <p className="notice error" role="alert">{generation.error.message}</p> : null}
              {suggestion ? <section className="notice" aria-label="Suggested specification">
                <p role="status">Specification ready to review. Your edits have not changed.{generation.variables && 'idea' in generation.variables && generation.variables.idea !== idea.trim() ? ' This suggestion uses your earlier idea.' : ''}</p>
@@ -278,7 +278,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
                   {item.provider === 'Figma' ? 'Figma' : 'Penpot'} · {item.sourceUrl}
                 </option>)}
               </select>
-              {saved.isPending ? <small role="status">Loading this project’s saved links…</small>
+              {saved.isFetching && !saved.data ? <BusyStatus>Loading this project’s saved links…</BusyStatus>
                 : saved.isError ? <small role="status">Saved links are unavailable; you can still paste a link.</small>
                   : saved.data?.truncated ? <small>Not all saved links are listed. Paste a link if it’s missing.</small>
                     : links.length === 0 ? <small>No design links saved for this project.</small> : null}
@@ -289,8 +289,8 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
                   <p><a href={destination} target="_blank" rel="noreferrer">{destinationLabel ?? 'Open the reviewed Penpot page'}</a></p>
                   <details><summary>Exact destination link</summary><p className="record-text"><code>{destination}</code></p></details>
                </div>
-                   : <div role="status"><p>{target.isFetching ? 'Checking the MCP editor connection…'
-                     : target.error?.message ?? penpotInstructions[target.data?.status ?? ''] ?? 'Prism could not verify the Penpot destination.'}</p>
+                   : <div>{target.isFetching ? <BusyStatus>Checking the MCP editor connection…</BusyStatus>
+                     : <p role="status">{target.error?.message ?? penpotInstructions[target.data?.status ?? ''] ?? 'Prism could not verify the Penpot destination.'}</p>}
                      {!dispatched && !revision ? <small>You can still save the preview and specification in Prism without Penpot.</small> : null}</div>}
                 {!dispatched ? <div className="button-row">
                    {!destination ? <a className="button button-secondary" href={penpotSpaceUrl ?? 'http://127.0.0.1:9001/'} target="_blank" rel="noreferrer">
@@ -316,7 +316,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
               </div>
                 {!dispatched ? <button type="button" className="button button-generate-spec" disabled={!readyBrief || busy}
                  onClick={() => generation.mutate({ brief })}>
-                  {generation.isPending && generation.variables && 'brief' in generation.variables ? 'Generating visual draft…'
+                  {generation.isPending && generation.variables && 'brief' in generation.variables ? <><Spinner small /> Generating visual draft…</>
                      : visual ? 'Regenerate preview with IBM' : 'Generate visual draft with IBM'}</button> : null}
                {generation.error && generation.variables && 'brief' in generation.variables ? <p className="notice error" role="alert">{generation.error.message}</p> : null}
               {!dispatched && !readyBrief ? <small>Generate a specification or fill in the feature name and specification above first.</small> : null}
@@ -358,9 +358,10 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
            <button type="button" className="button button-secondary" disabled={busy} onClick={closeDesigner}>Close</button>
            {mode === 'penpot-ai' && currentVisual && !created && (destination || dispatched) ?
              <button type="button" className={`button ${revision || dispatched ? 'button-primary' : 'button-secondary'}`} disabled={busy || target.isFetching}
-               onClick={() => createFrame(currentVisual)}>{dispatched ? 'Retry / check Penpot frame' : 'Create in Penpot and save feature'}</button> : null}
+               onClick={() => createFrame(currentVisual)}>{createDesign.isPending ? <><Spinner small /> Creating Penpot frame…</>
+                 : dispatched ? 'Retry / check Penpot frame' : 'Create in Penpot and save feature'}</button> : null}
            {showSave ? <button type="submit" className="button button-primary" disabled={busy}>
-             <Icon name="check" /> {save.isPending ? 'Saving…' : saveLabel}</button> : null}
+             {save.isPending ? <><Spinner small /> Saving…</> : <><Icon name="check" /> {saveLabel}</>}</button> : null}
          </div>
       </form>
     </WorkspaceColumns>

@@ -123,6 +123,140 @@ test('Projects aligns New project to the right and preserves its creation dialog
   })
 })
 
+test('New project shows connection, creation and starter progress without claiming preview readiness', async () => {
+  const connection = gate()
+  const create = gate()
+  const setup = gate()
+  const preview = gate()
+  const projectWithStarter = { ...project, version: 1, starterTemplate: 'dotnet-react', gitHubRepository: 'example/room-booking',
+    deliverySetup: { status: 'SetupRequired', repository: 'example/room-booking' } }
+  await withPage(async page => {
+    await page.goto(`${origin}/projects`)
+    await page.getByRole('button', { name: 'New project', exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('Project name').fill('Room booking')
+    await dialog.getByLabel('Backend', { exact: true }).selectOption('.NET')
+    await dialog.getByLabel('Frontend', { exact: true }).selectOption('React')
+    await dialog.getByRole('switch', { name: 'Initialize starter app' }).click()
+    await dialog.getByRole('button', { name: 'Continue to integrations' }).click()
+    await dialog.getByRole('switch', { name: 'Create private GitHub repo and board' }).click()
+    await dialog.getByRole('status').filter({ hasText: 'Checking GitHub…' }).locator('.prism-spinner').waitFor()
+    assert.equal(await dialog.getByRole('button', { name: 'Create project', exact: true }).isDisabled(), true)
+    connection.release({ json: { gitHubOwner: 'example' } })
+    await dialog.getByRole('button', { name: 'Create project', exact: true }).click()
+    await dialog.getByRole('progressbar', { name: 'Creating your project' }).waitFor()
+    await dialog.getByRole('button', { name: 'Creating project…' }).locator('.prism-spinner').waitFor()
+    create.release({ status: 201, json: projectWithStarter })
+    await dialog.getByRole('progressbar', { name: 'Preparing the local runner and starter' }).waitFor()
+    assert.equal(await dialog.getByRole('link', { name: 'New feature', exact: true }).count(), 0)
+    setup.release({ json: { status: 'CodePublished', repository: 'example/room-booking', commit: delivery.base } })
+    await dialog.getByRole('status').filter({ hasText: 'Checking whether App preview is starting…' }).locator('.prism-spinner').waitFor()
+    preview.release({ json: { state: 'Ready', source: 'Starter', url: 'http://127.0.0.1:5211/', revision: delivery.base } })
+    await dialog.getByText('App preview is ready.', { exact: true }).waitFor()
+    assert.equal(await dialog.locator('.prism-spinner').count(), 0)
+  }, async (path, request) => {
+    if (path === '/api/v1/projects/setup') return connection.result
+    if (path === '/api/v1/projects' && request.method() === 'POST') return create.result
+    if (path === `${api}/setup/delivery`) return setup.result
+    if (path === `${api}/app-preview`) return preview.result
+    if (path === '/api/v1/mcp/github/status') return { json: { connected: true } }
+  }, { width: 390, height: 768 })
+})
+
+test('New feature shows progress for runner checks, GitHub checks, plan and approval', async () => {
+  const availability = gate()
+  const check = gate()
+  const draft = gate()
+  const execute = gate()
+  const plan = `${api}/feature-plans`
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/features/new`)
+    await page.getByRole('progressbar', { name: 'Checking delivery setup' }).waitFor()
+    availability.release({ json: { enabled: true, runner: 'Ready' } })
+    await page.getByRole('button', { name: 'Check GitHub access', exact: true }).click()
+    await page.getByRole('status').filter({ hasText: 'Verifying the saved repository and board' }).locator('.prism-spinner').waitFor()
+    check.release({ json: { repositoryStatus: 'Ready', repositoryBranch: 'main', columns: [], observedAt: stamp } })
+    await page.getByLabel('Describe the feature').fill('Reject overlapping reservations.')
+    await page.getByRole('button', { name: 'Review plan', exact: true }).click()
+    await page.getByRole('progressbar', { name: 'Preparing your plan' }).waitFor()
+    const proposal = { ...delivery.proposal, acceptanceCriteria: ['The second reservation is rejected.', 'The first reservation remains saved.'] }
+    draft.release({ json: { kind: 'proposal', planId: featureId, base: delivery.base, repository: delivery.repository, proposal } })
+    await page.getByRole('button', { name: 'Start implementation', exact: true }).click()
+    await page.getByRole('progressbar', { name: 'Submitting approved plan' }).waitFor()
+    execute.release({ status: 202, json: { featureId } })
+    await page.waitForURL(`**${featurePath}?tab=delivery`)
+  }, async path => {
+    if (path === `${plan}/availability`) return availability.result
+    if (path === `${plan}/check`) return check.result
+    if (path === plan) return draft.result
+    if (path === `${plan}/${featureId}/execute`) return execute.result
+  })
+})
+
+test('App preview keeps a visible spinner after Podman accepts a start request', async () => {
+  const start = gate()
+  const mount = `${api}/app-preview`
+  let state = { state: 'PodmanStopped', message: 'Podman is stopped.' }
+  await withPage(async page => {
+    await page.clock.install()
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.goto(`${origin}${projectPath}/preview`)
+    await page.getByRole('button', { name: 'Start Podman', exact: true }).click()
+    const starting = page.getByRole('progressbar', { name: 'Starting Podman' })
+    await starting.waitFor()
+    const spinner = page.getByRole('button', { name: 'Starting Podman…' }).locator('.prism-spinner')
+    assert.equal(await spinner.evaluate(element => getComputedStyle(element).animationName), 'none')
+    state = { state: 'StartingPodman', message: 'Starting the rootless Podman machine in the background…' }
+    start.release({ status: 202, json: state })
+    await page.getByText(state.message, { exact: true }).waitFor()
+    await starting.waitFor()
+    state = { state: 'Stopped', message: 'Podman is ready. Start the preview.', canStart: true }
+    await page.clock.fastForward(2000)
+    await page.getByRole('button', { name: 'Start from checkout', exact: true }).waitFor()
+    await starting.waitFor({ state: 'hidden' })
+    assert.equal(await page.getByRole('link', { name: 'View live', exact: false }).count(), 0)
+  }, async path => {
+    if (path === `${mount}/podman/start`) return start.result
+    if (path === mount) return { json: state }
+  })
+})
+
+test('Delivery colors checks green independently and keeps FE failures visible', async () => {
+  const endpoint = `${featureApi}/delivery`
+  let current = { ...delivery, managed: true, state: 'TestingApi', publication: null }
+  await withPage(async page => {
+    await page.clock.install()
+    await page.goto(`${origin}${featurePath}?tab=delivery`)
+    const steps = page.getByRole('list', { name: 'Delivery stages' })
+    const ba = steps.getByRole('listitem').filter({ hasText: 'BA (Backend) checks' })
+    const fe = steps.getByRole('listitem').filter({ hasText: 'FE (Frontend) checks' })
+    await ba.locator('.prism-spinner').waitFor()
+    assert.equal(await ba.getAttribute('data-stage'), null)
+    assert.equal(await fe.getAttribute('data-stage'), null)
+    current = { ...current, state: 'TestingWeb' }
+    await page.clock.fastForward(1600)
+    await fe.locator('.prism-spinner').waitFor()
+    assert.equal(await ba.getAttribute('data-stage'), 'done')
+    assert.equal(await ba.evaluate(element => getComputedStyle(element).color === getComputedStyle(element).getPropertyValue('--good').trim()
+      || getComputedStyle(element).color === 'rgb(124, 229, 182)'), true)
+    assert.equal(await fe.getAttribute('data-stage'), null)
+    current = { ...current, state: 'SavingCommit' }
+    await page.clock.fastForward(1600)
+    await steps.locator('[data-stage="done"]').filter({ hasText: 'FE (Frontend) checks' }).waitFor()
+    current = { ...current, state: 'ReadyToPublish', evidence: { run: { status: 'Passed', message: 'Both checks passed', commit: 'b'.repeat(40) } } }
+    await page.clock.fastForward(1600)
+    const results = page.getByRole('group', { name: 'Check results' })
+    await results.locator('.badge-good', { hasText: 'FE (Frontend) checks: Passed' }).waitFor()
+    await results.locator('.badge-good', { hasText: 'BA (Backend) checks: Passed' }).waitFor()
+    await steps.waitFor({ state: 'hidden' })
+    current = { ...current, state: 'Blocked', evidence: { run: { status: 'ChecksFailed', failedStage: 'TestingWeb', message: 'The frontend check failed.' } } }
+    await page.reload()
+    await results.locator('.badge-warning', { hasText: 'FE (Frontend) checks: Failed' }).waitFor()
+    await results.locator('.badge-good', { hasText: 'BA (Backend) checks: Passed' }).waitFor()
+    assert.equal(await results.locator('.badge-good', { hasText: 'FE (Frontend)' }).count(), 0)
+  }, async path => path === endpoint ? { json: current } : undefined)
+})
+
 test('New feature passes the request to optional design and restores it on return', async () => {
   await withPage(async page => {
     const features = `${projectPath}/features`

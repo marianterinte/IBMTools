@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { Icon } from './WorkspaceUi'
+import { BusyStatus, Icon, Spinner } from './WorkspaceUi'
 import { ThemeToggle } from './ThemeToggle'
 import { ToggleSwitch } from './ToggleSwitch'
 import { deliveryCheckProfiles, deliveryPost, FeatureRequestError, featureDeliveryRequest, useFeatureWizard, type FeatureProposal } from './featureDeliveryApi'
@@ -176,7 +176,8 @@ export function FeatureWizard({ projectId, projectName, canManage = true }: { pr
             </li>)}
         </ol> : null}
       </div>
-       {canManage && !boardCard && available.isPending ? <div className="wizard-width"><FeatureActivity title="Checking delivery setup" detail="Prism is checking the implementation profile for this project." /></div> : null}
+       {canManage && !boardCard && available.isFetching ? <div className="wizard-width"><FeatureActivity title="Checking delivery setup"
+         detail="Prism is checking the repository, AI profile and local Podman runner for this project." /></div> : null}
        {canManage && !boardCard && (available.error || available.data?.enabled === false) ? <div className="wizard-width">
         <section className="wizard-card" aria-labelledby={`${id}-setup`}>
           <h2 id={`${id}-setup`}>Delivery setup required</h2>
@@ -227,7 +228,7 @@ export function FeatureWizard({ projectId, projectName, canManage = true }: { pr
                </fieldset>
                 {expired ? <p className="notice" role="status">This plan expired. Go back and review a fresh plan; your request is still here.</p> : null}
                 {baseChanged ? <p className="notice" role="status">GitHub main changed. Go back to review a fresh plan on the new commit.</p> : null}
-                {!runnerReady ? <p className="notice" role="status">{available.data?.runner === 'NotConfigured' ? 'The local coding runner is not configured for this repository.' : 'Start the local Podman runner before implementation.'} <button className="button button-secondary" type="button" disabled={available.isFetching} onClick={() => void available.refetch()}>Check runner again</button></p> : null}
+                {!runnerReady && !available.isFetching ? <p className="notice" role="status">{available.data?.runner === 'NotConfigured' ? 'The local coding runner is not configured for this repository.' : 'Start the local Podman runner before implementation.'} <button className="button button-secondary" type="button" onClick={() => void available.refetch()}>Check runner again</button></p> : null}
                </> : briefId ? <>
                   <p>{enabled ? 'Prism verifies the runner’s main commit and keeps the existing feature and any confirmed issue.' : 'The brief and any confirmed issue stay saved. Repository checks below are independent of the local runner.'}</p>
                  {enabled && savedBrief.data?.hasPenpotFrame && account?.account.canManageWorkstation ? <div className="wizard-field">
@@ -251,7 +252,7 @@ export function FeatureWizard({ projectId, projectName, canManage = true }: { pr
                    <option value="">No frame</option>{frames.map(item => <option key={item.id} value={item.id}>{item.sourceUrl}</option>)}
                    {designId && !frames.some(item => item.id === designId) ? <option value={designId}>Previously selected frame</option> : null}
                  </select><small className="secondary">Attached as a reference. The frame is not used by the AI plan.</small>
-                 {sources.isPending ? <small role="status">Loading saved frames…</small> : null}
+                 {sources.isFetching && !sources.data ? <BusyStatus>Loading saved Figma frames…</BusyStatus> : null}
                  {sources.isError ? <p role="status">Saved frames could not be loaded. <button type="button" className="button button-secondary" onClick={() => void sources.refetch()}>Retry</button></p> : null}
                  {sources.data?.truncated ? <small>Only the first 100 saved source links were loaded.</small> : null}
                 </div></> : null}
@@ -260,6 +261,7 @@ export function FeatureWizard({ projectId, projectName, canManage = true }: { pr
              {[draft.error, execute.error].some(error => error instanceof FeatureRequestError && error.code === 'RepositoryAuthorization') ?
                <button type="button" className="button button-secondary" disabled={authorize.isPending}
                  onClick={() => authorize.mutate()}>Authorize GitHub repository access</button> : null}
+             {authorize.isPending ? <BusyStatus>Opening GitHub authorization…</BusyStatus> : null}
              {authorize.error && setup.data?.repositoryStatus !== 'RepositoryAuthorization' ? <p role="alert">{authorize.error.message}</p> : null}
              <ProjectBrain projectId={projectId} exclude={briefId ?? undefined} text={reviewing ? [reviewing.proposal.title, reviewing.proposal.description, ...reviewing.proposal.acceptanceCriteria].join('\n') : [request, answer].join('\n')} />
           </section>
@@ -284,7 +286,7 @@ export function FeatureWizard({ projectId, projectName, canManage = true }: { pr
                  <ul className="compact-list">{reviewing.target.files?.map(file => <li key={file}><code>{file}</code></li>)}
                    {reviewing.target.sources?.map(source => <li key={source.id}><Link to={`${home}/${source.featureId}`}>{source.label}</Link> · revision {source.revision}</li>)}</ul>
                </details> : null}
-              <p className="secondary">Prism runs offline .NET and React checks, then commits to the feature branch. Use the local preview to check the result before publishing.</p>
+              <p className="secondary">Prism runs offline BA (Backend) and FE (Frontend) checks and saves the tested commit for review before publishing.</p>
             </section> : <section className="wizard-card">
               <div className="wizard-card-heading"><span className="icon-tile"><Icon name="info" /></span><div><h2>What happens next</h2></div></div>
               <ul className="wizard-guide"><li><Icon name="file" /><span><strong>Review the plan</strong><small>Check scope and acceptance criteria before work starts.</small></span></li>
@@ -301,7 +303,8 @@ export function FeatureWizard({ projectId, projectName, canManage = true }: { pr
                 </dl> : null}
                 <p className="secondary">Check GitHub to verify read access. A successful read does not confirm write permissions.</p>
                 {repositoryAuth ? <p role="status">{repositoryAuth === 'connected' ? 'Repository access authorized. Check GitHub access again.' : 'GitHub authorization did not complete.'}</p> : null}
-               <button type="button" className="button button-secondary" disabled={setup.isPending || pending} onClick={() => setup.mutate()}>{setup.isPending ? 'Checking…' : 'Check GitHub access'}</button>
+               <button type="button" className="button button-secondary" disabled={setup.isPending || pending} onClick={() => setup.mutate()}>{setup.isPending ? <><Spinner small /> Checking GitHub access…</> : 'Check GitHub access'}</button>
+               {setup.isPending ? <BusyStatus>Verifying the saved repository and board without writing to GitHub…</BusyStatus> : null}
                {setup.error ? <p className="notice error" role="alert">{setup.error.message}</p> : null}
                {setup.data ? <dl className="delivery-target-fields">
                   <div><dt>Repository{setup.data.repositoryBranch ? ` · ${setup.data.repositoryBranch}` : ''}</dt><dd>
@@ -331,7 +334,7 @@ export function FeatureWizard({ projectId, projectName, canManage = true }: { pr
                    state={{ featureListSearch: listSearch, featureRequest: request, fromNewFeature: true }}>Add a design before saving</Link> : null}
                {canManage && (enabled || reviewing) ? <button className={`button ${briefId || reviewing ? 'button-primary' : 'button-secondary'}`} type="submit" aria-describedby={reviewing || briefId ? undefined : `${id}-sharing`} disabled={!canSubmit}>
                  {reviewing ? execute.isPending ? 'Submitting…' : 'Start implementation' : draft.isPending ? 'Preparing plan…' : 'Review plan'}
-                <Icon name={reviewing ? 'play' : 'arrow'} />
+                {pending ? <Spinner small /> : <Icon name={reviewing ? 'play' : 'arrow'} />}
                </button> : null}
             </div>
           </div>

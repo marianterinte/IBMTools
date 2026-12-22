@@ -5,7 +5,7 @@ import { featureDeliveryRequest } from './featureDeliveryApi'
 import { McpProviderIcon, type McpCardId } from './McpProviderIcon'
 import type { DeliveryProject } from './ProjectDelivery'
 import { trackerKey } from './projectTrackerApi'
-import { Badge, Icon } from './WorkspaceUi'
+import { Badge, Icon, Spinner } from './WorkspaceUi'
 import './NewProjectDialog.css'
 
 const providers: Record<string, { name: string; icon: McpCardId; connection: string }> = {
@@ -48,7 +48,7 @@ export function ProjectSetupLinks({ project, canRecheck, onUpdated, inline = fal
       </li>
     })}</ul>
     {canRecheck && project.integrations.some(item => item.state !== 'Created') ? <button type="button" className="button button-secondary" disabled={recheck.isPending}
-      onClick={() => recheck.mutate()}>{recheck.isPending ? 'Checking…' : 'Check integration results'}</button> : null}
+      onClick={() => recheck.mutate()}>{recheck.isPending ? <><Spinner small /> Checking integration results…</> : 'Check integration results'}</button> : null}
     {recheck.error ? <p role="alert">{recheck.error.message}</p> : null}
   </section>
 }

@@ -1,5 +1,6 @@
 import { type FormEvent, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Badge, Icon } from './WorkspaceUi'
+import { Badge, Icon, Spinner } from './WorkspaceUi'
+import { backendChecks, frontendChecks } from './featureDeliveryState'
 
 function readChanges(diff: string) {
   return diff.split(/(?=^diff --git )/m).filter(part => part.trim()).map((part, index) => {
@@ -92,7 +93,9 @@ export function FeatureCodeReview({ title, description, tested, branch, checksPa
           <section className="feature-review-patch" aria-labelledby={`${id}-diff-title`}>
             <div className="feature-review-patch-heading"><div>
               <p className="eyebrow">Unified diff</p><h3 id={`${id}-diff-title`} aria-live="polite"><code>{file?.path ?? 'No patch available'}</code></h3>
-            </div>{checksPassed ? <Badge tone="good">Configured checks passed</Badge> : null}</div>
+            </div>{checksPassed ? <div className="delivery-checks" role="group" aria-label="Check results">
+              <Badge tone="good">{backendChecks}: Passed</Badge><Badge tone="good">{frontendChecks}: Passed</Badge>
+            </div> : null}</div>
             <pre id={`${id}-diff`} ref={code} className="delivery-diff" tabIndex={0} aria-labelledby={`${id}-diff-title`}>
               <code>{file?.rows.map((line, index) => <span key={index} className={line.kind}>{line.text || ' '}{'\n'}</span>)}</code>
             </pre>
@@ -114,7 +117,7 @@ export function FeatureCodeReview({ title, description, tested, branch, checksPa
         <div className="wizard-bar-actions">
           <button type="button" className="button button-secondary" disabled={pending} onClick={onDismiss}>{action ? 'Back to delivery' : 'Close review'}</button>
           {action ? <button type="submit" className="button button-primary" disabled={pending || action.disabled}>
-            {pending ? action.pendingLabel : action.label} <Icon name="arrow" />
+            {pending ? <><Spinner small /> {action.pendingLabel}</> : <>{action.label} <Icon name="arrow" /></>}
           </button> : null}
         </div>
       </footer>

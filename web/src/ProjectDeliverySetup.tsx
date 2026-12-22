@@ -1,15 +1,17 @@
 // Spec: ADR-42. Explicit project bootstrap and repository authorization in Prism.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router'
-import { appPreviewKey, useAppPreview } from './appPreviewApi'
+import { appPreviewKey, previewInProgress, useAppPreview } from './appPreviewApi'
+import { BusyStatus, Spinner } from './WorkspaceUi'
+import { FeatureActivity } from './FeatureActivity'
 import { authorizeDeliveryRepository, completeDeliverySetup } from './projectDeliverySetupApi'
 import type { DeliveryProject } from './ProjectDelivery'
 
 export function ProjectDeliverySetup({ project, canManage }: { project: DeliveryProject; canManage: boolean }) {
   const cache = useQueryClient()
   const location = useLocation()
-  const { data: preview, appUrl } = useAppPreview(project.id)
   const stored = project.deliverySetup
+  const { data: preview, appUrl } = useAppPreview(project.id, Boolean(stored))
   const resume = useMutation({ mutationFn: () => completeDeliverySetup(project), onSuccess: async () => {
     await Promise.all([
       cache.invalidateQueries({ queryKey: ['project', project.id], exact: true }),
@@ -30,9 +32,13 @@ export function ProjectDeliverySetup({ project, canManage }: { project: Delivery
       <div><dt>Private repository</dt><dd>{stored.repository}</dd></div>
       <div><dt>Starter code on main</dt><dd>{commit ? <code>{commit.slice(0, 12)}</code> : 'Not confirmed'}</dd></div>
       <div><dt>App preview</dt><dd>{previewReady ? <>Ready on <code>{preview!.revision!.slice(0, 12)}</code></>
-        : preview?.state === 'Starting' ? 'Building' : 'Not verified'}</dd></div>
+        : previewInProgress(preview?.state) ? <BusyStatus>{preview?.message}</BusyStatus> : 'Not verified'}</dd></div>
     </dl>
-    {state.message ? <p role="status">{state.message}</p> : null}
+    {resume.isPending ? <FeatureActivity title="Resuming delivery setup"
+      detail="Prism is verifying the existing repository, preparing the runner and checking the starter in Podman."
+      waitingHint="The project and its briefs are already saved. Wait for Prism to confirm the setup result." />
+      : state.message ? <p role="status">{state.message}</p> : null}
+    {authorize.isPending ? <BusyStatus>Opening GitHub authorization…</BusyStatus> : null}
     {callback && !resume.data ? <p role="status">{callback === 'connected' ? published
       ? 'GitHub authorized. You can return to App preview or Features.' : 'GitHub authorized. Resume setup to continue.'
       : 'GitHub authorization was not confirmed.'}</p> : null}
@@ -40,7 +46,7 @@ export function ProjectDeliverySetup({ project, canManage }: { project: Delivery
       <p>Resume setup to build and test the starter, add the initial application files to this repository’s README-only main, prepare the local runner and start the preview. Existing code is not replaced.</p>
       <div className="button-row">
         <button className="button button-primary" type="button" disabled={resume.isPending || authorize.isPending} onClick={() => resume.mutate()}>
-          {resume.isPending ? 'Preparing delivery…' : 'Resume setup'}</button>
+          {resume.isPending ? <><Spinner small /> Preparing delivery…</> : 'Resume setup'}</button>
         {state.status === 'RepositoryAuthorization' ? <button className="button button-secondary" type="button" disabled={authorize.isPending}
           onClick={() => authorize.mutate()}>Authorize GitHub repository access</button> : null}
       </div>

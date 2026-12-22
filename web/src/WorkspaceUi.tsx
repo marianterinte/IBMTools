@@ -226,6 +226,16 @@ export function PageIntro({ eyebrow, title, accent, description, action }: {
   </>
 }
 
+/** Decorative spinner; render it alongside a label or use BusyStatus for a live announcement. */
+export function Spinner({ small = false }: { small?: boolean }) {
+  return <span className={`prism-spinner${small ? ' prism-spinner-small' : ''}`} aria-hidden="true" />
+}
+
+/** Announces pending work without moving focus or hiding surrounding controls. */
+export function BusyStatus({ children }: { children: ReactNode }) {
+  return <div className="prism-busy-status secondary" role="status"><Spinner small /> <span>{children}</span></div>
+}
+
 /** A mounted form opens modally and uses the browser's focus and background isolation. */
 export function CreateDialog({ title, description, submitLabel, cancelLabel = 'Cancel', pendingLabel, pending, error, onSubmit, onDismiss, children, destructive = false, submitDisabled = false, className, actions, submitIcon = 'plus' }: {
   title: string; description: string; submitLabel: string; pendingLabel: string; pending: boolean; error: Error | null
@@ -264,11 +274,13 @@ export function CreateDialog({ title, description, submitLabel, cancelLabel = 'C
       }}>
         {children}
         {error ? <p className="notice error" role="alert">{error.message}</p> : null}
+        {pending ? <span className="visually-hidden" role="status">{pendingLabel}</span> : null}
         <div className="create-dialog-actions">
           <button type="button" className="button button-secondary" disabled={pending} onClick={onDismiss}>{cancelLabel}</button>
           {actions}
           <button type="submit" className={`button ${destructive ? 'button-danger' : 'button-primary'}`} disabled={pending || submitDisabled}>
-            {!destructive && submitIcon ? <Icon name={submitIcon} /> : null}{pending ? pendingLabel : submitLabel}
+            {pending ? <Spinner small /> : !destructive && submitIcon ? <Icon name={submitIcon} /> : null}
+            <span>{pending ? pendingLabel : submitLabel}</span>
           </button>
         </div>
       </form>

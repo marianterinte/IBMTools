@@ -28,7 +28,7 @@ export type Delivery = {
   managed?: boolean
 }
 
-export const deliveryCheckProfiles: Record<string, string> = { Standard: 'Standard API and React checks', CreateDish: 'Create dish checks', DeleteDish: 'Delete dish checks' }
+export const deliveryCheckProfiles: Record<string, string> = { Standard: 'Standard BA and FE checks', CreateDish: 'Create dish checks', DeleteDish: 'Delete dish checks' }
 
 export const implementationStages = ['Queued', 'Implementing', 'PreparingTask', 'StartingTask', 'WritingCode', 'RecoveringEdit', 'FixingChecks', 'TestingApi', 'TestingWeb', 'SavingCommit']
 export const publicationStages = ['Publishing', 'PushingBranch', 'ConfirmingIssue', 'OpeningPullRequest', 'SyncingBoard', 'BoardUpdating']

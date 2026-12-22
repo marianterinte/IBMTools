@@ -1,6 +1,6 @@
 // ADR-41. Keep the running preview tied to a tested local or published revision.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Badge, Icon } from './WorkspaceUi'
+import { Badge, BusyStatus, Icon, Spinner } from './WorkspaceUi'
 import { deliveryPost, featureDeliveryRequest } from './featureDeliveryApi'
 
 type BranchStatus = { state: string; message: string; url?: string; revision?: string; featureId?: string;
@@ -32,9 +32,12 @@ export function FeatureBranchPreview({ projectId, featureId, number, branch, hea
     <h3>Branch preview <code>{head.slice(0, 12)}</code></h3>
     {branch ? <p className="secondary">Branch: <code>{branch}</code></p> : null}
     {number === undefined ? <p className="secondary">Review the tested local commit here before publishing. No pull request is required.</p> : null}
-    <p role="status">{data?.state === 'Ready' && !ready ? 'A different commit is running. Start a preview for this tested commit.'
-      : data?.message ?? (status.isError ? 'Branch preview status unavailable.' : 'Checking the branch preview…')}
-      {ready ? <> <Badge tone={data.refreshFailed ? 'warning' : 'good'}>Tested commit running</Badge></> : null}</p>
+    {active || status.isPending ? <BusyStatus>{change.isPending
+      ? change.variables === 'start' ? 'Requesting the tested branch preview in Podman…' : 'Stopping the branch preview…'
+      : data?.message ?? 'Checking the branch preview…'}</BusyStatus>
+      : <p role="status">{data?.state === 'Ready' && !ready ? 'A different commit is running. Start a preview for this tested commit.'
+        : data?.message ?? (status.isError ? 'Branch preview status unavailable.' : '')}
+        {ready ? <> <Badge tone={data.refreshFailed ? 'warning' : 'good'}>Tested commit running</Badge></> : null}</p>}
     <div className="button-row">
       {canStart && data?.canStart && !ready ? <button type="button" className="button button-secondary" disabled={active}
         onClick={() => change.mutate('start')}><Icon name="play" /> Run branch preview</button> : null}
@@ -42,7 +45,7 @@ export function FeatureBranchPreview({ projectId, featureId, number, branch, hea
       {data?.canStop ? <button type="button" className="button button-secondary" disabled={active}
         onClick={() => change.mutate('stop')}>Stop branch preview</button> : null}
       {status.isError || data?.state === 'Unavailable' && !data.canStart ? <button type="button" className="button button-secondary"
-        disabled={status.isFetching} onClick={() => void status.refetch()}>Check preview status</button> : null}
+        disabled={status.isFetching} onClick={() => void status.refetch()}>{status.isFetching ? <><Spinner small /> Checking preview…</> : 'Check preview status'}</button> : null}
     </div>
     {change.error ? <p className="notice error" role="alert">{change.error.message}</p> : null}
   </section>

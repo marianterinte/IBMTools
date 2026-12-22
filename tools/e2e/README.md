@@ -17,7 +17,7 @@ Testul [business-rules](business-rules.test.mjs) parcurge în Chrome previzualiz
 
 `npm ci` and `npm run test:core-features` in this directory run the Chrome suite for **Design feature** and **New feature**.
 
-For desktop interaction regressions, build `web/dist` (`npm run build` in `web`), then run `npm run test:desktop` in this directory. This suite serves the compiled frontend and simulated API responses inside Chrome through Playwright. It needs Chrome and installed npm dependencies; it does not need a running Prism server, accounts, PostgreSQL or remote providers.
+For desktop interaction regressions, build `web/dist` (`npm run build` in `web`), then run `npm run test:desktop` in this directory. This suite serves the compiled frontend and simulated API responses inside Chrome through Playwright. It needs Chrome and installed npm dependencies; it does not need a running Prism server, accounts, PostgreSQL or remote providers. Delayed responses verify pending states in New project and New feature, the spinner while Podman starts (including reduced motion), and independent green BA/FE results only after the corresponding check passes.
 
 `npm run test:team-v3` uses the same disposable instance and `PRISM_CORE_*` variables. It covers Project Brain, a proposal saved as Developer, independent review and the two reporting roles. It creates fixture records and a reviewer account, and makes no provider writes. The authentication suite (`npm test`) also accepts `PRISM_E2E_DISPOSABLE=1` to target port `5082` instead of `5081`; provide that instance's `PRISM_E2E_*` values.
 

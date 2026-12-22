@@ -12,8 +12,8 @@ export function DeliveryFailure({ run, hasPull, canFix, pending, error, onRetry 
   const legacyInvalidEdit = run.message.includes('(InvalidDraft)')
   return <section className="notice error form-divider" aria-label="Implementation failure">
     <h3>{failure.label ? `Stopped at: ${failure.label}` : 'Implementation stopped'}</h3>
-    <p>{failure.label === 'Frontend tests' && run.message === 'The React build or frontend tests failed.'
-      ? 'The API checks and React build passed. A frontend test failed.' : run.message}</p>
+    <p>{failure.label === 'FE (Frontend) tests' && run.message === 'The React build or frontend tests failed.'
+      ? 'BA checks and the React build passed. An FE test failed.' : run.message}</p>
     {failure.test ? <p><strong>Failed test:</strong> {failure.test}</p> : null}
     {failure.location ? <p><code>{failure.location}</code></p> : null}
     {failure.excerpt ? <pre className="delivery-diff" tabIndex={0}>{failure.excerpt}</pre> : null}

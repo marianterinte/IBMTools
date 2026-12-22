@@ -27,11 +27,11 @@ async function previewRequest(path: string, options?: RequestInit): Promise<Prev
 }
 
 /** Watches active preview work and verifies the URL before allowing navigation. */
-export function useAppPreview(projectId: string) {
+export function useAppPreview(projectId: string, enabled = true) {
   const cache = useQueryClient()
   const path = `/api/v1/projects/${projectId}/app-preview`
   const key = appPreviewKey(projectId)
-  const status = useQuery({ queryKey: key, queryFn: ({ signal }) => previewRequest(path, { signal }),
+  const status = useQuery({ queryKey: key, enabled, queryFn: ({ signal }) => previewRequest(path, { signal }),
     retry: false, refetchInterval: query => previewInProgress(query.state.data?.state) ? 1200 : 15000 })
   const change = useMutation({
     mutationFn: (action: 'podman/start' | 'start' | 'stop' | 'restart' | 'initialize') => previewRequest(`${path}/${action}`, { method: 'POST' }),
