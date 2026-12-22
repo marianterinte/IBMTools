@@ -12,6 +12,7 @@ import { ProjectChat, ProjectChatLauncher } from './ProjectChat'
 import { SyncHistory } from './SyncHistory'
 import { FeatureWorkspace } from './FeatureWorkspace'
 import { McpProfilesPanel } from './McpSettings'
+import { McpSetupDemo } from './McpSetupDemo'
 import { Badge, ContextCard, EmptyState, Icon, PageIntro, WorkspaceColumns, WorkspaceFrame, type ProjectOption, type WorkspaceHealth } from './WorkspaceUi'
 import { projectReturn, projectsKey, rememberedProject, rememberProject } from './workspaceContext'
 import { useWorkspaceSession } from './workspaceSessionContext'
@@ -91,20 +92,24 @@ function ConnectivityPage({ project, projects, projectsLoading, scoped = false }
   const location = useLocation()
   const params = new URLSearchParams(location.search)
   const ai = params.get('tab') === 'ai'
+  const demo = params.get('tab') === 'mcp-demo'
   const settingsPath = scoped && project ? `/projects/${project.id}/connections` : '/settings/mcp'
   const mcpQuery = scoped ? '?settings=1' : ''
+  const demoQuery = scoped ? '?settings=1&tab=mcp-demo' : '?tab=mcp-demo'
   const aiQuery = scoped ? '?settings=1&tab=ai' : '?tab=ai'
   const back = project ? projectReturn(project.id) : undefined
   return <>
-    <PageIntro eyebrow={ai ? 'Connectivity / Providers' : 'Workspace / Integrations'} title={ai ? 'AI settings' : 'Connectivity'} />
+    <PageIntro eyebrow={demo ? 'Connectivity / MCP' : ai ? 'Connectivity / Providers' : 'Workspace / Integrations'}
+      title={demo ? 'MCP setup demo' : ai ? 'AI settings' : 'Connectivity'} />
     <div className="connectivity-toolbar">
       <nav className="connectivity-tabs" aria-label="Connectivity tabs">
-        <Link to={settingsPath + mcpQuery} aria-current={ai ? undefined : 'page'}>MCP</Link>
+        <Link to={settingsPath + mcpQuery} aria-current={ai || demo ? undefined : 'page'}>MCP</Link>
+        <Link to={settingsPath + demoQuery} aria-current={demo ? 'page' : undefined}>MCP setup demo</Link>
         <Link to={settingsPath + aiQuery} aria-current={ai ? 'page' : undefined}>AI settings</Link>
       </nav>
       {back && back.split('?')[0] !== settingsPath ? <Link className="button button-secondary" to={back}><Icon name="back" /> Back to project</Link> : null}
     </div>
-    {ai ? <>
+    {demo ? <McpSetupDemo projectId={scoped ? project?.id : undefined} /> : ai ? <>
       <p className="connectivity-scope-note"><strong>This PC</strong> · AI settings apply across projects</p>
       <AiSettings />
     </> : <>

@@ -123,6 +123,53 @@ test('Projects aligns New project to the right and preserves its creation dialog
   })
 })
 
+test('MCP setup demo shows only example credentials and links to the right settings', async () => {
+  const unexpectedRequests = []
+  let onDemo = false
+  let authCase = true
+  await withPage(async page => {
+    await page.goto(`${origin}/settings/mcp`)
+    const tabs = page.getByRole('navigation', { name: 'Connectivity tabs' })
+    onDemo = true
+    await tabs.getByRole('link', { name: 'MCP setup demo' }).click()
+    assert.equal(await tabs.getByRole('link', { name: 'MCP setup demo' }).getAttribute('aria-current'), 'page')
+    const demo = page.getByRole('region', { name: 'How an MCP connection is set up' })
+    const figma = demo.getByRole('article', { name: 'Figma Remote MCP' })
+    const grafana = demo.getByRole('article', { name: 'Grafana MCP' })
+    const github = demo.getByRole('article', { name: 'GitHub Projects MCP' })
+    await figma.getByText('Connected to MCP', { exact: true }).waitFor()
+    await grafana.getByText('Token required', { exact: true }).waitFor()
+    await github.getByText('Not connected', { exact: true }).waitFor()
+    await figma.getByText('https://mcp.figma.com/mcp', { exact: true }).waitFor()
+    await grafana.getByText('X-Grafana-Service-Account-Token', { exact: true }).waitFor()
+    await github.getByText('projects_get', { exact: true }).waitFor()
+    const masked = await demo.locator('.mcp-demo-mask').allTextContents()
+    assert.equal(masked.length, 5)
+    assert.ok(masked.every(value => /^(Bearer )?•{12}$/.test(value)))
+    assert.doesNotMatch(await demo.innerHTML(), /hidden-fixture-value|type="password"/)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+    assert.deepEqual(unexpectedRequests, [])
+    onDemo = false
+    await figma.getByRole('link', { name: 'Open Figma Remote MCP settings' }).click()
+    await page.waitForURL('**/settings/mcp?provider=figma-mcp')
+    await page.getByLabel('Connection method').waitFor()
+    assert.equal(await page.getByLabel('Connection method').inputValue(), 'mcp')
+    authCase = false
+    await page.reload()
+    await page.getByText('Ask a manager to configure connections.', { exact: true }).waitFor()
+    await page.goto(`${origin}/settings/mcp?tab=mcp-demo`)
+    await page.getByText('Ask a manager to configure connections.', { exact: true }).waitFor()
+    assert.equal(await demo.count(), 0)
+  }, async (path, request) => {
+    if (onDemo && request.method() !== 'GET') unexpectedRequests.push(path)
+    if (path === '/api/v1/auth/session' && !authCase) return { json: { ...account, canManageWorkstation: false } }
+    if (path === '/api/v1/mcp/profiles') return { json: [{ provider: 'Figma', enabled: true, status: 'Connected', endpoint: 'https://mcp.figma.com/mcp',
+      authorizationConfigured: true, scope: 'global', clientSecret: 'hidden-fixture-value' }] }
+    if (path === '/api/v1/mcp/github/status') return { json: { configured: true, connected: false } }
+    if (path === '/api/v1/mcp/grafana/status') return { json: { configured: false, state: 'NotConnected' } }
+  }, { width: 390, height: 768 })
+})
+
 test('New project shows connection, creation and starter progress without claiming preview readiness', async () => {
   const connection = gate()
   const create = gate()

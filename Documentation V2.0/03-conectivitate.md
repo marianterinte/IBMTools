@@ -2,6 +2,8 @@
 
 În **Connectivity → MCP**, **Global** arată conturile comune și profilurile implicite. **This project** arată linkurile proiectului și permite override doar pentru profilurile Figma Remote MCP și Azure DevOps. **Use global profile** elimină override-ul fără să modifice profilul global sau linkurile. Pentru GitHub Projects, Penpot și Figma REST, deconectarea ori eliminarea credențialului local afectează toate proiectele care îl folosesc. Linkurile rămân salvate.
 
+Pentru prezentare, deschide [Connectivity → MCP setup demo](https://localhost:5081/settings/mcp?tab=mcp-demo). Tabul compară Figma Remote MCP, Grafana MCP și GitHub Projects MCP: endpoint, transport, autentificare, sursă și tool de exemplu. Măștile sunt valori fixe, nu tokenuri reale estompate. Badge-urile citesc doar starea pe care Prism o cunoaște deja; deschiderea tabului nu verifică furnizorii și nu schimbă setările. Linkul de pe fiecare card deschide configurarea reală.
+
 | Integrare | Operație expusă în Prism | Ce nu confirmă |
 |---|---|---|
 | **GitHub Projects v2** | OAuth comun pe PC; boardurile personale sau de organizație se salvează pe proiect și se citesc prin GitHub Projects MCP. Actualizările din fluxurile aprobate cer grant de scriere separat. | Conectarea nu confirmă accesul la fiecare board. OAuth-ul pentru board nu este autentificarea Git/issue/PR a repo-ului. Nu există sincronizare generală în ambele sensuri. |

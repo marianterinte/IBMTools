@@ -1,0 +1,16 @@
+/* Spec: 03_UI_UX_SPEC. Compare the educational examples without hiding real data behind CSS. */
+.mcp-setup-demo { display: grid; gap: 16px; }
+.mcp-demo-scope { margin-bottom: 12px; }
+.mcp-demo-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; }
+.mcp-demo-steps li { border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; }
+.mcp-demo-steps span { display: block; margin-top: 3px; color: var(--muted); font-size: .84rem; }
+.mcp-demo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; }
+.mcp-demo-card { display: flex; flex-direction: column; gap: 12px; }
+.mcp-demo-card-heading { display: flex; align-items: center; gap: 10px; }
+.mcp-demo-card-heading h3 { margin: 0; }
+.mcp-demo-fields > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.mcp-demo-fields dt, .mcp-demo-fields dd { overflow-wrap: anywhere; }
+.mcp-demo-fields dd { text-align: start; }
+.mcp-demo-mask { display: inline-block; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); background: var(--surface-low); }
+.mcp-demo-note { margin: 0; }
+.mcp-demo-card-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; }
