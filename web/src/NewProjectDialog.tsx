@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { deliveryPost, featureDeliveryRequest } from './featureDeliveryApi'
 import { useGitHubStatus } from './githubProjectsApi'
 import type { DeliveryProject } from './ProjectDelivery'
+import { completeDeliverySetup } from './projectDeliverySetupApi'
 import { ProjectIntegrationCard } from './ProjectIntegrationCard'
 import { ProjectSetupLinks } from './ProjectSetupLinks'
 import { TechnologyStackFields } from './TechnologyStackFields'
@@ -80,11 +81,13 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
   const external = draft.github || draft.penpot || draft.grafana
   const supportsStarter = draft.backend === '.NET' && draft.frontend === 'React'
   const initializeStarter = supportsStarter && draft.initializeStarter
+  const fullSetup = initializeStarter && draft.github
   const slug = draft.slug.trim().toLowerCase()
   const validIdentity = Boolean(draft.name.trim()) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)
   const blockers = [draft.github && (!owner || github.isFetching) ? 'GitHub authorization' : null,
     draft.penpot && (!team || penpot.isFetching) ? 'Penpot team' : null,
     draft.grafana && (!organization || grafana.isFetching) ? 'Grafana folder permission' : null].filter(Boolean)
+  const finish = useMutation({ mutationFn: completeDeliverySetup })
   const create = useMutation({ mutationFn: () => featureDeliveryRequest<DeliveryProject>('/api/v1/projects', deliveryPost({
     name: draft.name, slug, backendStack: draft.backend || null, frontendStack: draft.frontend || null,
     initializeStarter, operation: external || initializeStarter ? draft.operation : undefined,
@@ -95,6 +98,7 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
     setResult(project)
     setStep(2)
     onCreated(project)
+    if (fullSetup && project.deliverySetup && project.deliverySetup.status !== 'CodePublished') finish.mutate(project)
   } })
   const authorize = useMutation({ mutationFn: async () => {
     const response = await featureDeliveryRequest<{ authorizationUrl: string }>('/api/v1/mcp/github/connect', deliveryPost({ createRepository: true }))
@@ -203,6 +207,7 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
       <div className="project-setup-note">
         <p className="secondary" role="status">{create.isPending ? external ? 'Prism is creating the project and checking the requested integrations. Confirmed results will appear separately.' : 'Prism is saving the local project.'
           : !validIdentity ? 'Complete the project name and slug in Project details.' : blockers.length ? `Still required: ${blockers.join(', ')}.`
+          : fullSetup ? `Complete .NET + React setup: create the selected resources, test and publish the initial app to ${owner}/${slug} on main, prepare the local runner, and start App preview. Setup does not publish a feature or PR.`
           : external ? `The selected resources${initializeStarter ? ' and local starter' : ''} will be created when you confirm.`
             : initializeStarter ? 'Create a local Prism workspace with a .NET + React starter.' : 'Continue with a local Prism workspace.'}</p>
         {external ? <button className="button button-secondary" type="button" disabled={github.isFetching || penpot.isFetching || grafana.isFetching}
@@ -223,7 +228,15 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
           <div><dt>Frontend</dt><dd>{result.frontendStack || 'Not configured'}</dd></div>
           <div><dt>Delivery repository</dt><dd>{result.gitHubRepository ? <code>{result.gitHubRepository}</code> : 'Not configured'}</dd></div>
         </dl>
-        {result.starterTemplate ? <p className="notice">Your .NET + React starter is initialized. Open <strong>App preview</strong> to run it or download the source.</p> : null}
+        {fullSetup ? <div className="notice">
+          <p role="status">{finish.isPending ? 'Preparing the runner and testing the starter before publishing its initial code…'
+            : finish.data?.message ?? (result.deliverySetup?.status === 'CodePublished' ? 'The initial code is confirmed.'
+              : 'Delivery setup is incomplete. Your project and confirmed integrations are saved.')}</p>
+          {finish.error ? <p role="alert">{finish.error.message}</p> : null}
+          {finish.data?.status === 'CodePublished' || result.deliverySetup?.status === 'CodePublished'
+            ? <Link className="text-link" to={`/projects/${result.id}/features/new`}>New feature</Link>
+            : !finish.isPending ? <Link className="text-link" to={`/projects/${result.id}/details`}>Open delivery setup</Link> : null}
+        </div> : result.starterTemplate ? <p className="notice">Your .NET + React starter is initialized. Open <strong>App preview</strong> to run it or download the source.</p> : null}
       </section>
       <ProjectSetupLinks project={result} canRecheck inline onUpdated={setResult} />
     </div> : null}

@@ -53,7 +53,8 @@ internal static partial class ProjectChatEndpoints
     {
         var view = await ReadSavedDelivery(projectId, featureId, db, runner, ct);
         if (view?.Publication?.IssueUrl is not { } url) return Results.NotFound();
-        return Results.Ok(await runner.ReadDeliveredIssue(projectId, view.Repository, url, ct));
+        var managed = await CurrentManagedDelivery(projectId, view.Repository, db, ct);
+        return Results.Ok(await runner.ReadDeliveredIssue(projectId, view.Repository, url, ct, managed));
     });
 
     /// <summary>Refreshes the confirmed PR identity without confusing current provider state with the tested commit.</summary>
@@ -62,17 +63,20 @@ internal static partial class ProjectChatEndpoints
     {
         var view = await ReadSavedDelivery(projectId, featureId, db, runner, ct);
         if (view?.Publication?.PullRequest is not { } pull || view.Evidence?.Run.Branch is not { } branch) return Results.NotFound();
-        return Results.Ok(await runner.ReadDeliveredPull(projectId, view.Repository, branch, pull.Number, ct, verifyMain: true));
+        var managed = await CurrentManagedDelivery(projectId, view.Repository, db, ct);
+        return Results.Ok(await runner.ReadDeliveredPull(projectId, view.Repository, branch, pull.Number, ct, verifyMain: true, managed: managed));
     });
 
     /// <summary>Shows repository PRs even if a local feature was deleted, and links matching deliveries without recreating them.</summary>
     private static Task<IResult> ReadOpenWizardPulls(Guid projectId, DevPrismDbContext db, IConfiguration configuration,
         DotNetReactBootstrap runner, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
     {
-        var saved = await db.Projects.AsNoTracking().Where(row => row.Id == projectId).Select(row => row.GitHubRepository).SingleAsync(ct);
-        if (GitHubRepoRef.Parse(saved) is not { } repo || !runner.IsFeatureConfigured(projectId, repo))
+        var project = await db.Projects.AsNoTracking().SingleAsync(row => row.Id == projectId, ct);
+        var managed = ProjectEndpoints.ManagedSource(project) is null ? null : project;
+        if (GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo
+            || !(managed is null ? runner.IsFeatureConfigured(projectId, repo) : runner.CanRunManaged(project)))
             return Results.Ok(new DotNetReactBootstrap.OpenPulls("RepositoryNotConfigured"));
-        var result = await runner.ReadOpenPulls(projectId, repo, ct);
+        var result = await runner.ReadOpenPulls(projectId, repo, ct, managed);
         if (result.Items is not { Length: > 0 } pulls) return Results.Ok(result);
         var urls = pulls.Select(pull => pull.Url).ToArray();
         var links = await db.Database.SqlQuery<ReviewQueueLink>($"""
@@ -86,6 +90,19 @@ internal static partial class ProjectChatEndpoints
         return Results.Ok(result with { Items = pulls.Select(pull => unique.TryGetValue(pull.Url, out var feature)
             ? pull with { FeatureId = feature } : pull).ToArray() });
     });
+
+    private static async Task<ProjectRecord?> CurrentManagedDelivery(Guid projectId, string repo, DevPrismDbContext db, CancellationToken ct)
+    {
+        var project = await db.Projects.AsNoTracking().SingleOrDefaultAsync(row => row.Id == projectId, ct);
+        return project is not null && ProjectEndpoints.ManagedSource(project)?.Repository == repo ? project : null;
+    }
+
+    private static async Task<ProjectRecord?> ReadManagedDeliveryProject(Guid projectId, WizardSnapshot target, DevPrismDbContext db, CancellationToken ct)
+    {
+        if (target.ManagedWorkspace is not Guid expected) return null;
+        var project = await CurrentManagedDelivery(projectId, target.Repo, db, ct);
+        return project is not null && ProjectEndpoints.ManagedSource(project)?.Workspace == expected ? project : null;
+    }
 
     private sealed record ReviewQueueLink(Guid FeatureId, string Url);
 

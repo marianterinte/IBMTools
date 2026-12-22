@@ -5,6 +5,7 @@ param([switch]$Restart, [switch]$PrismOnly, [switch]$NoBrowser)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'starter-paths.ps1')
 $local = Join-Path $root '.local'
 $legacyLauncher = Join-Path $local 'start-bootstrap-preview.ps1'
 $profilePath = Join-Path $local 'starter.settings.json'
@@ -146,6 +147,7 @@ function Start-Prism {
     if (!$useLegacy -and !$environment['ConnectionStrings__DevPrism'] -and !$env:ConnectionStrings__DevPrism -and !$profile.ConnectionStrings.DevPrism) {
         throw 'No PostgreSQL connection is configured. See the demo runbook for .local/starter.credentials.ps1 or ConnectionStrings__DevPrism.'
     }
+    Set-StarterProcessPaths $root $profile $environment
 
     $sdk = (Get-Content -LiteralPath (Join-Path $root 'global.json') -Raw | ConvertFrom-Json).sdk.version
     $dotnet = Find-Executable "dotnet-$sdk/dotnet.exe" 'dotnet.exe'
@@ -203,7 +205,8 @@ function Start-Prism {
 }
 
 function Start-Dependencies {
-    $podman = (Get-Command podman.exe -CommandType Application | Select-Object -First 1).Source
+    $podman = Find-StarterTool $root 'podman.exe' ($env:AppPreview__PodmanPath ?? $profile.AppPreview.PodmanPath)
+    if (!$podman) { throw 'Podman was not found. Install Podman or restore the workstation profile.' }
     $state = & $podman machine inspect --format '{{.State}}' podman-machine-default
     if ($LASTEXITCODE -ne 0) { throw 'Set up the podman-machine-default machine first.' }
     if ($state -eq 'stopped') { Invoke-Step 'Starting Podman' { & $podman machine start podman-machine-default } }
@@ -256,7 +259,8 @@ $locked = $false
 try {
     try { $locked = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $locked = $true }
     if (!$locked) { throw 'Another Prism starter is already running.' }
-    Set-Location $root
+    Set-Location -LiteralPath $root
+    Write-Host "Prism checkout: $root"
     # Preserve certificate verification for npm, including on workstations with private roots.
     if ($env:NODE_TLS_REJECT_UNAUTHORIZED -eq '0') { Remove-Item Env:NODE_TLS_REJECT_UNAUTHORIZED }
     $env:NODE_USE_SYSTEM_CA = '1'

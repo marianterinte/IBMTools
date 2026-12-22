@@ -5,7 +5,7 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { Icon } from './WorkspaceUi'
 import { ThemeToggle } from './ThemeToggle'
 import { ToggleSwitch } from './ToggleSwitch'
-import { deliveryCheckProfiles, deliveryPost, featureDeliveryRequest, useFeatureWizard, type FeatureProposal } from './featureDeliveryApi'
+import { deliveryCheckProfiles, deliveryPost, FeatureRequestError, featureDeliveryRequest, useFeatureWizard, type FeatureProposal } from './featureDeliveryApi'
 import { ProjectBrain } from './ProjectBrain'
 import { FeatureActivity } from './FeatureActivity'
 import { FeatureCreateDialog } from './FeatureCreateDialog'
@@ -185,7 +185,10 @@ export function FeatureWizard({ projectId, projectName, canManage = true }: { pr
             {provision === 'DeliverySettings' ? <Link className="button button-primary" to={`/projects/${projectId}/delivery`}>Delivery settings</Link> : null}
             {provision === 'TrackerSettings' ? <Link className="button button-primary" to={`${home}?view=tracker`}>Tracker settings</Link> : null}
              {provision === 'AiSettings' ? <Link className="button button-primary" to={`/projects/${projectId}/connections?settings=1&tab=ai`}>AI settings</Link> : null}
-             {provision === 'RunnerProfile' ? <Link className="button button-primary" to={briefId ? `${home}/${briefId}?tab=team-review` : `${home}?view=prism`}>{briefId ? 'Open Team review' : 'Open Prism features'}</Link> : null}
+             {provision === 'DeliverySetup' ? <Link className="button button-primary" to={`/projects/${projectId}/details`}>Open delivery setup</Link> : null}
+             {provision === 'RepositoryAuthorization' ? <button className="button button-primary" type="button" disabled={authorize.isPending}
+               onClick={() => authorize.mutate()}>Authorize GitHub repository access</button> : null}
+             {provision === 'RunnerProfile' || provision === 'DeliverySetup' ? <Link className={`button ${provision === 'RunnerProfile' ? 'button-primary' : 'button-secondary'}`} to={briefId ? `${home}/${briefId}?tab=team-review` : `${home}?view=prism`}>{briefId ? 'Open Team review' : 'Open Prism features'}</Link> : null}
             <button type="button" className="button button-secondary" disabled={available.isFetching} onClick={() => void available.refetch()}>Check again</button>
           </div>
         </section>
@@ -254,6 +257,10 @@ export function FeatureWizard({ projectId, projectName, canManage = true }: { pr
                 </div></> : null}
              </>}
              {draft.error || execute.error ? <p className="notice error" role="alert">{(execute.error ?? draft.error)?.message}</p> : null}
+             {[draft.error, execute.error].some(error => error instanceof FeatureRequestError && error.code === 'RepositoryAuthorization') ?
+               <button type="button" className="button button-secondary" disabled={authorize.isPending}
+                 onClick={() => authorize.mutate()}>Authorize GitHub repository access</button> : null}
+             {authorize.error && setup.data?.repositoryStatus !== 'RepositoryAuthorization' ? <p role="alert">{authorize.error.message}</p> : null}
              <ProjectBrain projectId={projectId} exclude={briefId ?? undefined} text={reviewing ? [reviewing.proposal.title, reviewing.proposal.description, ...reviewing.proposal.acceptanceCriteria].join('\n') : [request, answer].join('\n')} />
           </section>
            {canManage ? <aside className="wizard-context" aria-label="Delivery context">

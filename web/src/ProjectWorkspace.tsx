@@ -139,7 +139,7 @@ function ProjectPicker({ projects, activeId, canCreate }: { projects: { data?: P
   return (
     <>
       <PageIntro eyebrow="Workspace / Projects" title="Project" accent="workspace"
-        action={canCreate && projects.isSuccess ? <button type="button" className="button button-primary" aria-haspopup="dialog" onClick={(event) => {
+        action={canCreate && projects.isSuccess ? <button type="button" className="button button-primary new-project-action" aria-haspopup="dialog" onClick={(event) => {
           event.currentTarget.focus()
           setCreating(true)
         }}><Icon name="plus" /> New project</button> : undefined} />

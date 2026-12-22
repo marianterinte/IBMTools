@@ -1,6 +1,8 @@
 // Spec: 03_UI_UX_SPEC and feature-delivery-poc/02. Feature-scoped delivery evidence and publication.
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
+import { useMutation } from '@tanstack/react-query'
+import { authorizeDeliveryRepository } from './projectDeliverySetupApi'
 import { Badge, Icon } from './WorkspaceUi'
 import { FeatureCodeReview, type TestedChange } from './FeatureCodeReview'
 import { FeatureActivity } from './FeatureActivity'
@@ -8,7 +10,7 @@ import { FeatureBranchPreview } from './FeatureBranchPreview'
 import { MergedFeaturePreview } from './AppPreview'
 import { useTrackerSettings } from './projectTrackerApi'
 import { useWorkspaceSession } from './workspaceSessionContext'
-import { deliveryCheckProfiles, implementationStages, publicationStages, useLivePull, type Delivery } from './featureDeliveryApi'
+import { deliveryCheckProfiles, FeatureRequestError, implementationStages, publicationStages, useLivePull, type Delivery } from './featureDeliveryApi'
 import { DeliveryArtifacts } from './DeliveryArtifacts'
 import { DeliveryBoardReview, type BoardReviewTarget } from './DeliveryBoardReview'
 import { DeliveryCriteriaCoverage } from './DeliveryCriteriaCoverage'
@@ -19,6 +21,8 @@ import { useFeatureDeliveryActions } from './useFeatureDeliveryActions'
 /** Keeps the reviewed diff and exact publication target together on the feature. */
 export function FeatureDeliveryView({ projectId, featureId, delivery, canManage }: { projectId: string; featureId: string; delivery: Delivery; canManage: boolean }) {
   const account = useWorkspaceSession()
+  const [params] = useSearchParams()
+  const authorize = useMutation({ mutationFn: () => authorizeDeliveryRepository(projectId, featureId) })
   const [confirmBoard, setConfirmBoard] = useState<BoardReviewTarget>()
   const [codeReview, setCodeReview] = useState<TestedChange & { mode: 'publish' | 'inspect' }>()
   const [integration, setIntegration] = useState<ReturnType<typeof mergeTarget>>(null)
@@ -99,6 +103,10 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
   const previewLocal = canPublish && checksPassed && Boolean(evidence?.run.branch)
   const previewPull = Boolean(pull && !pull.merged && checksPassed && ['Published', 'PublishPartial'].includes(delivery.state)
     && pull.head === tested?.head && remotePull?.state === 'open' && remotePull.head === tested?.head)
+  const needsAuthorization = [resume.error, publish.error, merge.error, reconcile.error].some(error =>
+    error instanceof FeatureRequestError && error.code === 'RepositoryAuthorization')
+    || publication?.status === 'RepositoryAuthorization' || pullRead.data?.status === 'SignInRequired'
+  const authResult = params.get('repositoryAuth')
   const deliveryStatus = merged ? 'Merged into main' : remotePull?.state === 'closed' ? 'PR closed without merge'
     : remotePull?.draft ? 'Draft PR' : pull && !remotePull ? 'PR status not verified'
     : remotePull?.state === 'open' ? 'PR open' : deliveryStatusLabels[delivery.state] ?? delivery.state
@@ -107,7 +115,17 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
   return <section className="panel" aria-label="Feature delivery">
     <div className="panel-heading"><div><h2>Delivery</h2><p>{delivery.repository} · main @ <code>{delivery.base.slice(0, 12)}</code></p></div>
       <span role="status"><Badge tone={deliveryTone}>{deliveryStatus}</Badge></span></div>
-    {merged ? <MergedFeaturePreview projectId={projectId} canManage={canManage} /> : null}
+    {delivery.managed && authResult ? <p role="status">{authResult === 'connected'
+      ? 'GitHub was authorized. Review the current delivery before retrying any write.' : 'GitHub authorization was not confirmed.'}</p> : null}
+    {delivery.managed && canManage && account?.account.canManageWorkstation && needsAuthorization ? <div className="button-row">
+      <button type="button" className="button button-secondary" disabled={authorize.isPending || active}
+        onClick={() => authorize.mutate()}>Authorize GitHub repository access</button>
+      {authorize.error ? <p role="alert">{authorize.error.message}</p> : null}
+    </div> : null}
+    {merged && delivery.managed ? <div className="delivery-next"><div><h3>View the merged changes</h3>
+      <p>Open App preview and restart from main to load the verified merged code.</p></div>
+      <Link className="button button-secondary" to={`/projects/${projectId}/preview`}>App preview</Link>
+    </div> : merged ? <MergedFeaturePreview projectId={projectId} canManage={canManage} /> : null}
     {implementing ? <FeatureActivity title={deliveryStatusLabels[delivery.state]} detail="Prism records each stage as it starts. You can leave this page and come back."
       steps={implementationSteps} current={implementationStep[delivery.state] ?? 0} /> : null}
     {publishing || publish.isPending ? <FeatureActivity title={publishTitle} detail={publishDetail} steps={pendingSteps} current={pendingStep} /> : null}
@@ -115,7 +133,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
       pending={resume.isPending} error={canFix ? resume.error : null} onRetry={() => resume.mutate(delivery.base)} />
       : evidence && !implementing ? <p>{evidence.run.message}</p> : null}
     {publication ? <p className={['PublishPartial', 'PublishUnknown'].includes(delivery.state) ? 'notice' : undefined}>{publication.message}</p> : null}
-    {canManage && account?.account.canManageWorkstation && tested && !integration && (previewLocal || pull) ? <FeatureBranchPreview projectId={projectId}
+    {!delivery.managed && canManage && account?.account.canManageWorkstation && tested && !integration && (previewLocal || pull) ? <FeatureBranchPreview projectId={projectId}
       featureId={featureId} number={pull?.number} branch={evidence?.run.branch} head={tested.head} canStart={!active && (previewLocal || previewPull)} /> : null}
      {canManage && ['PublishUnknown', 'PublishPartial'].includes(delivery.state) && !active ? <div className="delivery-next">
        <div><h3>Verify the publication outcome</h3><p>Some changes may already exist in GitHub. Check the original branch, issue and pull request before repeating a write.</p></div>
@@ -124,7 +142,8 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
          <button type="button" className="button button-secondary" onClick={() => { publish.reset(); setCodeReview({ ...tested, mode: 'publish' }) }}>Review and retry publishing</button> : null}
      </div> : canManage && canPublish && tested ? <div className="delivery-next">
       <span className="icon-tile"><Icon name="code" /></span><div><span className="eyebrow">Next step</span><h3>Review the tested changes</h3>
-      <p>Try the local preview, then review the diff and checks before opening the pull request.</p></div>
+      <p>{delivery.managed ? 'Review the tested diff and checks before opening the pull request. App preview runs main, not this branch.'
+        : 'Try the local preview, then review the diff and checks before opening the pull request.'}</p></div>
       <button type="button" className="button button-primary" aria-haspopup="dialog" disabled={active || review.isPending || merge.isPending}
         onClick={() => { publish.reset(); setCodeReview({ ...tested, mode: 'publish' }) }}>
          Review changes and publish <Icon name="arrow" />
@@ -200,7 +219,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
          {evidence?.review?.head === integration.head ? <details><summary>Prism review notes</summary><p className="record-text">{evidence.review.notes}</p></details> : null}</>}>
       {integrationChanged ? <p className="notice error" role="alert">The delivery changed. Close this dialog and review the current pull request.</p> : null}
       {!integrationChanged && mergeBlocked ? <p className="notice" role="status">{mergeBlocked}</p> : null}
-       {!integrationChanged && canManage && account?.account.canManageWorkstation ? <FeatureBranchPreview projectId={projectId}
+       {!delivery.managed && !integrationChanged && canManage && account?.account.canManageWorkstation ? <FeatureBranchPreview projectId={projectId}
           featureId={featureId} number={integration.number} branch={evidence?.run.branch} head={integration.head} canStart={!active && !merge.isPending && previewPull} /> : null}
        {merge.error ? <p className="notice error" role="alert">{merge.error.message}</p> : null}
     </FeatureCodeReview> : null}

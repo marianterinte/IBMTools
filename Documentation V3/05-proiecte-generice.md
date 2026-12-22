@@ -8,9 +8,18 @@
 |---|---|
 | **Local, fără integrare** | Creează proiect, adaugă membri, salvează feature-uri, criterii, decizii și comentarii, caută suprapuneri local, păstrează review manual. Dacă dovada este declarată, apare ca atare. Modelele AI și conturile la furnizori nu sunt condiții de intrare. |
 | **Repo GitHub existent, stack la alegere** | Managerul selectează repo-ul și branch-ul țintă, Prism verifică accesul, developerii asociază PR-uri, iar Prism citește stări, revizii și checks. Protocolul Git/CI urmărește dovezile, fără reguli pentru limbaje sau directoare specifice. Boardul, designul și monitoringul sunt opționale. |
-| **Repo GitHub nou** | Din proiectul nou, leagă un repo aprobat, creat separat sau confirmat de wizardul V2. Un repo gol păstrează registrul funcțional; UI arată că lipsesc un commit de bază, un PR și/sau rezultate CI. Configurarea și citirea de PR sunt distincte de provisionarea repo-ului și a boardului. La o creare incertă în wizard, se verifică resursa inițială înainte de a repeta scrierea. |
+| **Repo GitHub nou** | Cu .NET, React, **Initialize starter app** și **Create private GitHub repo and board** selectate, confirmarea creează repo-ul privat și încearcă să publice starterul verificat, să pregătească runnerul local și să pornească preview-ul. Stările repo-ului, boardului și preview-ului sunt separate. |
 | **Altă găzduire Git** | În P0, linkuri de referință și review manual; verificarea automată a PR-urilor și checks cere un adaptor confirmat. UI arată această limită în setup. |
-| **Execuție locală și preview** | Starterul .NET + React și runnerul DishRating rămân opțiuni existente. Un proiect generic poate folosi preview-ul confirmat de CI sau linkul de lucru furnizat de echipă, etichetat după proveniență. Lipsa runnerului Prism nu blochează restul fluxului. |
+| **Execuție locală și preview** | Runnerul gestionat de Prism acceptă starterul .NET + React publicat pentru proiect. Runnerul DishRating rămâne separat. Un repo existent poate folosi preview-ul CI sau linkul de lucru al echipei. |
+
+## Setup complet și reluare din Prism
+
+1. În **Projects → New project**, alege .NET, React și **Initialize starter app**. La integrări, selectează repo-ul privat și boardul GitHub și autorizează contul din Prism. Penpot și Grafana rămân opționale. **Create project** confirmă destinația exactă pentru publicarea inițială.
+2. Prism adaugă codul numai într-un repo privat creat și verificat pentru acel proiect, cu un `main` care conține doar README. Păstrează README-ul și nu suprascrie cod existent. Starterul trece prin build și verificări de bază în Podman rootless, iar **App preview** afișează commitul rulat. Un preview în construcție nu este încă disponibil.
+3. Dacă proiectul există deja sau un pas nu a fost confirmat, folosește **Project details → Delivery setup → Resume setup**. Dacă accesul a expirat, autorizează din Prism și apasă din nou **Resume setup**. Reluarea verifică pasul înregistrat, fără să recreeze proiectul sau să înlocuiască briefurile. Din feature-ul existent, folosește **Implement feature**.
+4. Cu profilul IBM OpenCode configurat: **New feature → Review plan → Start implementation**. Runnerul poate schimba doar logica API și ecranul React din starter, fără dependențe noi. Build-urile și smoke check-urile nu atestă toate criteriile. Codul rămâne local până la aprobarea separată a publicării PR-ului; merge-ul și sincronizarea boardului se aprobă separat.
+
+Workspace-ul runnerului este pe stația care a efectuat setup-ul. Accesul GitHub pentru repo expiră și poate necesita reautorizare după repornirea Prism. **App preview** rulează `main` verificat, nu branch-ul de feature; după merge, folosește **Restart from main**. Dacă repo-ul are deja cod, folosește fluxul pentru repo-uri existente; acest setup nu migrează cod și nu modifică regulile de branch din GitHub.
 
 ## Reguli tehnice de reutilizare
 

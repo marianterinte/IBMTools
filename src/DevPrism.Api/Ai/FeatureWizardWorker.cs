@@ -2,6 +2,7 @@
 namespace DevPrism.Api.Ai;
 
 using System.Text.Json;
+using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -10,31 +11,40 @@ using static ProjectChatEndpoints;
 
 /// <summary>Runs one isolated job at a time, independently of the browser connection.</summary>
 internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfiguration config, TimeProvider clock,
-    DotNetReactBootstrap runner, RatingCodingPilot pilot, IbmProfiles profiles, OpenCodeModelProbe model,
+    DotNetReactBootstrap runner, RatingCodingPilot pilot, IbmProfiles profiles, OpenCodeModelProbe model, ManagedDeliveryWorkspace workspaces,
     ILogger<FeatureWizardWorker> logger) : BackgroundService
 {
     /// <summary>Recovers interrupted work before claiming new plans. Publishing is never resumed on startup.</summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (string.IsNullOrWhiteSpace(config.GetConnectionString("DevPrism"))
-            || !Guid.TryParse(config["Bootstrap:ProjectId"], out var projectId) || projectId == Guid.Empty
-            || config["Bootstrap:Repository"] is not { } repository || !runner.IsFeatureConfigured(projectId, repository)) return;
+        if (string.IsNullOrWhiteSpace(config.GetConnectionString("DevPrism"))) return;
+        Guid? legacy = Guid.TryParse(config["Bootstrap:ProjectId"], out var projectId) && projectId != Guid.Empty
+            && config["Bootstrap:Repository"] is { } repository && runner.IsFeatureConfigured(projectId, repository) ? projectId : null;
         var startedAt = clock.GetUtcNow();
-        var recovered = false;
+        var recovered = new HashSet<Guid>();
         using var tick = new PeriodicTimer(TimeSpan.FromSeconds(2));
         do
         {
             try
             {
-                if (!recovered)
+                var managed = workspaces.Projects();
+                await using var scope = scopes.CreateAsyncScope();
+                var db = scope.ServiceProvider.GetRequiredService<DevPrismDbContext>();
+                var candidates = managed.Length == 0 ? [] : await db.Projects.AsNoTracking()
+                    .Where(row => managed.Contains(row.Id)).ToArrayAsync(stoppingToken);
+                var allowed = candidates.Where(runner.CanRunManaged).Select(row => row.Id).ToList();
+                if (legacy is Guid demo && !allowed.Contains(demo)) allowed.Add(demo);
+                foreach (var id in allowed)
                 {
-                    recovered = await Recover(projectId, startedAt, stoppingToken);
+                    if (recovered.Contains(id) || await Recover(id, startedAt, stoppingToken))
+                    {
+                        recovered.Add(id);
+                        await RunNext(id, stoppingToken);
+                    }
                 }
-                if (recovered) await RunNext(projectId, stoppingToken);
             }
             catch (Exception error) when (error is NpgsqlException or TimeoutException or DbUpdateException)
             {
-                recovered = false;
                 logger.LogDebug("Feature worker is waiting for the delivery database.");
             }
         } while (await tick.WaitForNextTickAsync(stoppingToken));
@@ -106,6 +116,15 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
     private async Task<WizardEvidence> Implement(FeatureDeliveryPlanRecord job, DevPrismDbContext db, CancellationToken ct)
     {
         var target = ReadWizardSnapshot(job);
+        ProjectRecord? managed = null;
+        if (target.ManagedWorkspace is Guid workspace)
+        {
+            managed = await db.Projects.AsNoTracking().SingleOrDefaultAsync(row => row.Id == job.ProjectId, ct);
+            if (managed is null || ProjectEndpoints.ManagedSource(managed) is not { } source || source.Workspace != workspace
+                || source.Repository != target.Repo || !runner.CanRunManaged(managed) || target.ApprovedBy is not Guid actor
+                || !await db.ProjectMemberships.AnyAsync(row => row.ProjectId == job.ProjectId && row.UserId == actor && row.CanManageProject, ct))
+                return new(new("ContextChanged", "The project runner or approval changed. Review a fresh plan."));
+        }
         if (job.FeatureId is Guid id && !await FeatureWorkIsOpen(job.ProjectId, id, db, ct))
             return new(new("ContextChanged", "Restore or reopen this feature before continuing implementation."));
         if (!await WizardTargetCurrent(job.ProjectId, target, db, ct) || !await CodeRulesCurrent(job.ProjectId, target, db, ct)
@@ -113,7 +132,7 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
             return new(new("ContextChanged", "The project, design reference, decisions or model setup changed. Review a fresh plan."));
         var proposal = JsonSerializer.Deserialize<OpenCodeModelProbe.PlanningProposal>(job.ApprovedPlan!)!;
         var candidate = job.Candidate is null ? null : JsonSerializer.Deserialize<DotNetReactBootstrap.CandidateEdit>(job.Candidate);
-        if (candidate?.Matches(target.Base) != true) candidate = null;
+        if (candidate?.Matches(target.Base, managed is not null) != true) candidate = null;
         var priorRun = job.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(job.Evidence)?.Run;
         var failedCheck = candidate is not null && priorRun is { Status: "ChecksFailed" } ? priorRun : null;
         var approvedDecisions = target.Sources.Where(source => source.Kind == "approved-decision").ToArray();
@@ -133,9 +152,9 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
             approvedBranch: WizardBranch(job.Id, target), progress: (stage, token) => SaveWizardStage(db, job, stage, clock, token),
             failedCheck: failedCheck, checkProfile: target.CheckProfile, designContext: target.PenpotContext?.Layout,
             codeRules: target.CodeRules, decisions: decisions.Select(decision => $"{decision.Key} (revision {decision.Revision}): {decision.Statement}").ToArray(),
-            candidate: candidate, saveCandidate: SaveCandidate, usageFeatureId: job.FeatureId);
+            candidate: candidate, saveCandidate: SaveCandidate, usageFeatureId: job.FeatureId, managedProject: managed);
         if (result.Result is not { Status: "Passed", Commit: { } head }) return new(result.Result);
-        var diff = await runner.ReadFeatureDiff(job.ProjectId, target.Repo, target.Base, head, ct);
+        var diff = await runner.ReadFeatureDiff(job.ProjectId, target.Repo, target.Base, head, ct, managed);
         if (diff is null) return new(result.Result with { Status = "DiffUnavailable", Message = "The verified diff could not be loaded for approval." });
         job.Candidate = null;
         return new(result.Result, diff);

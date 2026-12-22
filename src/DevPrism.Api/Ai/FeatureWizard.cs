@@ -46,21 +46,28 @@ internal static partial class ProjectChatEndpoints
 
     /// <summary>Explains the saved prerequisites without contacting GitHub, IBM, or Figma.</summary>
     private static Task<IResult> WizardAvailability(Guid projectId, DevPrismDbContext db, IConfiguration configuration,
-        DotNetReactBootstrap runner, IbmProfiles profiles, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
+        DotNetReactBootstrap runner, IbmProfiles profiles, ManagedDeliveryWorkspace workspace, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
     {
         var project = await db.Projects.AsNoTracking().SingleAsync(row => row.Id == projectId, ct);
         var repo = GitHubRepoRef.Parse(project.GitHubRepository);
         var repoConfigured = project is { BackendStack: ".NET", FrontendStack: "React" } && repo is not null;
-        var runnerStatus = !repoConfigured || !runner.IsFeatureConfigured(projectId, repo!) ? "NotConfigured"
-            : await runner.IsFeatureRunnerReady(ct) ? "Ready" : "Unavailable";
+        var managed = ProjectEndpoints.ManagedSource(project);
+        var configured = repoConfigured && (managed is null ? runner.IsFeatureConfigured(projectId, repo!) : runner.CanRunManaged(project));
+        var runnerStatus = !configured ? "NotConfigured" : await runner.IsFeatureRunnerReady(ct, managed is not null) ? "Ready" : "Unavailable";
         var aiStatus = profiles.Find(IbmProfiles.CodingAgents)?.PrepareTest(out _) ?? TestState.KeyRequired;
         var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
         var boardConfigured = tracker is not null && TryWizardBoard(tracker, out _);
         var checks = new WizardPrerequisites(repoConfigured, aiStatus.ToString(), runnerStatus, boardConfigured);
         if (!repoConfigured) return Results.Ok(new WizardCapability(false, "DeliverySettings",
             "Save the .NET and React stack and the GitHub repository in Delivery settings.", runnerStatus, checks));
-        if (runnerStatus == "NotConfigured") return Results.Ok(new WizardCapability(false, "RunnerProfile",
-            "This project has no local coding runner. You can still work on the brief and attach an existing pull request in Team review.", runnerStatus, checks));
+        if (runnerStatus == "NotConfigured") return Results.Ok(new WizardCapability(false,
+            ProjectEndpoints.IsProvisionedRepository(project, repo!) ? "DeliverySetup" : "RunnerProfile",
+            managed is not null ? "This project's runner workspace is on the PC that finished setup."
+                : "This project has no local coding runner. Complete delivery setup for a Prism-created repository or use Team review.", runnerStatus, checks));
+        if (managed is not null && workspace.GrantFor(managed.Repository) is null)
+            return Results.Ok(new WizardCapability(false, "RepositoryAuthorization", RepositoryReadMessage("RepositoryAuthorization", true), runnerStatus, checks));
+        if (managed is not null && runnerStatus != "Ready")
+            return Results.Ok(new WizardCapability(false, "RunnerUnavailable", "Start rootless Podman and check the local runner images, then check again.", runnerStatus, checks));
         if (aiStatus != TestState.Ready) return Results.Ok(new WizardCapability(false, "AiSettings",
             "Select OpenCode and save its key and model in AI settings.", runnerStatus, checks));
         return Results.Ok(new WizardCapability(true, Runner: runnerStatus, Prerequisites: checks));
@@ -79,7 +86,13 @@ internal static partial class ProjectChatEndpoints
             var repository = new TeamGitHub.BranchObservation("RepositoryRequired", null, null);
             if (repo is not null)
             {
-                if (usesRunner)
+                if (ProjectEndpoints.ManagedSource(project) is not null)
+                {
+                    var main = await runner.ReadManagedMain(project, null, ct);
+                    repository = new(main.Status, "main", main.Commit);
+                    usesRunner = true;
+                }
+                else if (usesRunner)
                 {
                     var main = await reader.CheckMain(repo, ct);
                     repository = new(main.Status, "main", main.Commit);
@@ -133,7 +146,8 @@ internal static partial class ProjectChatEndpoints
         var project = await db.Projects.AsNoTracking().SingleAsync(row => row.Id == projectId, ct);
         if (project is not { BackendStack: ".NET", FrontendStack: "React" } || GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo)
             return Conflict("Configure a .NET + React delivery repository for this project.");
-        if (!runner.IsFeatureConfigured(projectId, repo)) return RunnerProfileRequired();
+        var managed = ProjectEndpoints.ManagedSource(project);
+        if (!(managed is null ? runner.IsFeatureConfigured(projectId, repo) : runner.CanRunManaged(project))) return RunnerProfileRequired();
         var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
         var boardUrl = tracker is not null && TryWizardBoard(tracker, out var board) ? board.Url : "";
         if (input.DesignId is { } designId && await LoadWizardFrame(projectId, designId, db, ct) is null)
@@ -159,19 +173,20 @@ internal static partial class ProjectChatEndpoints
                         ? Results.Ok(SavedWizardDraft(prior, saved)) : Conflict("This draft request ID has already been used. Start a fresh plan.");
                 }
             }
-            var source = await reader.ReadMain(repo, text, ct);
+            var source = managed is null ? await reader.ReadMain(repo, text, ct) : await runner.ReadManagedMain(project, null, ct);
             if (source is not { Status: "Ready", Commit: { } basis, Excerpts: { } excerpts })
                 return MainReadProblem(source.Status);
             var context = await ReadPlanningContext(projectId, db, null, text, ct);
             if (context.Limited) return Results.Problem(statusCode: 422,
                 title: "This request matches more local work items or decisions than Prism can safely include. Narrow it to one feature before reviewing the plan.");
             var request = string.IsNullOrWhiteSpace(answer) ? text : $"{text}\n\nUser's answer to the clarification: {answer}";
-            var facts = excerpts.Select(file => new PlanningFact("github-source-excerpt", file.Path, null, file.Text));
+            var facts = (managed is null ? excerpts : excerpts.Where(file => DotNetReactBootstrap.ManagedFeaturePaths.Contains(file.Path)).ToArray())
+                .Select(file => new PlanningFact("github-source-excerpt", file.Path, null, file.Text[..Math.Min(file.Text.Length, 1600)]));
             var codeRules = ProjectCode.Guidance(project);
             var id = input.RequestId ?? Guid.NewGuid();
             var response = await probe.DraftFeaturePlan(profile, credential.ModelId, request, [.. context.Facts, .. facts,
                 .. codeRules.Select(rule => new PlanningFact("project-coding-preference", "Code settings (within runner scope)", project.CodeRulesRevision, rule))], ct,
-                new(projectId, "Feature planning", Correlation: id));
+                new(projectId, "Feature planning", Correlation: id), managed: managed is not null);
             if (response is not { State: TestState.Succeeded, Answer: { } result }) return WizardPlanningProblem(response);
             if (result.Proposal is not { } proposal)
                 return Results.Ok(new WizardDraft(result.Kind == "question" && !string.IsNullOrWhiteSpace(answer) ? "answer" : result.Kind,
@@ -179,8 +194,9 @@ internal static partial class ProjectChatEndpoints
             var branch = DotNetReactBootstrap.WizardFeatureBranch(id, proposal.Title);
             var snapshot = new WizardSnapshot(text, repo, basis, boardUrl.Length > 0 ? tracker!.Version : Guid.Empty, boardUrl, project.Version, credential.ModelId,
                 context.Sources, github.Token?.CanWriteProjects == true, proposal, input.DesignId, Branch: branch,
-                Files: excerpts.Select(file => file.Path).ToArray(), Clarification: answer, CheckProfile: checkProfile,
-                CodeRulesRevision: project.CodeRulesRevision, CodeRules: codeRules);
+                Files: managed is null ? excerpts.Select(file => file.Path).ToArray() : DotNetReactBootstrap.ManagedFeaturePaths,
+                Clarification: answer, CheckProfile: checkProfile, CodeRulesRevision: project.CodeRulesRevision, CodeRules: codeRules,
+                ManagedWorkspace: managed?.Workspace);
             var row = new FeatureDeliveryPlanRecord { Id = id, ProjectId = projectId, Snapshot = JsonSerializer.Serialize(snapshot), State = "Draft", UpdatedAt = clock.GetUtcNow() };
             db.FeatureDeliveryPlans.Add(row);
             await db.SaveChangesAsync(ct);
@@ -236,6 +252,7 @@ internal static partial class ProjectChatEndpoints
         "BranchMissing" => "GitHub did not find the selected branch. Verify the branch name and push its first commit.",
         "EmptyRepository" => "The repository has no readable commit. Push its initial source files.",
         "NoReadableFiles" => "The branch exists, but no build source was found. A README-only repository is not a runnable application.",
+        "UnsupportedBase" => "Main no longer matches this project's supported .NET + React starter profile.",
         "GitRequired" => "Git is not available to the workstation runner.",
         "RateLimited" => "GitHub rate-limited this repository check. Try again later.",
         "Busy" or "TimedOut" => "The repository read did not finish. Try again shortly.",

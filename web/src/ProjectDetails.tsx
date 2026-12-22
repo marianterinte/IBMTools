@@ -2,6 +2,7 @@
 import { Link } from 'react-router'
 import { DeleteProject } from './DeleteProject'
 import type { DeliveryProject } from './ProjectDelivery'
+import { ProjectDeliverySetup } from './ProjectDeliverySetup'
 import { ProjectSetupLinks } from './ProjectSetupLinks'
 import { Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
 
@@ -24,6 +25,7 @@ export function ProjectDetails({ project, canManageWorkstation }: { project: Del
           {project.canManage ? <Link className="button button-secondary" to={`${base}/delivery`}>Delivery settings</Link> : null}
         </div>
       </section>
+      {project.deliverySetup ? <ProjectDeliverySetup project={project} canManage={project.canManage === true && canManageWorkstation} /> : null}
       <ProjectSetupLinks project={project} canRecheck={project.canManage === true && canManageWorkstation} />
       {project.canDelete ? <DeleteProject project={project} /> : null}
     </WorkspaceColumns>

@@ -7,7 +7,7 @@ using DevPrism.Api.Projects;
 using static RatingCodingPilot;
 
 /// <summary>Builds an operator-approved starter and records the tested tree on a new local branch.</summary>
-internal sealed partial class DotNetReactBootstrap(IConfiguration configuration, GitHubRepoReader reader)
+internal sealed partial class DotNetReactBootstrap(IConfiguration configuration, GitHubRepoReader reader, ManagedDeliveryWorkspace managedWorkspaces)
 {
     internal const string Profile = "dotnet-react-starter-v1";
     private const string DotNetImage = "mcr.microsoft.com/dotnet/sdk@sha256:3ed389b7f22a334614d41972da79e3c924721630f7ce1c61a6fd850506071c99";
@@ -180,10 +180,10 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
 
     /// <summary>Builds Git trees directly and creates one new branch; the user's checkout and main are untouched.</summary>
     private static async Task<BranchResult?> CreateBranch(string git, string directory, string basis, Guid version,
-        Dictionary<string, string> files, CancellationToken ct, string? featureTitle = null, string? approvedBranch = null)
+        Dictionary<string, string> files, CancellationToken ct, string? featureTitle = null, string? approvedBranch = null, bool managed = false)
     {
         Task<CommandResult> Git(string[] args, string? input = null, int limit = 512) => Run(git, ["-C", directory, "-c", "user.name=Prism",
-            "-c", "user.email=prism@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", .. args], input, ct, limit, utf8: true);
+            "-c", "user.email=prism@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", .. args], input, ct, limit, utf8: true, managedGit: managed);
         if (await BuildGitTree(basis, files, Git) is not { } tree) return null;
         foreach (var (path, text) in files)
         {
@@ -199,7 +199,8 @@ internal sealed partial class DotNetReactBootstrap(IConfiguration configuration,
             var shape = await Git(["show", "-s", "--format=%P %T", prior.Output]);
             return shape.Exit == 0 && shape.Output == $"{basis} {tree}" ? new(branch, prior.Output) : null;
         }
-        var commit = await Git(["commit-tree", tree, "-p", basis, "-m", featureTitle is null ? "Bootstrap DishRating .NET and React starter" : "Implement " + featureTitle]);
+        var message = featureTitle is not null ? "Implement " + featureTitle : managed ? "Initialize Prism .NET and React starter" : "Bootstrap DishRating .NET and React starter";
+        var commit = await Git(["commit-tree", tree, "-p", basis, "-m", message]);
         if (commit.Exit != 0 || !GitHubRepoReader.ValidCommit(commit.Output)) return null;
         return (await Git(["update-ref", reference, commit.Output, new string('0', 40)])).Exit == 0 ? new(branch, commit.Output) : null;
     }

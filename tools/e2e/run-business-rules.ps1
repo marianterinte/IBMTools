@@ -1,7 +1,7 @@
-# Runs business-rule integration tests using a disposable source copy, PostgreSQL and synthetic model.
+# Runs integration tests using a disposable source copy, PostgreSQL and synthetic providers.
 #Requires -Version 7.4
 [CmdletBinding()]
-param()
+param([switch]$ManagedDelivery)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 Set-Location $root
@@ -26,7 +26,8 @@ $env:DOTNET_ROOT = Split-Path -Parent $dotnet
 $env:Path = "$(Split-Path -Parent $node);$env:DOTNET_ROOT;$env:Path"
 Remove-Item Env:NODE_TLS_REJECT_UNAUTHORIZED -ErrorAction SilentlyContinue
 $env:NODE_USE_SYSTEM_CA = '1'
-$scope = Join-Path $root ('.local/business-rules-' + [guid]::NewGuid().ToString('N').Substring(0, 9))
+$mode = if ($ManagedDelivery) { 'managed-delivery' } else { 'business-rules' }
+$scope = Join-Path $root ('.local/' + $mode + '-' + [guid]::NewGuid().ToString('N').Substring(0, 9))
 $source = Join-Path $scope 'source'
 $package = Join-Path $scope 'package'
 $podman = (Get-Command podman.exe -CommandType Application).Source
@@ -52,10 +53,46 @@ try {
         Replace-Text $_.FullName 'https://localhost:5081' 'https://localhost:5082'
     }
     $api = Join-Path $source 'src/DevPrism.Api'
-    Copy-Item 'tools/e2e/fixtures/BusinessRuleModel.cs','tools/e2e/fixtures/CumulativeModel.cs' $api
+    Copy-Item 'tools/e2e/fixtures/CumulativeModel.cs' $api
     Replace-Text (Join-Path $api 'Local/LocalWorkspace.cs') '5081' '5082'
     Replace-Text (Join-Path $api 'Program.cs') 'builder.Services.AddSingleton<IbmProfiles>();' 'builder.Services.AddSingleton(_ => CumulativeModel.Profile(Environment.GetEnvironmentVariable("PRISM_RULE_STORAGE")!));'
-    Replace-Text (Join-Path $api 'Program.cs') 'builder.Services.AddSingleton<OpenCodeModelProbe>();' 'builder.Services.AddSingleton(_ => new OpenCodeModelProbe(new BusinessRuleModel()));'
+    if ($ManagedDelivery) {
+        Copy-Item 'tools/e2e/fixtures/ManagedDeliveryModel.cs','tools/e2e/fixtures/ManagedDeliveryProvider.cs' $api
+        Replace-Text (Join-Path $api 'Program.cs') 'builder.Services.AddSingleton<OpenCodeModelProbe>();' 'builder.Services.AddSingleton(_ => new OpenCodeModelProbe(new ManagedDeliveryModel()));'
+        Replace-Text (Join-Path $api 'Program.cs') 'builder.Services.AddSingleton<GitHubSessionStore>();' 'builder.Services.AddSingleton(_ => new GitHubSessionStore(Environment.GetEnvironmentVariable("PRISM_MANAGED_STORAGE")!));'
+        foreach ($file in 'GitHubRepositoryProvisioning.cs','GitHubBoardProvisioning.cs') {
+            Replace-Text (Join-Path $api "Mcp/$file") 'new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false }' 'new ManagedDeliveryProvider()'
+        }
+        Replace-Text (Join-Path $api 'Mcp/GitHubAuthorization.cs') 'new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false }' 'new ManagedDeliveryProvider()'
+        Replace-Text (Join-Path $api 'Ai/ManagedDeliveryWorkspace.cs') '$"https://github.com/{access.Target.Repository}.git"' 'ManagedDeliveryProvider.Remote(access.Target.Repository)'
+        Replace-Text (Join-Path $api 'Ai/RatingCodingPilot.cs') '"protocol.https.allow=always"' '"protocol.file.allow=always"'
+        foreach ($file in 'BootstrapDelivery.cs','DishRatingIssueRead.cs','DishRatingPullRequests.cs') {
+            $file = Join-Path $api "Ai/$file"
+            if ((Get-Content -LiteralPath $file -Raw).Contains('new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }')) {
+                Replace-Text $file 'new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }' 'new ManagedDeliveryProvider()'
+            }
+        }
+        $env:PRISM_MANAGED_STORAGE = $scope
+        $env:PRISM_MANAGED_DISPOSABLE = '1'
+        $env:PRISM_MANAGED_GIT = (Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
+        $env:DeliveryWorkspace__Root = Join-Path $scope 'workspaces'
+        $env:Mcp__GitHub__ClientId = 'managed-fixture-client'
+        $env:Mcp__GitHub__ClientSecret = 'managed-fixture-secret'
+        $env:Bootstrap__GitPath = $env:PRISM_MANAGED_GIT
+        $env:Bootstrap__ProjectId = ''
+        $env:AppPreview__ProjectId = ''
+        $env:AppPreview__PodmanPath = $podman
+        $images = (Get-Content .local/starter.settings.json -Raw | ConvertFrom-Json).AppPreview
+        $env:AppPreview__DotNetImage = $images.DotNetImage
+        $env:AppPreview__NodeImage = $images.NodeImage
+        foreach ($id in $env:AppPreview__DotNetImage, $env:AppPreview__NodeImage) {
+            if ($id -cnotmatch '^[a-f0-9]{64}$') { throw 'The starter profile must supply the pinned API and React images.' }
+            & $podman @connection image exists $id; Checked
+        }
+    } else {
+        Copy-Item 'tools/e2e/fixtures/BusinessRuleModel.cs' $api
+        Replace-Text (Join-Path $api 'Program.cs') 'builder.Services.AddSingleton<OpenCodeModelProbe>();' 'builder.Services.AddSingleton(_ => new OpenCodeModelProbe(new BusinessRuleModel()));'
+    }
     $env:PRISM_RULE_STORAGE = $scope
     $env:PRISM_RULE_DISPOSABLE = '1'
     $env:PRISM_RULE_PROJECT = [guid]::NewGuid().ToString('D')
@@ -102,7 +139,8 @@ try {
     $env:PRISM_CORE_DISPOSABLE = '1'
     $env:PRISM_CORE_MANAGER = $env:PRISM_RULE_MANAGER
     $env:PRISM_CORE_DEVELOPER = $env:PRISM_RULE_DEVELOPER
-    & $node --test --test-concurrency=1 tools/e2e/team-v3.test.mjs tools/e2e/business-rules.test.mjs; Checked
+    if ($ManagedDelivery) { & $node --test tools/e2e/managed-delivery.test.mjs; Checked }
+    else { & $node --test --test-concurrency=1 tools/e2e/team-v3.test.mjs tools/e2e/business-rules.test.mjs; Checked }
 } finally {
     if ($app -and !$app.HasExited) { Stop-Process -Id $app.Id }
     if ($started) { & $podman @connection stop --time 5 $container | Out-Null }

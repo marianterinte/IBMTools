@@ -7,11 +7,14 @@ import { DeleteProject } from './DeleteProject'
 import { TechnologyStackFields } from './TechnologyStackFields'
 import { ContextCard, PageIntro, WorkspaceColumns, type ProjectOption } from './WorkspaceUi'
 
+export type DeliverySetup = { status: string; repository: string; commit?: string | null; message?: string | null }
+
 export type DeliveryProject = ProjectOption & {
   version: number; backendStack?: string | null; frontendStack?: string | null; gitHubRepository?: string | null
   demoResetAvailable?: boolean
   starterTemplate?: string | null
   canDelete?: boolean
+  deliverySetup?: DeliverySetup | null
   integrations?: { provider: string; state: string; target: string; url?: string | null; boardViewUrl?: string | null }[] | null
 }
 

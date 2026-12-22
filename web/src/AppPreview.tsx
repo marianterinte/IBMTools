@@ -2,6 +2,7 @@
 import { Link } from 'react-router'
 import { Badge, Icon, PageIntro } from './WorkspaceUi'
 import { useAppPreview } from './appPreviewApi'
+import { FeatureRequestError } from './featureDeliveryApi'
 
 const labels = {
   NotConfigured: 'Not configured', PodmanStopped: 'Podman stopped', StartingPodman: 'Starting Podman',
@@ -44,7 +45,7 @@ export function AppPreview({ projectId, projectName, canManage }: { projectId: s
     <section className="panel" aria-labelledby="app-preview-title">
       <div className="panel-heading">
         <span className="icon-tile"><Icon name="play" /></span>
-        <div><h2 id="app-preview-title">{projectName}</h2>{starter ? <p>.NET + React starter</p>
+        <div><h2 id="app-preview-title">{projectName}</h2>{starter ? <p>{data?.revision || data?.canRestartFromMain ? 'Verified repository · .NET + React' : '.NET + React starter'}</p>
           : data && data.state !== 'NotConfigured' ? <p>React frontend and .NET API</p> : null}</div>
         <div className="app-preview-status" role="status"><Badge tone={data?.refreshFailed ? 'warning' : data?.state === 'Ready' ? 'good'
           : data?.state === 'Failed' || data?.state === 'Unavailable' || data?.state === 'PodmanStopped' || status.isError ? 'warning' : 'neutral'}>
@@ -55,6 +56,8 @@ export function AppPreview({ projectId, projectName, canManage }: { projectId: s
         {data.revision ? <> GitHub main @ <code>{data.revision.slice(0, 12)}</code>.</> : null}</p> : null}
       {status.isError || change.isError ? <p className="notice error" role="alert">{(change.error ?? status.error)?.message}</p> : null}
       <div className="button-row">
+        {canManage && change.error instanceof FeatureRequestError && change.error.code === 'RepositoryAuthorization'
+          ? <Link className="button button-secondary" to={`/projects/${projectId}/details`}>Open GitHub authorization</Link> : null}
         {canManage && data?.canInitialize ? <button type="button" className="button button-primary" disabled={active}
           onClick={() => change.mutate('initialize')}>{change.isPending ? 'Initializing…' : 'Initialize starter app'}</button> : null}
         {canManage && (data?.state === 'PodmanStopped' || data?.state === 'StartingPodman') ? <button type="button" className="button button-primary"

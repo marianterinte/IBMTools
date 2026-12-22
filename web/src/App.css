@@ -190,6 +190,7 @@
 .workspace-interruption::backdrop { background: rgb(0 0 0 / 45%); }
 .page-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; margin-bottom: 14px; }
 .page-tools > p { flex: 1 1 250px; color: var(--muted); font-size: .86rem; }
+.page-tools > .new-project-action { margin-inline-start: auto; }
 .panel { min-width: 0; padding: clamp(14px, 1.55vw, 22px); border: 1px solid var(--line); border-radius: var(--radius); background: linear-gradient(145deg, #191d2e, var(--surface-low) 88%); box-shadow: 0 9px 28px #07081136; }
 .create-dialog {
   width: min(100% - 2rem, 34rem);

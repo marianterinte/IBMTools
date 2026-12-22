@@ -4,6 +4,7 @@ namespace DevPrism.Api.Ai;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using DevPrism.Api.Mcp;
+using DevPrism.Infrastructure.Persistence;
 using static RatingCodingPilot;
 
 internal sealed partial class DotNetReactBootstrap
@@ -12,7 +13,8 @@ internal sealed partial class DotNetReactBootstrap
 
     /// <summary>Finds a matching PR before attempting to create one, so retries reuse its identity.</summary>
     private static async Task<PullRequest?> EnsurePullRequest(HttpClient http, string repo, string secret, string branch,
-        string commit, string basis, string title, int issue, CancellationToken ct, bool reportFailure = false, bool reconcileOnly = false)
+        string commit, string basis, string title, int issue, CancellationToken ct, bool reportFailure = false, bool reconcileOnly = false,
+        Func<Task<bool>>? stillAuthorized = null)
     {
         var endpoint = $"https://api.github.com/repos/{repo}/pulls";
         var head = Uri.EscapeDataString(repo.Split('/')[0] + ":" + branch);
@@ -30,7 +32,7 @@ internal sealed partial class DotNetReactBootstrap
             if (match is null && reportFailure) throw new PullPublicationException("GitHub found an existing PR, but its state or commits do not match the reviewed changes. Check the PR before retrying.");
             return match;
         }
-        if (reconcileOnly) return null;
+        if (reconcileOnly || stillAuthorized is not null && !await stillAuthorized()) return null;
 
         using var created = await Send(http, HttpMethod.Post, endpoint, secret, new
         {
@@ -74,27 +76,36 @@ internal sealed partial class DotNetReactBootstrap
     }
 
     /// <summary>Returns the exact tested diff by comparing the saved commit to its main parent.</summary>
-    internal async Task<string?> ReviewDiff(Guid projectId, string repo, PullRequest pull, CancellationToken ct)
+    internal async Task<string?> ReviewDiff(Guid projectId, string repo, PullRequest pull, CancellationToken ct, ProjectRecord? managed = null)
     {
-        if (Target(projectId, repo, feature: true) is not { } target) return null;
-        // A review can include both the old and new contents of all three allowed files.
+        // A review can include both the old and new contents of all allowed files.
         const int maxDiffChars = 192_000;
-        var diff = await Run(target.Git, ["-C", target.Directory, "diff", "--no-ext-diff", "--no-textconv", pull.Base, pull.Head], null, ct,
-            maxDiffChars + 1, utf8: true, preserveOutput: true);
+        string[] arguments = ["diff", "--no-ext-diff", "--no-textconv", pull.Base, pull.Head];
+        CommandResult diff;
+        if (managed is not null)
+        {
+            if (ManagedTarget(projectId, repo, managed) is not { } owned) return null;
+            diff = await managedWorkspaces.Local(owned, arguments, ct, maxDiffChars + 1, preserve: true);
+        }
+        else
+        {
+            if (Target(projectId, repo, feature: true) is not { } target) return null;
+            diff = await Run(target.Git, ["-C", target.Directory, .. arguments], null, ct, maxDiffChars + 1, utf8: true, preserveOutput: true);
+        }
         if (diff.Exit != 0 || diff.Output.Length > maxDiffChars) return null;
         var patch = diff.Output.Trim();
         return patch.Length > 0 ? patch : null;
     }
 
     /// <summary>Confirms both refs before a merge request; GitHub still enforces the repository's policies.</summary>
-    internal async Task<PullRequest?> MergeFeature(Guid projectId, string repo, string branch, PullRequest saved, CancellationToken ct)
+    internal async Task<PullRequest?> MergeFeature(Guid projectId, string repo, string branch, PullRequest saved, CancellationToken ct, ProjectRecord? managed = null)
     {
-        if (Target(projectId, repo, feature: true) is not { } target || !await CheckOrigin(target, ct)) return null;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
         var token = deadline.Token;
-        var login = await Run(target.Git, ["-C", target.Directory, "credential", "fill"], $"protocol=https\nhost=github.com\npath={repo}.git\n\n", token, 8192, nonInteractiveGit: true);
-        var secret = login.Exit == 0 ? login.Output.Split('\n').Select(line => line.TrimEnd('\r')).FirstOrDefault(line => line.StartsWith("password=", StringComparison.Ordinal))?[9..] : null;
+        var access = managed is null ? null : await OpenManaged(projectId, repo, managed, token);
+        if (managed is not null && access is null) return null;
+        var secret = access?.Grant.Value ?? await ReadDemoRepositoryCredential(projectId, repo, token);
         if (string.IsNullOrWhiteSpace(secret)) return null;
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
         http.DefaultRequestHeaders.UserAgent.ParseAdd("DevPrism/1.0");
@@ -109,8 +120,8 @@ internal sealed partial class DotNetReactBootstrap
         }
         var current = await ReadCurrent();
         if (current is null || current.Merged) return current;
-        var head = await Run(target.Git, ["-C", target.Directory, "ls-remote", "https://github.com/" + repo + ".git", "refs/heads/main"], null, token, nonInteractiveGit: true);
-        if (head.Exit != 0 || head.Output.Split('\t')[0] != saved.Base) return null;
+        if (await ReadDeliveryMain(projectId, repo, access, token) != saved.Base
+            || access is not null && !await managedWorkspaces.IsVerified(access, token)) return null;
         using var merge = await Send(http, HttpMethod.Put, endpoint + "/merge", secret, new { sha = saved.Head, merge_method = "merge" }, token);
         return await ReadCurrent() is { Merged: true } completed ? completed : null;
     }

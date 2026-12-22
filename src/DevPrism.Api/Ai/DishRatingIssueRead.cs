@@ -5,23 +5,24 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using DevPrism.Api.Mcp;
+using DevPrism.Infrastructure.Persistence;
 using static RatingCodingPilot;
 
 internal sealed partial class DotNetReactBootstrap
 {
     /// <summary>Reads the recorded issue identity using the configured repository's local Git credentials.</summary>
-    internal async Task<IssueObservation> ReadDeliveredIssue(Guid projectId, string repo, string url, CancellationToken ct)
+    internal async Task<IssueObservation> ReadDeliveredIssue(Guid projectId, string repo, string url, CancellationToken ct, ProjectRecord? managed = null)
     {
         var prefix = $"https://github.com/{repo}/issues/";
         if (!url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
             || !int.TryParse(url.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number <= 0)
             return new("Unavailable");
         return await ReadDeliveredArtifact(projectId, repo, $"issues/{number}", new IssueObservation("Unavailable"),
-            status => new(status), issue => ProjectIssue(issue, number, url), ct);
+            status => new(status), issue => ProjectIssue(issue, number, url), ct, managed);
     }
 
     /// <summary>Reads a bounded list of open PRs for the configured delivery repository.</summary>
-    internal Task<OpenPulls> ReadOpenPulls(Guid projectId, string repo, CancellationToken ct) =>
+    internal Task<OpenPulls> ReadOpenPulls(Guid projectId, string repo, CancellationToken ct, ProjectRecord? managed = null) =>
         ReadDeliveredArtifact(projectId, repo, "pulls?state=open&per_page=31", new OpenPulls("Unavailable"), status => new(status), items =>
         {
             if (items.ValueKind != JsonValueKind.Array) return new("Unavailable");
@@ -36,10 +37,11 @@ internal sealed partial class DotNetReactBootstrap
                 pulls.Add(new(number, title[..Math.Min(title.Length, 350)], $"https://github.com/{repo}/pull/{number}", draft, McpJson.Text(basis, "ref")));
             }
             return new("ReadSucceeded", [.. pulls], items.GetArrayLength() > 30);
-        }, ct);
+        }, ct, managed);
 
     /// <summary>Reads a PR by recorded number and verifies both repository/ref identities before projecting its current state.</summary>
-    internal async Task<PullObservation> ReadDeliveredPull(Guid projectId, string repo, string branch, int number, CancellationToken ct, bool verifyMain = false)
+    internal async Task<PullObservation> ReadDeliveredPull(Guid projectId, string repo, string branch, int number, CancellationToken ct, bool verifyMain = false,
+        ProjectRecord? managed = null)
     {
         var observed = await ReadDeliveredArtifact(projectId, repo, $"pulls/{number}", new PullObservation("Unavailable"), status => new(status), item =>
         {
@@ -57,18 +59,18 @@ internal sealed partial class DotNetReactBootstrap
                 ? canMerge.GetBoolean() : null;
             return new("ReadSucceeded", new(number, title[..Math.Min(title.Length, 350)], merged ? "merged" : McpJson.Text(item, "state")!,
                 McpJson.Text(head, "sha")!, McpJson.Text(basis, "sha")!, DateTimeOffset.UtcNow, draft, mergeable));
-        }, ct);
+        }, ct, managed);
         // A PR's base SHA can lag behind the actual main ref. Check the ref separately for the merge controls.
-        if (!verifyMain || observed.Pull is not { State: "open" } pull || Target(projectId, repo, feature: true) is not { } target)
+        if (!verifyMain || observed.Pull is not { State: "open" } pull)
             return observed;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(8));
         try
         {
-            var main = await Run(target.Git, ["-C", target.Directory, "ls-remote", "https://github.com/" + repo + ".git", "refs/heads/main"],
-                null, deadline.Token, nonInteractiveGit: true);
-            var sha = main.Output.Split('\t')[0];
-            return main.Exit == 0 && GitHubRepoReader.ValidCommit(sha) ? observed with { Pull = pull with { CurrentMain = sha } } : observed;
+            var access = managed is null ? null : await OpenManaged(projectId, repo, managed, deadline.Token);
+            if (managed is not null && access is null) return observed;
+            var sha = await ReadDeliveryMain(projectId, repo, access, deadline.Token);
+            return GitHubRepoReader.ValidCommit(sha) ? observed with { Pull = pull with { CurrentMain = sha } } : observed;
         }
         catch (Exception error) when (!ct.IsCancellationRequested && error is (IOException or InvalidOperationException
             or System.ComponentModel.Win32Exception or OperationCanceledException)) { return observed; }
@@ -76,19 +78,16 @@ internal sealed partial class DotNetReactBootstrap
 
     /// <summary>Projects bounded GitHub data at a fixed, server-resolved endpoint.</summary>
     private async Task<T> ReadDeliveredArtifact<T>(Guid projectId, string repo, string path, T unavailable, Func<string, T> error,
-        Func<JsonElement, T> project, CancellationToken ct)
+        Func<JsonElement, T> project, CancellationToken ct, ProjectRecord? managed)
     {
-        if (Target(projectId, repo, feature: true) is not { } target) return unavailable;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         var cancel = deadline.Token;
         try
         {
-            if (!await CheckOrigin(target, cancel)) return unavailable;
-            var login = await Run(target.Git, ["-C", target.Directory, "credential", "fill"],
-                $"protocol=https\nhost=github.com\npath={repo}.git\n\n", cancel, 8192, nonInteractiveGit: true);
-            var secret = login.Exit == 0 ? login.Output.Split('\n').Select(line => line.TrimEnd('\r'))
-                .FirstOrDefault(line => line.StartsWith("password=", StringComparison.Ordinal))?[9..] : null;
+            var access = managed is null ? null : await OpenManaged(projectId, repo, managed, cancel);
+            if (managed is not null && access is null) return error("SignInRequired");
+            var secret = access?.Grant.Value ?? await ReadDemoRepositoryCredential(projectId, repo, cancel);
             if (string.IsNullOrWhiteSpace(secret)) return error("SignInRequired");
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
             http.DefaultRequestHeaders.UserAgent.ParseAdd("DevPrism/1.0");
@@ -100,6 +99,7 @@ internal sealed partial class DotNetReactBootstrap
             if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized or HttpStatusCode.NotFound) return error("AccessUnconfirmed");
             if (!response.IsSuccessStatusCode) return unavailable;
             using var body = await ReadJson(response, cancel);
+            if (access is not null && !managedWorkspaces.Current(access)) return error("SignInRequired");
             var item = body.RootElement;
             var records = item.ValueKind == JsonValueKind.Array ? item.EnumerateArray().ToArray() : [item];
             if (records.Any(record => new[] { McpJson.Text(record, "title"), McpJson.Text(record, "body") }

@@ -34,6 +34,8 @@ internal static partial class ProjectEndpoints
         projects.MapGet("/setup", ReadSetup).WorkstationOnly().Produces<SetupOptions>().ProducesValidationProblem().Produces(403);
         projects.MapPost("/{projectId:guid}/setup/recheck", RecheckSetup).WorkstationOnly().Produces<ProjectSummary>()
             .Produces(404).ProducesProblem(409).ProducesProblem(503);
+        projects.MapPost("/{projectId:guid}/setup/delivery", CompleteDeliverySetup).WorkstationOnly().Produces<DeliverySetupView>()
+            .Produces(403).Produces(404).ProducesProblem(409).ProducesProblem(503);
     }
 
     /// <summary>Returns a bounded list of the local operator's projects.</summary>
@@ -185,7 +187,7 @@ internal static partial class ProjectEndpoints
     /// <summary>Project metadata returned without its owner or any source credentials.</summary>
     internal sealed record ProjectSummary(Guid Id, string Slug, string Name, long Version, string? BackendStack = null,
         string? FrontendStack = null, string? GitHubRepository = null, bool DemoResetAvailable = false, bool CanManage = false,
-        SetupLink[]? Integrations = null, string? StarterTemplate = null, bool CanDelete = false);
+        SetupLink[]? Integrations = null, string? StarterTemplate = null, bool CanDelete = false, DeliverySetupView? DeliverySetup = null);
 
     internal sealed record DeliveryRequest(long ExpectedVersion, string? BackendStack, string? FrontendStack, string? GitHubRepository);
 

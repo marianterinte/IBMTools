@@ -17,7 +17,7 @@ internal static partial class ProjectEndpoints
     private const string GitHubBoard = "GitHubBoard";
     private static readonly ConcurrentDictionary<Guid, byte> SetupInProgress = new();
     private sealed record SetupJournal(SetupInput Approved, SetupLink[] Links, string? BackendStack = null, string? FrontendStack = null,
-        CleanupReceipt[]? Cleanup = null);
+        CleanupReceipt[]? Cleanup = null, DeliveryCheckpoint? Delivery = null);
 
     /// <summary>Each selected integration can be checked independently; the unfiltered route remains available.</summary>
     private static async Task<IResult> ReadSetup(string? provider, GitHubAuthorization github, PenpotLocalSession penpot, GrafanaLocalSession grafana, CancellationToken ct)
@@ -271,5 +271,5 @@ internal static partial class ProjectEndpoints
     private static ProjectSummary Summarize(ProjectRecord row, IConfiguration config, bool canManage) => new(row.Id, row.Slug, row.Name,
         row.Version, row.BackendStack, row.FrontendStack, GitHubRepoRef.DeliveryTarget(row.GitHubRepository),
         DemoResetEndpoints.IsEnabled(row.Id, config), canManage, Journal(row)?.Links, row.StarterTemplate,
-        canManage && !IsProtectedDemo(row.Id, config));
+        canManage && !IsProtectedDemo(row.Id, config), IsProtectedDemo(row.Id, config) ? null : DeliverySetupFor(row));
 }

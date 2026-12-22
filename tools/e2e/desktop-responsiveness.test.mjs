@@ -99,6 +99,30 @@ test('Features stays local and a delayed delivery does not change the active tab
   })
 })
 
+test('Projects aligns New project to the right and preserves its creation dialog', async () => {
+  await withPage(async page => {
+    await page.goto(`${origin}/projects`)
+    const toolbar = page.locator('.page-tools')
+    const create = toolbar.getByRole('button', { name: 'New project', exact: true })
+    await create.waitFor()
+    for (const width of [1366, 1024, 390]) {
+      await page.setViewportSize({ width, height: 768 })
+      const toolbarBox = await toolbar.boundingBox()
+      const buttonBox = await create.boundingBox()
+      assert.ok(toolbarBox && buttonBox)
+      assert.ok(Math.abs(toolbarBox.x + toolbarBox.width - buttonBox.x - buttonBox.width) <= 1,
+        `New project should be aligned to the right at ${width}px`)
+      assert.ok(buttonBox.x + buttonBox.width <= width, `New project should be visible at ${width}px`)
+    }
+    await create.click()
+    const dialog = page.getByRole('dialog', { name: 'Create a project' })
+    await dialog.waitFor()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(await create.evaluate(element => element === document.activeElement), true)
+  })
+})
+
 test('New feature passes the request to optional design and restores it on return', async () => {
   await withPage(async page => {
     const features = `${projectPath}/features`

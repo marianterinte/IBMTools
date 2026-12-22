@@ -59,6 +59,9 @@ internal static partial class ProjectChatEndpoints
             if (row.State == "Published" && !input.SyncBoard) return Results.Ok(view);
             if (row.State is not ("ReadyToPublish" or "PublishPartial" or "PublishUnknown" or "Published")) return Conflict("There is no publishable result for this feature.");
             var target = ReadWizardSnapshot(row);
+            var managed = await ReadManagedDeliveryProject(projectId, target, db, ct);
+            if (target.ManagedWorkspace is not null && managed is null) return Conflict("The project's delivery workspace changed.");
+            if (managed is not null && await runner.OpenManagedDelivery(managed, ct) is null) return MainReadProblem("RepositoryAuthorization");
             var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
             if (!await WizardTargetCurrent(projectId, target, db, ct)) return Conflict("The delivery target or approved context changed.");
             GitHubProjectRef? board = tracker is not null && TryWizardBoard(tracker, out var activeBoard) ? activeBoard : null;
@@ -71,7 +74,7 @@ internal static partial class ProjectChatEndpoints
                 if (target.Board.Length > 0 && !string.Equals(target.Board, board.Url, StringComparison.OrdinalIgnoreCase))
                     return Conflict("The active board differs from the saved delivery board. Restore the original board before syncing.");
                 if (view.Publication?.PullRequest is not { } recorded || view.Publication.IssueUrl is null || recorded.Head != head
-                    || (await runner.ReadDeliveredPull(projectId, target.Repo, branch, recorded.Number, ct)).Pull is not { } currentPull
+                    || (await runner.ReadDeliveredPull(projectId, target.Repo, branch, recorded.Number, ct, managed: managed)).Pull is not { } currentPull
                     || currentPull.Head != head || currentPull.State is not ("open" or "merged"))
                     return Conflict("The linked pull request is no longer open or merged at the tested commit.");
                 if (input.BoardColumn != (currentPull.State == "merged" ? "Done" : "In Review"))
@@ -81,7 +84,7 @@ internal static partial class ProjectChatEndpoints
                 if (tracker != await ProjectTrackerEndpoints.LoadActive(projectId, db, ct))
                     return Conflict("The board changed during verification. Review the destination again.");
             }
-            if (await runner.ReadFeatureDiff(projectId, target.Repo, target.Base, head, ct) != diff) return Conflict("The original tested diff could not be verified.");
+            if (await runner.ReadFeatureDiff(projectId, target.Repo, target.Base, head, ct, managed) != diff) return Conflict("The original tested diff could not be verified.");
             if (input.SyncBoard && target.Board.Length == 0 && board is not null && tracker is not null)
                 row.Snapshot = JsonSerializer.Serialize(target with { Board = board.Url, TrackerVersion = tracker.Version });
             row.State = input.SyncBoard ? "BoardUpdating" : "Publishing";
@@ -118,15 +121,18 @@ internal static partial class ProjectChatEndpoints
             if (input.SyncBoard)
             {
                 var previous = view.Publication!;
-                var update = await runner.PrepareFeatureTask(projectId, target.Repo, featureId, view.Proposal, board!, boardGrant,
-                    input.BoardColumn!, token, expectedIssue: previous.IssueUrl);
+                var access = managed is null ? null : await runner.OpenManagedDelivery(managed, token);
+                var update = managed is not null && access is null
+                    ? new DotNetReactBootstrap.DeliveryResult("RepositoryAuthorization", "Authorize the project's repository in Prism before syncing.")
+                    : await runner.PrepareFeatureTask(projectId, target.Repo, featureId, view.Proposal, board!, boardGrant,
+                        input.BoardColumn!, token, expectedIssue: previous.IssueUrl, provisionedCredential: access?.Grant.Value);
                 result = update with { BranchUrl = previous.BranchUrl, PullRequest = previous.PullRequest };
             }
             else
                 result = await runner.Deliver(projectId, row.Id, new(target.Repo, target.Base), branch, head, board,
                     null, token, view.Proposal, featureId, approvedBranch: WizardBranch(row.Id, target), setFeatureTodo: false,
                     progress: (stage, cancel) => SaveWizardStage(db, row, stage, clock, cancel), expectedIssue: view.Publication?.IssueUrl,
-                    publishCodeOnly: true, checkpoint: SaveReceipt, issueAttempted: issueAttempted, recordIssueAttempt: RecordIssueAttempt);
+                    publishCodeOnly: true, checkpoint: SaveReceipt, issueAttempted: issueAttempted, recordIssueAttempt: RecordIssueAttempt, managed: managed);
             result = result with { BranchUrl = result.BranchUrl ?? view.Publication?.BranchUrl, IssueUrl = result.IssueUrl ?? view.Publication?.IssueUrl,
                 PullRequest = result.PullRequest ?? view.Publication?.PullRequest, BoardUrl = result.BoardUrl ?? view.Publication?.BoardUrl };
             if (result.Status == "MainMoved" && (view.State is "PublishUnknown" or "PublishPartial"))
@@ -191,18 +197,22 @@ internal static partial class ProjectChatEndpoints
                     || pull.Number != input.Number || pull.Head != tested || pull.Head != input.Head
                     || pull.Base != current.Base || pull.Base != input.Base) return Conflict("Review the currently tested PR commit before merging.");
                 if (pull.Merged) return Results.Ok(current);
-                if (!await WizardTargetCurrent(projectId, ReadWizardSnapshot(row), db, ct)) return Conflict("The reviewed delivery context changed.");
-                if (await runner.ReadFeatureDiff(projectId, current.Repository, current.Base, tested, ct) != diff)
+                var target = ReadWizardSnapshot(row);
+                var managed = await ReadManagedDeliveryProject(projectId, target, db, ct);
+                if (!await WizardTargetCurrent(projectId, target, db, ct) || target.ManagedWorkspace is not null && managed is null)
+                    return Conflict("The reviewed delivery context changed.");
+                if (managed is not null && await runner.OpenManagedDelivery(managed, ct) is null) return MainReadProblem("RepositoryAuthorization");
+                if (await runner.ReadFeatureDiff(projectId, current.Repository, current.Base, tested, ct, managed) != diff)
                     return Conflict("The original tested diff could not be verified.");
                 DotNetReactBootstrap.PullRequest? merged;
-                try { merged = await runner.MergeFeature(projectId, current.Repository, branch, pull, ct); }
+                try { merged = await runner.MergeFeature(projectId, current.Repository, branch, pull, ct, managed); }
                 catch (Exception error) when (!ct.IsCancellationRequested && error is (HttpRequestException or IOException or OperationCanceledException or JsonException))
                 { return Conflict("GitHub did not confirm the merge. Read the current PR before trying again."); }
                 if (merged is not { Merged: true }) return Conflict("Merge was not confirmed. Check the PR head, main, and GitHub requirements.");
                 row.Publication = JsonSerializer.Serialize(new WizardPublication(current.Publication! with { PullRequest = merged }, current.BoardStatus));
                 row.UpdatedAt = clock.GetUtcNow();
                 await db.SaveChangesAsync(ct);
-                preview.RestartFromMain(projectId, current.Repository, afterMerge: true);
+                if (managed is null) preview.RestartFromMain(projectId, current.Repository, afterMerge: true);
                 return Results.Ok(WizardView(row));
             }
             finally { pilot.Slot.Release(); }

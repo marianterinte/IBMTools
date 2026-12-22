@@ -1,6 +1,7 @@
 // Spec: 11_API_AND_EVENTS and ADR-26. Project-scoped controls for the local demo preview.
 namespace DevPrism.Api.Projects;
 
+using DevPrism.Api.Ai;
 using DevPrism.Api.Local;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -34,8 +35,9 @@ internal static class AppPreviewEndpoints
             ? await preview.Read(projectId, project.GitHubRepository, ct) : await preview.ReadStarter(project, ct)), ct);
 
     /// <summary>Accepts an explicit start of the configured project preview.</summary>
-    private static Task<IResult> Start(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, CancellationToken ct) =>
-        RequestLifecycle(projectId, preview, db, "start", ct);
+    private static Task<IResult> Start(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, DotNetReactBootstrap runner,
+        RatingCodingPilot pilot, CancellationToken ct) => ForProject(projectId, db, project => ProjectEndpoints.ManagedSource(project) is not null
+            ? StartManaged(project, preview, runner, pilot, db, ct) : RequestLifecycle(projectId, preview, db, "start", ct), ct);
 
     /// <summary>Accepts an explicit stop of the configured project preview.</summary>
     private static Task<IResult> Stop(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, CancellationToken ct) =>
@@ -68,8 +70,28 @@ internal static class AppPreviewEndpoints
     }
 
     /// <summary>Rebuilds the configured project's preview from its saved delivery repository.</summary>
-    private static Task<IResult> Restart(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, CancellationToken ct) =>
-        ForProject(projectId, db, project => Task.FromResult(Receipt(projectId, preview.RestartFromMain(projectId, project.GitHubRepository))), ct);
+    private static Task<IResult> Restart(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, DotNetReactBootstrap runner,
+        RatingCodingPilot pilot, CancellationToken ct) => ForProject(projectId, db, project => ProjectEndpoints.ManagedSource(project) is not null
+            ? StartManaged(project, preview, runner, pilot, db, ct)
+            : Task.FromResult(Receipt(projectId, preview.RestartFromMain(projectId, project.GitHubRepository))), ct);
+
+    private static async Task<IResult> StartManaged(ProjectRecord project, DishRatingPreview preview, DotNetReactBootstrap runner,
+        RatingCodingPilot pilot, DevPrismDbContext db, CancellationToken ct)
+    {
+        if (!pilot.Slot.Wait(0)) return Receipt(project.Id, new("Busy", "Another local build is running. Try again when it finishes."));
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromMinutes(2));
+            return Receipt(project.Id, await runner.StartManagedPreview(project, preview, deadline.Token,
+                stillCurrent: cancel => db.Projects.AsNoTracking().AnyAsync(row => row.Id == project.Id && row.Version == project.Version
+                    && row.Provisioning == project.Provisioning, cancel)));
+        }
+        catch (Exception error) when (!ct.IsCancellationRequested && error is IOException or OperationCanceledException
+            or InvalidOperationException or System.ComponentModel.Win32Exception)
+        { return Receipt(project.Id, new("NotConfigured", "Prism could not verify or build this preview. Any running preview was kept.")); }
+        finally { pilot.Slot.Release(); }
+    }
 
     private static Task<IResult> Initialize(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, CancellationToken ct) =>
         ForProject(projectId, db, async project =>
@@ -101,6 +123,8 @@ internal static class AppPreviewEndpoints
         {
             "NotConfigured" => Results.Problem(statusCode: 409, title: status.Message),
             "Busy" => Results.Problem(statusCode: 409, title: status.Message),
+            "RepositoryAuthorization" => Results.Problem(statusCode: 409, title: status.Message,
+                extensions: new Dictionary<string, object?> { ["code"] = status.State }),
             _ => Results.Accepted($"/api/v1/projects/{projectId}/app-preview", status),
         };
 

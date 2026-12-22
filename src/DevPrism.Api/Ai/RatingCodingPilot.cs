@@ -134,7 +134,8 @@ internal sealed partial class RatingCodingPilot(IConfiguration config)
         => await Run(executable, ["--connection", PodmanConnection, .. args], input, ct);
 
     internal static async Task<CommandResult> Run(string executable, string[] args, string? input, CancellationToken ct, int outputLimit = 512,
-        bool utf8 = false, bool nonInteractiveGit = false, bool preserveOutput = false)
+        bool utf8 = false, bool nonInteractiveGit = false, bool preserveOutput = false, bool managedGit = false,
+        (string Remote, string Token)? gitAuthorization = null)
     {
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardInput = true,
             RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
@@ -151,6 +152,28 @@ internal sealed partial class RatingCodingPilot(IConfiguration config)
         {
             start.Environment["GIT_TERMINAL_PROMPT"] = "0";
             start.Environment["GCM_INTERACTIVE"] = "never";
+        }
+        if (managedGit)
+        {
+            foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
+                start.Environment.Remove(key);
+            start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+            start.Environment["GIT_CONFIG_GLOBAL"] = OperatingSystem.IsWindows() ? "NUL" : "/dev/null";
+            start.Environment["GIT_TERMINAL_PROMPT"] = "0";
+            start.Environment["GIT_NO_REPLACE_OBJECTS"] = "1";
+            start.Environment["GIT_NO_LAZY_FETCH"] = "1";
+            foreach (var arg in (string[])["-c", "credential.helper=", "-c", "protocol.allow=never", "-c", "http.followRedirects=false",
+                "-c", "core.hooksPath=/dev/null", "-c", gitAuthorization is null ? "protocol.https.allow=never" : "protocol.https.allow=always"])
+                start.ArgumentList.Add(arg);
+            if (gitAuthorization is { } auth)
+            {
+                start.Environment["GIT_CONFIG_COUNT"] = "2";
+                start.Environment["GIT_CONFIG_KEY_0"] = "http.extraHeader";
+                start.Environment["GIT_CONFIG_VALUE_0"] = "";
+                start.Environment["GIT_CONFIG_KEY_1"] = $"http.{auth.Remote}.extraHeader";
+                start.Environment["GIT_CONFIG_VALUE_1"] = "Authorization: Basic " + Convert.ToBase64String(
+                    System.Text.Encoding.UTF8.GetBytes("x-access-token:" + auth.Token));
+            }
         }
         foreach (var arg in args) start.ArgumentList.Add(arg);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Podman could not start.");

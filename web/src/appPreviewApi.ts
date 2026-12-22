@@ -1,5 +1,6 @@
 // ADR-26. Shares the local preview state between App preview and feature delivery.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { FeatureRequestError } from './featureDeliveryApi'
 
 type PreviewState = 'NotConfigured' | 'PodmanStopped' | 'StartingPodman' | 'Stopped' | 'Starting' | 'Ready' | 'Stopping' | 'Restarting' | 'Unavailable' | 'Failed'
 type PreviewStatus = {
@@ -19,8 +20,8 @@ export function previewInProgress(state?: PreviewState) {
 async function previewRequest(path: string, options?: RequestInit): Promise<PreviewStatus> {
   const response = await fetch(path, { ...options, cache: 'no-store', redirect: 'error' })
   if (!response.ok) {
-    const problem = await response.json().catch(() => null) as { title?: string } | null
-    throw new Error(problem?.title ?? 'Could not check the project preview.')
+    const problem = await response.json().catch(() => null) as { title?: string; code?: string } | null
+    throw new FeatureRequestError(problem?.title ?? 'Could not check the project preview.', problem?.code)
   }
   return response.json()
 }

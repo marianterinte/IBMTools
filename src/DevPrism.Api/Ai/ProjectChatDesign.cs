@@ -79,7 +79,8 @@ internal static partial class ProjectChatEndpoints
             var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
             if (project is not { BackendStack: ".NET", FrontendStack: "React" } || GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo)
                 return Conflict("Configure the .NET and React delivery repository.");
-            if (!runner.IsFeatureConfigured(projectId, repo)) return RunnerProfileRequired();
+            var managed = ProjectEndpoints.ManagedSource(project);
+            if (!(managed is null ? runner.IsFeatureConfigured(projectId, repo) : runner.CanRunManaged(project))) return RunnerProfileRequired();
             var boardUrl = tracker is not null && TryWizardBoard(tracker, out var board) ? board.Url : "";
             if ((target.Repo.Length > 0 && !string.Equals(target.Repo, repo, StringComparison.OrdinalIgnoreCase))
                 || (target.Board.Length > 0 && !string.Equals(target.Board, boardUrl, StringComparison.OrdinalIgnoreCase)))
@@ -95,7 +96,7 @@ internal static partial class ProjectChatEndpoints
             if (checkProfile != DotNetReactBootstrap.StandardChecks) return Invalid("checkProfile", "New plans use standard runner checks. Map feature-specific checks in Team review.");
             if (profiles.Find(IbmProfiles.CodingAgents) is not { } profile || profile.PrepareTest(out var credential) != OpenCodeModelProbe.TestState.Ready
                 || credential is null) return Conflict("Configure the IBM OpenCode model before preparing implementation.");
-            var main = await reader.CheckMain(repo, ct);
+            var main = managed is null ? await reader.CheckMain(repo, ct) : await runner.ReadManagedMain(project, null, ct);
             if (main is not { Status: "Ready", Commit: { } basis }) return MainReadProblem(main.Status);
             ReviewedPenpotContext? designContext = null;
             if (input?.UsePenpot == true)
@@ -114,7 +115,7 @@ internal static partial class ProjectChatEndpoints
                 Base = basis, Model = credential.ModelId, Proposal = proposal, CanWriteBoard = github.Token?.CanWriteProjects == true,
                 TrackDuringExecution = false, BriefFeatureId = featureId, Branch = DotNetReactBootstrap.WizardFeatureBranch(id, proposal.Title),
                 PreviousRevision = row?.UpdatedAt, Files = null, PenpotContext = designContext, CheckProfile = checkProfile, Sources = currentSources,
-                CodeRulesRevision = project.CodeRulesRevision, CodeRules = ProjectCode.Guidance(project) };
+                CodeRulesRevision = project.CodeRulesRevision, CodeRules = ProjectCode.Guidance(project), ManagedWorkspace = managed?.Workspace };
             var draft = new FeatureDeliveryPlanRecord { ProjectId = projectId, Id = id, Snapshot = JsonSerializer.Serialize(next), State = "Draft", UpdatedAt = clock.GetUtcNow() };
             db.FeatureDeliveryPlans.Add(draft);
             await db.SaveChangesAsync(ct);

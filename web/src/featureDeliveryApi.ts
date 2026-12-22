@@ -25,6 +25,7 @@ export type Delivery = {
   publication?: { status: string; message: string; issueUrl?: string; boardUrl?: string; branchUrl?: string; pullRequest?: { url: string; number: number; head: string; merged: boolean } }
   boardStatus?: string; updatedAt: string; hasDesign: boolean; featureId?: string; checkProfile?: string; manualBrief?: boolean; hasPenpotFrame?: boolean
   criteriaCoverage?: { status: string; detail: string; commit?: string }[]
+  managed?: boolean
 }
 
 export const deliveryCheckProfiles: Record<string, string> = { Standard: 'Standard API and React checks', CreateDish: 'Create dish checks', DeleteDish: 'Delete dish checks' }

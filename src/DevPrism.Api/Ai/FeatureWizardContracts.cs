@@ -29,14 +29,14 @@ internal static partial class ProjectChatEndpoints
         string[]? Files = null, string? Clarification = null, string? CheckProfile = null, bool ManualBrief = false,
         BriefDesignReference? BriefDesign = null, PenpotAttempt? PenpotAttempt = null, ReviewedPenpotContext? PenpotContext = null,
         long? CodeRulesRevision = null, string[]? CodeRules = null, long? ExistingRecordVersion = null, FeatureVisualAttempt? VisualAttempt = null,
-        CanvasLayout? DesignPreview = null);
+        CanvasLayout? DesignPreview = null, Guid? ManagedWorkspace = null, Guid? ApprovedBy = null);
     internal sealed record WizardEvidence(DotNetReactBootstrap.Result Run, string? Diff = null, FeatureReview? Review = null);
     internal sealed record WizardPublication(DotNetReactBootstrap.DeliveryResult Result, string? BoardStatus, BriefApproval? BriefApproval = null,
         bool IssueAttempted = false);
     internal sealed record WizardDelivery(string State, string Repository, string Base, string Board, string Request, PlanningProposal Proposal,
         WizardEvidence? Evidence, DotNetReactBootstrap.DeliveryResult? Publication, string? BoardStatus, DateTimeOffset UpdatedAt, bool HasDesign,
         Guid? FeatureId = null, string? CheckProfile = null, bool ManualBrief = false, bool HasPenpotFrame = false,
-        CriterionEvidence[]? CriteriaCoverage = null);
+        CriterionEvidence[]? CriteriaCoverage = null, bool Managed = false);
     internal sealed record WizardDesign(string Status, string Url, DateTimeOffset? ObservedAt, string[]? Layers = null, byte[]? Png = null,
         long? RetryAfterSeconds = null, string Provider = SourceSelection.Figma, CanvasLayout? Layout = null, bool CanRecreate = false);
     internal sealed record WizardBoardObservation(string Status, string Url, DateTimeOffset ObservedAt, string? Column = null);

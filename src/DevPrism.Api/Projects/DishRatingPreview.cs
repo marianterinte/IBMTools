@@ -280,13 +280,13 @@ internal sealed partial class DishRatingPreview(IConfiguration config, IHostAppl
 
     /// <summary>Builds an offline source snapshot and starts its two services on an isolated network.</summary>
     private async Task Start(Profile profile, string? repository, CancellationToken ct, BranchSource? branch = null, Guid? featureId = null,
-        (string Slug, string Name)? starterProject = null)
+        (string Slug, string Name)? starterProject = null, PreparedStarter? prepared = null)
     {
         var starter = starterProject is not null;
         var app = starter ? "starter" : "DishRating";
         var apiProject = starter ? ProjectStarter.ApiProject : "DishRating.Api.csproj";
         var existing = await FindPod(profile, ct);
-        if (repository is null && existing is not null)
+        if (repository is null && existing is not null && (prepared is null || existing.Revision == prepared.Commit && existing.FeatureId == featureId))
         {
             var running = starter ? await ResolveStarterPort(profile, existing.Id, ct) : profile;
             if (existing.State == "Running" && await IsReady(running, ct, starter)) return;
@@ -298,7 +298,17 @@ internal sealed partial class DishRatingPreview(IConfiguration config, IHostAppl
         try
         {
             string? revision = null;
-            if (starterProject is { } source) ProjectStarter.Stage(context.FullName, source.Slug, source.Name);
+            if (prepared is not null)
+            {
+                revision = prepared.Commit;
+                foreach (var (path, text) in prepared.Files.Where(file => file.Key != "README.md"))
+                {
+                    var destination = Path.Combine(context.FullName, path);
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                    File.WriteAllText(destination, text);
+                }
+            }
+            else if (starterProject is { } source) ProjectStarter.Stage(context.FullName, source.Slug, source.Name);
             else if (repository is null) StageCheckout(profile, context.FullName);
             else
             {

@@ -39,6 +39,9 @@ internal static class ProjectStarter
         return stream.ToArray();
     }
 
+    internal static Dictionary<string, string> Source(ProjectRecord project) => Files(project.Slug, project.Name)
+        .ToDictionary(file => file.Path, file => file.Text.ReplaceLineEndings("\n"), StringComparer.Ordinal);
+
     private static IEnumerable<(string Path, string Text)> Files(string slug, string name)
     {
         // Use the same pinned inputs as the DishRating offline build image; keep the application itself independent.

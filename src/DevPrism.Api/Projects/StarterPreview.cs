@@ -13,6 +13,9 @@ internal sealed partial class DishRatingPreview
 
     internal async Task<Status> ReadStarter(ProjectRecord project, CancellationToken ct)
     {
+        var managed = ProjectEndpoints.ManagedSource(project);
+        if (managed is null && ProjectEndpoints.DeliverySetupFor(project) is not null)
+            return new("NotConfigured", "Complete Delivery setup in Project details to run this repository's verified code.");
         if (!ProjectStarter.IsInitialized(project))
         {
             var supported = ProjectStarter.Supports(project.BackendStack, project.FrontendStack);
@@ -34,10 +37,12 @@ internal sealed partial class DishRatingPreview
                     : new("Unavailable", ConnectionUnavailable);
             else if (await FindPod(profile, deadline.Token) is not { } pod)
                 observed = previous is { State: "Failed" } ? previous with { CanStart = true }
-                    : new("Stopped", "The local .NET + React starter is ready to build.", CanStart: true);
+                    : new("Stopped", managed is not null ? "Start the verified GitHub main in Podman."
+                        : "The local .NET + React starter is ready to build.", CanStart: true);
             else if (pod.State == "Running" && await ResolveStarterPort(profile, pod.Id, deadline.Token) is { } running
                 && await IsReady(running, deadline.Token, starter: true))
-                observed = new("Ready", "The React frontend and .NET API are responding.", running.Url, CanStop: true);
+                observed = new("Ready", "The React frontend and .NET API are responding.", running.Url, CanStop: true, Revision: pod.Revision,
+                    CanRestartFromMain: ProjectEndpoints.ManagedSource(project) is not null);
             else
                 observed = new("Unavailable", "The starter pod is not ready. Stop it, then start it again.", CanStop: true);
         }
@@ -48,8 +53,17 @@ internal sealed partial class DishRatingPreview
         return current?.State is "Starting" or "Stopping" or "StartingPodman" ? current : observed with { Source = StarterSource };
     }
 
-    internal Status RequestStarter(ProjectRecord project, string action)
+    internal bool CanBuildStarter(Guid id) => StarterProfile(id) is not null;
+
+    internal sealed record PreparedStarter(Dictionary<string, string> Files, string Commit);
+
+    internal Status RequestPreparedStarter(ProjectRecord project, Dictionary<string, string> files, string commit) =>
+        RequestStarter(project, "start", new(files, commit));
+
+    internal Status RequestStarter(ProjectRecord project, string action, PreparedStarter? prepared = null)
     {
+        if (action == "start" && prepared is null && ProjectEndpoints.DeliverySetupFor(project) is not null)
+            return new("NotConfigured", "Open Delivery setup or start the verified repository version from App preview.");
         if (!ProjectStarter.IsInitialized(project)) return NotConfigured();
         if (StarterProfile(project.Id) is not { } profile) return StarterUnavailable() with { State = "NotConfigured" };
         var operation = action switch { "start" => Operation.Start, "stop" => Operation.Stop, _ => Operation.StartPodman };
@@ -66,7 +80,7 @@ internal sealed partial class DishRatingPreview
                 _ => new Status("StartingPodman", "Starting the rootless Podman machine…", Source: StarterSource),
             };
             starterOperations[project.Id] = receipt;
-            _ = Task.Run(() => ChangeStarter(profile, (project.Slug, project.Name), operation));
+            _ = Task.Run(() => ChangeStarter(profile, (project.Slug, project.Name), operation, prepared));
             return receipt;
         }
     }
@@ -76,7 +90,7 @@ internal sealed partial class DishRatingPreview
         lock (gate) return starterOperations.GetValueOrDefault(id);
     }
 
-    private async Task ChangeStarter(Profile profile, (string Slug, string Name) project, Operation operation)
+    private async Task ChangeStarter(Profile profile, (string Slug, string Name) project, Operation operation, PreparedStarter? prepared)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
         deadline.CancelAfter(operation == Operation.Stop ? TimeSpan.FromSeconds(25) : TimeSpan.FromMinutes(3));
@@ -87,7 +101,7 @@ internal sealed partial class DishRatingPreview
             else
             {
                 if (!await IsRootlessConnectionReady(profile, deadline.Token)) throw new PreviewFailure(ConnectionUnavailable);
-                if (operation == Operation.Start) await Start(profile, null, deadline.Token, starterProject: project);
+                if (operation == Operation.Start) await Start(profile, null, deadline.Token, starterProject: project, prepared: prepared);
                 else if (await FindPod(profile, deadline.Token) is { } pod) await Remove(profile, pod.Id, deadline.Token);
             }
         }

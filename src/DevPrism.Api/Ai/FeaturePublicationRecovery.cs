@@ -23,9 +23,13 @@ internal static partial class ProjectChatEndpoints
                 return Conflict("There is no incomplete publication to verify.");
             if (current.Evidence?.Run is not { Status: "Passed", Branch: { } branch, Commit: { } head })
                 return Conflict("There is no incomplete publication to verify.");
+            var target = ReadWizardSnapshot(row);
+            var managed = await ReadManagedDeliveryProject(projectId, target, db, ct);
+            if (target.ManagedWorkspace is not null && managed is null) return Conflict("The project's delivery workspace changed.");
+            if (managed is not null && await runner.OpenManagedDelivery(managed, ct) is null) return MainReadProblem("RepositoryAuthorization");
             var result = await runner.Deliver(projectId, row.Id, new(current.Repository, current.Base), branch, head, null, null, ct,
-                current.Proposal, featureId, approvedBranch: WizardBranch(row.Id, ReadWizardSnapshot(row)), setFeatureTodo: false,
-                expectedIssue: current.Publication?.IssueUrl, publishCodeOnly: true, reconcileOnly: true);
+                current.Proposal, featureId, approvedBranch: WizardBranch(row.Id, target), setFeatureTodo: false,
+                expectedIssue: current.Publication?.IssueUrl, publishCodeOnly: true, reconcileOnly: true, managed: managed);
             result = result with { BranchUrl = result.BranchUrl ?? current.Publication?.BranchUrl,
                 IssueUrl = result.IssueUrl ?? current.Publication?.IssueUrl, PullRequest = result.PullRequest ?? current.Publication?.PullRequest,
                 BoardUrl = current.Publication?.BoardUrl };

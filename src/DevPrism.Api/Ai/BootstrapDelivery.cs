@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using DevPrism.Api.Mcp;
 using DevPrism.Api.Projects;
+using DevPrism.Infrastructure.Persistence;
 using static RatingCodingPilot;
 
 internal sealed partial class DotNetReactBootstrap
@@ -58,25 +59,36 @@ internal sealed partial class DotNetReactBootstrap
         OpenCodeModelProbe.PlanningProposal? feature = null, Guid? featureId = null, string? approvedBranch = null, bool setFeatureTodo = true,
         Func<string, CancellationToken, Task>? progress = null, string? expectedIssue = null, bool publishCodeOnly = false,
         Func<DeliveryResult, CancellationToken, Task>? checkpoint = null, bool reconcileOnly = false,
-        bool issueAttempted = false, Func<bool, CancellationToken, Task>? recordIssueAttempt = null)
+        bool issueAttempted = false, Func<bool, CancellationToken, Task>? recordIssueAttempt = null, ProjectRecord? managed = null)
     {
-        if (Target(projectId, approved.Repository, feature is not null) is not { } target)
-            return new("Unavailable", "The configured bootstrap repository is unavailable.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(55));
         var token = deadline.Token;
+        var access = managed is null ? null : await OpenManaged(projectId, approved.Repository, managed, token);
+        if (managed is not null && access is null) return new("RepositoryAuthorization", "Authorize the project's repository in Prism before publishing.");
+        var target = access is null ? Target(projectId, approved.Repository, feature is not null)
+            : (access.Target.Git, access.Target.Directory, access.Target.Repository);
+        if (target is not { } destination) return new("Unavailable", "The configured delivery repository is unavailable.");
         var commit = "";
         string? branchUrl = null;
         string? issueUrl = null;
         PullRequest? pull = null;
-        var remote = "https://github.com/" + target.Repository + ".git";
+        var remote = "https://github.com/" + destination.Repository + ".git";
         var reference = "refs/heads/" + branch;
-        Task<CommandResult> Git(string[] args, string? input = null, int limit = 512) => Run(target.Git,
-            ["-C", target.Directory, "-c", "core.hooksPath=/dev/null", "-c", "http.followRedirects=false", "-c", "protocol.allow=never",
-             "-c", "protocol.https.allow=always", .. args], input, token, limit, utf8: true, nonInteractiveGit: true);
+        Task<CommandResult> Git(string[] args, string? input = null, int limit = 512) => access is not null
+            ? managedWorkspaces.Local(access.Target, args, token, limit)
+            : Run(destination.Git, ["-C", destination.Directory, "-c", "core.hooksPath=/dev/null", "-c", "http.followRedirects=false", "-c", "protocol.allow=never",
+                "-c", "protocol.https.allow=always", .. args], input, token, limit, utf8: true, nonInteractiveGit: true);
+        async Task<string?> ReadRef(string name)
+        {
+            if (access is not null) return await managedWorkspaces.Resolve(access, name, token);
+            var result = await Git(["ls-remote", remote, name]);
+            return result.Exit == 0 ? result.Output.Split('\t')[0] : null;
+        }
+        Task<bool> StillAuthorized() => access is null ? Task.FromResult(true) : managedWorkspaces.IsVerified(access, token);
         try
         {
-            if (!await (feature is null ? CheckLocal(target, approved.Commit, token) : CheckOrigin(target, token)))
+            if (access is null && !await (feature is null ? CheckLocal(destination, approved.Commit, token) : CheckOrigin(destination, token)))
                 return new("StaleBase", "The reviewed repository is unavailable.");
             var localBranch = approvedBranch ?? (feature is null ? LocalBranch(version) : FeatureBranch(version, feature.Title));
             if (!ValidPublishBranch(localBranch) || (feature is not null && branch != localBranch))
@@ -87,11 +99,12 @@ internal sealed partial class DotNetReactBootstrap
             if (commit != reviewedCommit) return new("StaleBuild", "The local commit changed. Refresh the run before publishing.");
             var parent = await Git(["show", "-s", "--format=%P", commit]);
             var changed = await Git(["diff-tree", "--no-commit-id", "--name-status", "-r", approved.Commit, commit], limit: 4096);
-            var template = ReadTemplate();
+            var template = feature is null ? ReadTemplate() : [];
+            var allowedPaths = managed is null ? FeaturePaths : ManagedFeaturePaths;
             var paths = changed.Output.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
             if (parent.Exit != 0 || parent.Output != approved.Commit || changed.Exit != 0
                 || (feature is null ? !paths.Order(StringComparer.Ordinal).SequenceEqual(template.Keys.Select(path => "A\t" + path).Order(StringComparer.Ordinal))
-                    : paths.Length is < 1 or > 3 || paths.Any(path => !path.StartsWith("M\t", StringComparison.Ordinal) || !FeaturePaths.Contains(path[2..]))))
+                    : paths.Length < 1 || paths.Length > allowedPaths.Length || paths.Any(path => !path.StartsWith("M\t", StringComparison.Ordinal) || !allowedPaths.Contains(path[2..]))))
                 return new("StaleBuild", "The local commit no longer matches the approved base and file list.");
             foreach (var (path, content) in feature is null ? template : [])
             {
@@ -103,48 +116,52 @@ internal sealed partial class DotNetReactBootstrap
 
             if (!reconcileOnly)
             {
-                var head = await Git(["ls-remote", remote, feature is null ? "HEAD" : "refs/heads/main"]);
-                var remoteBase = head.Output.Split('\t')[0];
-                if (feature is not null && head.Exit == 0 && GitHubRepoReader.ValidCommit(remoteBase) && remoteBase != approved.Commit)
+                var remoteBase = await ReadRef(feature is null ? "HEAD" : ManagedDeliveryWorkspace.Main);
+                if (feature is not null && GitHubRepoReader.ValidCommit(remoteBase) && remoteBase != approved.Commit)
                     return new("MainMoved", MainMoved);
-                if (head.Exit != 0 || remoteBase != approved.Commit)
+                if (remoteBase != approved.Commit)
                     return new("StaleBase", "The default GitHub branch changed or could not be checked.");
             }
             if (progress is not null) await progress("PushingBranch", token);
-            var existing = await Git(["ls-remote", remote, reference]);
-            if (existing.Exit != 0) return new("Unavailable", "Could not check the destination branch.");
-            var expectedRef = commit + "\t" + reference;
-            if (existing.Output.Length != 0 && existing.Output != expectedRef)
+            var existing = await ReadRef(reference);
+            if (existing is null) return new("Unavailable", "Could not check the destination branch.");
+            if (existing.Length != 0 && existing != commit)
                 return new("BranchExists", "That GitHub branch already exists with a different commit. Choose a new branch name.");
-            if (existing.Output.Length == 0)
+            if (existing.Length == 0)
             {
                 if (reconcileOnly) return new("BranchNotObserved", "The tested branch was not observed. No GitHub writes were attempted.");
                 // An empty lease means create only; even a concurrent branch creation must not be overwritten.
-                await Git(["push", "--porcelain", "--force-with-lease=" + reference + ":", remote, commit + ":" + reference]);
-                var verified = await Git(["ls-remote", remote, reference]);
-                if (verified.Exit != 0 || verified.Output != expectedRef)
+                if (access is null) await Git(["push", "--porcelain", "--force-with-lease=" + reference + ":", remote, commit + ":" + reference]);
+                else if (!await managedWorkspaces.Publish(access, reference, commit, "", token))
+                    return new("PushUnconfirmed", "GitHub did not confirm the branch. Verify it in Prism before retrying.");
+                if (await ReadRef(reference) != commit)
                     return new("PushUnconfirmed", "GitHub did not confirm the push. Check repository permissions and try the same branch again.");
             }
-            branchUrl = $"https://github.com/{target.Repository}/tree/{branch}";
+            branchUrl = $"https://github.com/{destination.Repository}/tree/{branch}";
             if (checkpoint is not null) await checkpoint(new("BranchConfirmed", "GitHub confirmed the tested branch.", branchUrl), token);
 
-            var credential = await Git(["credential", "fill"], $"protocol=https\nhost=github.com\npath={target.Repository}.git\n\n", 8192);
-            var secret = credential.Exit == 0 ? credential.Output.Split('\n').Select(line => line.TrimEnd('\r'))
-                .FirstOrDefault(line => line.StartsWith("password=", StringComparison.Ordinal))?[9..] : null;
+            var secret = access?.Grant.Value;
+            if (access is null)
+            {
+                var credential = await Git(["credential", "fill"], $"protocol=https\nhost=github.com\npath={destination.Repository}.git\n\n", 8192);
+                secret = credential.Exit == 0 ? credential.Output.Split('\n').Select(line => line.TrimEnd('\r'))
+                    .FirstOrDefault(line => line.StartsWith("password=", StringComparison.Ordinal))?[9..] : null;
+            }
+            if (!await StillAuthorized()) return new("RepositoryAuthorization", "Repository access changed. Reauthorize in Prism and verify the publication.", branchUrl);
             if (string.IsNullOrWhiteSpace(secret)) return new("IssueAuthRequired", "The branch is online. Sign in through Git on this workstation to let Prism create the issue.", branchUrl);
 
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
             http.DefaultRequestHeaders.UserAgent.ParseAdd("DevPrism/1.0");
             http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
             if (progress is not null) await progress("ConfirmingIssue", token);
-            var issue = await EnsureFeatureIssue(http, target.Repository, target.Directory, secret, feature, featureId, branchUrl, commit, token, expectedIssue,
-                reconcileOnly: reconcileOnly || issueAttempted, recordAttempt: recordIssueAttempt);
+            var issue = await EnsureFeatureIssue(http, destination.Repository, access is null ? destination.Directory : null, secret, feature, featureId, branchUrl, commit, token, expectedIssue,
+                reconcileOnly: reconcileOnly || issueAttempted, recordAttempt: recordIssueAttempt, stillAuthorized: StillAuthorized);
             issueUrl = issue.Url;
             if (issueUrl is null || issue.Node is null) return new(issue.Status, issue.Message, branchUrl, issueUrl);
             if (checkpoint is not null) await checkpoint(new("IssueConfirmed", "GitHub confirmed the linked issue.", branchUrl, issueUrl), token);
             if (progress is not null) await progress("OpeningPullRequest", token);
-            pull = feature is null ? null : await EnsurePullRequest(http, target.Repository, secret, branch, commit, approved.Commit, feature.Title, issue.Number, token,
-                reportFailure: featureId is not null && !setFeatureTodo, reconcileOnly: reconcileOnly);
+            pull = feature is null ? null : await EnsurePullRequest(http, destination.Repository, secret, branch, commit, approved.Commit, feature.Title, issue.Number, token,
+                reportFailure: featureId is not null && !setFeatureTodo, reconcileOnly: reconcileOnly, stillAuthorized: StillAuthorized);
             if (publishCodeOnly)
             {
                 if (pull is null) return new("PullUnconfirmed", "The branch and issue are confirmed. GitHub did not confirm a pull request.", branchUrl, issueUrl);
@@ -232,7 +249,7 @@ internal sealed partial class DotNetReactBootstrap
     /// <summary>Resolves one issue by its stable marker or recorded identity before attempting creation.</summary>
     private static async Task<IssueResult> EnsureFeatureIssue(HttpClient http, string repo, string? directory, string secret,
         OpenCodeModelProbe.PlanningProposal? feature, Guid? featureId, string? branchUrl, string? commit, CancellationToken token, string? expectedIssue = null,
-        bool includeAssumptions = false, bool reconcileOnly = false, Func<bool, CancellationToken, Task>? recordAttempt = null)
+        bool includeAssumptions = false, bool reconcileOnly = false, Func<bool, CancellationToken, Task>? recordAttempt = null, Func<Task<bool>>? stillAuthorized = null)
     {
             var endpoint = "https://api.github.com/repos/" + repo + "/issues";
             var key = FeatureIssueKey(featureId);
@@ -286,6 +303,8 @@ internal sealed partial class DotNetReactBootstrap
                 if (issueNumber <= 0)
                 {
                     if (reconcileOnly || known == "attempted") return new("IssueUnconfirmed", "An earlier issue request was not confirmed; Prism did not create another issue.");
+                    if (stillAuthorized is not null && !await stillAuthorized())
+                        return new("RepositoryAuthorization", "Repository authorization changed before issue creation.");
                     if (recordAttempt is not null) await recordAttempt(true, token);
                      if (ledger is not null) await File.WriteAllTextAsync(ledger, "attempted", token);
                     using var created = await Send(http, HttpMethod.Post, endpoint, secret, new

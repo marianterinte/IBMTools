@@ -5,6 +5,7 @@ using System.Text.Json;
 using DevPrism.Api.Features;
 using DevPrism.Api.Local;
 using DevPrism.Api.Mcp;
+using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using static FeatureDeliveryRecords;
@@ -38,9 +39,17 @@ internal static partial class ProjectChatEndpoints
             if (WizardPlanStructureChanged(input.Proposal, target.Proposal)) return Invalid("proposal", "Only the reviewed title, description, criteria and assumptions may be edited.");
             if (target.BriefFeatureId is not null && approved != JsonSerializer.Serialize(target.Proposal))
                 return Conflict("Implementation must use the accepted brief for this existing feature.");
-            if (!runner.IsFeatureConfigured(projectId, target.Repo) || !await runner.IsFeatureRunnerReady(ct))
+            var project = await db.Projects.AsNoTracking().SingleAsync(item => item.Id == projectId, ct);
+            var managed = target.ManagedWorkspace is not null;
+            if (!(managed ? ProjectEndpoints.ManagedSource(project)?.Workspace == target.ManagedWorkspace && runner.CanRunManaged(project)
+                : runner.IsFeatureConfigured(projectId, target.Repo)) || !await runner.IsFeatureRunnerReady(ct, managed))
                 return Results.Problem(statusCode: 503, title: DotNetReactBootstrap.StartRunner);
-            if (await runner.CheckFeatureBase(target.Repo, target.Base, ct) is { } baseProblem) return Conflict(baseProblem.Message);
+            if (managed)
+            {
+                var source = await runner.ReadManagedMain(project, target.Base, ct);
+                if (source.Status != "Ready") return source.Status == "Changed" ? Conflict(DotNetReactBootstrap.MainMoved) : MainReadProblem(source.Status);
+            }
+            else if (await runner.CheckFeatureBase(target.Repo, target.Base, ct) is { } baseProblem) return Conflict(baseProblem.Message);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             // Re-read under the project lock so simultaneous submissions cannot both insert a feature.
             if (await db.Database.SqlQuery<Guid>($"SELECT id FROM projects WHERE id = {projectId} FOR UPDATE").ToArrayAsync(ct) is not [_])
@@ -52,6 +61,7 @@ internal static partial class ProjectChatEndpoints
                 return SameApproval(row.ApprovedPlan, approved) ? AcceptedWizard(projectId, accepted) : Conflict("A different version of this plan already ran.");
             if (!await WizardTargetCurrent(projectId, target, db, ct) || !await CodeRulesCurrent(projectId, target, db, ct))
                 return Conflict("Project context or Code rules changed. Refresh the plan and review again.");
+            if (managed) row.Snapshot = JsonSerializer.Serialize(target with { ApprovedBy = db.WorkspaceUserId });
             if (target.BriefFeatureId is { } briefId)
             {
                 if (!await FeatureWorkIsOpen(projectId, briefId, db, ct)) return ClosedFeature();
@@ -76,7 +86,7 @@ internal static partial class ProjectChatEndpoints
                     ApprovedPlan = brief.ApprovedPlan, Evidence = brief.Evidence, Publication = brief.Publication,
                     State = "Superseded", UpdatedAt = brief.UpdatedAt });
                 brief.Snapshot = previous.DesignPreview is null ? row.Snapshot
-                    : JsonSerializer.Serialize(target with { DesignPreview = previous.DesignPreview });
+                    : JsonSerializer.Serialize(target with { DesignPreview = previous.DesignPreview, ApprovedBy = managed ? db.WorkspaceUserId : null });
                 brief.ApprovedPlan = approved;
                 brief.Evidence = null;
                 brief.Candidate = null;
@@ -128,10 +138,14 @@ internal static partial class ProjectChatEndpoints
             return Conflict("Project context or Code rules changed. Review a fresh plan for this feature.");
         if (row.State == "Queued" || WizardImplementationStates.Contains(row.State)) return AcceptedWizard(projectId, featureId);
         if (row.State != "Interrupted" && !CanRetryWizard(WizardView(row))) return Conflict("This implementation needs a fresh plan or a verified result.");
-        if (!await runner.IsFeatureRunnerReady(ct)) return Results.Problem(statusCode: 503, title: DotNetReactBootstrap.StartRunner);
+        var managed = target.ManagedWorkspace is not null;
+        var project = managed ? await db.Projects.AsNoTracking().SingleAsync(item => item.Id == projectId, ct) : null;
+        if (project is not null && (ProjectEndpoints.ManagedSource(project)?.Workspace != target.ManagedWorkspace || !runner.CanRunManaged(project)))
+            return RunnerProfileRequired();
+        if (!await runner.IsFeatureRunnerReady(ct, managed)) return Results.Problem(statusCode: 503, title: DotNetReactBootstrap.StartRunner);
         if (profiles.Find(IbmProfiles.CodingAgents) is not { } profile || profile.PrepareTest(out var credential) != TestState.Ready
             || credential?.ModelId != target.Model) return Conflict("The saved OpenCode model changed. Review a fresh plan.");
-        var main = await reader.CheckMain(target.Repo, ct);
+        var main = project is null ? await reader.CheckMain(target.Repo, ct) : await runner.ReadManagedMain(project, null, ct);
         if (main.Status != "Ready") return MainReadProblem(main.Status);
         if (main.Commit != target.Base)
         {
@@ -142,8 +156,10 @@ internal static partial class ProjectChatEndpoints
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         if (!await LockBriefProject(projectId, db, ct)) return Results.NotFound();
         if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return ClosedFeature();
+        var snapshot = managed ? JsonSerializer.Serialize(target with { ApprovedBy = db.WorkspaceUserId }) : row.Snapshot;
         var count = await db.FeatureDeliveryPlans.Where(item => item.ProjectId == projectId && item.Id == row.Id && item.State == row.State && item.UpdatedAt == row.UpdatedAt)
-            .ExecuteUpdateAsync(set => set.SetProperty(item => item.State, "Queued").SetProperty(item => item.UpdatedAt, clock.GetUtcNow()), ct);
+            .ExecuteUpdateAsync(set => set.SetProperty(item => item.State, "Queued").SetProperty(item => item.UpdatedAt, clock.GetUtcNow())
+                .SetProperty(item => item.Snapshot, snapshot), ct);
         await transaction.CommitAsync(ct);
         return count == 1 ? AcceptedWizard(projectId, featureId) : Conflict("The delivery state changed. Refresh before continuing.");
     });

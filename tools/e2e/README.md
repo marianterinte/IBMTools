@@ -1,5 +1,14 @@
 # Core feature E2E tests
 
+## Setup de proiect .NET + React
+
+Cu aceleași dependențe și porturi ca mai jos, rulează `pwsh -NoProfile -File tools/e2e/run-business-rules.ps1 -ManagedDelivery` din rădăcina repo-ului. Varianta aceasta folosește din profilul local numai ID-urile imaginilor offline .NET și React. Chrome, baza PostgreSQL, operațiile Git și build-urile Podman sunt reale; OAuth, GitHub API, remote-ul Git și răspunsurile IBM sunt fixture-uri. Nu folosește contul GitHub real.
+
+Suita validează fluxul din dialogul New project, commitul inițial, păstrarea README-ului, preview-ul, implementarea aprobată fără scrierea feature-ului în remote, reluarea cu un brief existent și refuzul unui repo cu fișiere deja prezente. Repetiția cu GitHub real se face separat, prin OAuth din UI, pe un proiect privat dedicat testului.
+
+- **Verificat în fixture, 22 decembrie 2026:** 1/1 scenariu Chrome trecut. Preview-ul a folosit commitul starterului `0b042a9ed4c5`, iar implementarea a trecut verificările pe `d995061b82f2`, fără branch de feature pe remote. Reluarea după reautorizare a păstrat brief-ul și nu a duplicat commitul inițial.
+- **Verificat live parțial, 22 decembrie 2026:** OAuth din Prism, repo GitHub privat și board confirmate, starter publicat pe `main` cu README păstrat, apoi React și răspuns `.NET /api/health` 200 în Chrome pe commitul publicat. Wizardul nu a afișat **Review plan** în repetiția live, iar proiectul de test nu a mai fost disponibil după ștergerea manuală. Implementarea cu modelul live, publicarea PR-ului și merge-ul nu au fost confirmate în această repetiție.
+
 ## Conflicte semantice și impact
 
 Din rădăcina repo-ului, rulează `pwsh -NoProfile -File tools/e2e/run-business-rules.ps1`. Sunt necesare dependențele npm din `web` și `tools/e2e`, SDK-urile fixate, `dotnet tool restore`, Chrome, certificatul HTTPS local de încredere, Podman rootless pornit și imaginea locală `docker.io/library/postgres:17.9`. Porturile `5082` și `55440` trebuie să fie libere. Scriptul pornește o copie izolată a aplicației și un PostgreSQL temporar; nu modifică instanța demo și nu citește configurația ei locală.
