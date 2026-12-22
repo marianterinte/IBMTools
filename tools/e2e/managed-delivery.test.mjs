@@ -57,10 +57,32 @@ async function verifiedRuntime(page, id, commit) {
   return status.url
 }
 
+/** Wait for the fixture's background stop before its API process exits. */
+async function stopPreview(page, projectId) {
+  const path = `/api/v1/projects/${projectId}/app-preview`
+  const deadline = Date.now() + 35_000
+  let stopAccepted = false
+  let state
+  while (Date.now() < deadline) {
+    const status = await request(page, path)
+    assert.equal(status.status, 200, 'Could not read fixture preview state during cleanup.')
+    state = status.data?.state
+    if (state === 'Stopped') return
+    if (!stopAccepted && !['Starting', 'StartingPodman', 'Stopping'].includes(state)) {
+      const stop = await request(page, `${path}/stop`, 'POST')
+      assert.ok(stop.status === 202 || stop.status === 409, 'Could not stop the fixture preview.')
+      stopAccepted = stop.status === 202
+    }
+    await new Promise(resolve => setTimeout(resolve, 500))
+  }
+  assert.fail(`Fixture preview ${projectId} did not reach Stopped (last state: ${state}).`)
+}
+
 test('create and resume managed delivery without publishing a feature before review', { skip: !enabled, timeout: 480_000 }, async t => {
   const browser = await chromium.launch({ channel: 'chrome' })
   const page = await browser.newPage({ baseURL: origin })
   const previewProjects = new Set()
+  let scenarioPassed = false
   try {
     // Preserve the real consent cookie, callback and return routing; never navigate to real GitHub.
     await page.route('https://github.com/login/oauth/authorize?**', route => {
@@ -179,8 +201,15 @@ test('create and resume managed delivery without publishing a feature before rev
     assert.equal(refused.data.status, 'RepositoryChanged', refused.data.message)
     assert.equal(git(changedRemote, 'rev-parse', 'main'), original)
     t.diagnostic('Renewed missing authorization through OAuth callback, preserved the existing brief, recovered without another commit, and refused mismatched and non-README targets.')
+    scenarioPassed = true
   } finally {
-    for (const id of previewProjects) await request(page, `/api/v1/projects/${id}/app-preview/stop`, 'POST').catch(() => undefined)
-    await browser.close()
+    try {
+      const cleanup = await Promise.allSettled([...previewProjects].map(id => stopPreview(page, id)))
+      const failures = cleanup.filter(result => result.status === 'rejected').map(result => result.reason)
+      for (const error of failures) t.diagnostic(`Fixture preview cleanup: ${error.message}`)
+      if (scenarioPassed && failures.length) throw new AggregateError(failures, 'Could not stop all fixture previews.')
+    } finally {
+      await browser.close()
+    }
   }
 })

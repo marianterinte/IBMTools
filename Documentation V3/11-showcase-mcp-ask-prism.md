@@ -1,6 +1,8 @@
 # 11 — Showcase MCP: Ask Prism în prim-plan
 
-**Stare: plan de prezentare și repetiție.** Prezentarea PowerPoint nu a fost modificată. Traseul principal rămâne Ask Prism + MCP. [Detectorul semantic](09-detectare-conflicte-semantice.md) și [analiza de impact](10-analiza-impactului.md) au o implementare inițială verificată în Chrome pe PostgreSQL izolat, cu model simulat. Arătăm o citire MCP live numai după repetiție pe stația și sursa aprobate.
+**Stare: prezentare pregătită, demo de repetat.** Noul PowerPoint în română, `IBM-PRISM-AI-MCP-si-fluxul-software.pptx`, este un livrabil separat, în afara repo-ului. Are 11 slide-uri editabile cu note de prezentator: scopul, un exemplu MCP, de ce există Prism, traseul Ask Prism și direcțiile pentru un pilot. Prezentarea pilot anterioară a rămas neschimbată.
+
+Traseul principal rămâne Ask Prism + MCP. Ca introducere opțională înainte de demo, tabul [MCP setup demo](https://localhost:5081/settings/mcp?tab=mcp-demo) compară Figma, Grafana și GitHub Projects cu exemple de configurare, fără tokenuri reale și fără citiri noi la furnizori. [Detectorul semantic](09-detectare-conflicte-semantice.md) și [analiza de impact](10-analiza-impactului.md) au o implementare inițială verificată în Chrome pe PostgreSQL izolat, cu model simulat. Arătăm o citire MCP live numai după repetiție pe stația și sursa aprobate.
 
 ## Mesajul prezentării
 
