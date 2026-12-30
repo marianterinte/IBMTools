@@ -522,10 +522,10 @@ test('four consecutive IBM implementations with exact tested commit and independ
       await review.getByRole('button', { name: 'Close code review' }).click()
       assert.equal((await api(page, target)).data.publication, null)
       assert.equal((await api(page, `${target}/branch-preview/start`, 'POST', { head: '0'.repeat(40) })).status, 409)
-      await page.getByRole('button', { name: 'Run branch preview' }).click()
+      await page.getByRole('button', { name: 'Test local feature' }).click()
       t.diagnostic(`${item.title}: ${commit.slice(0, 12)} · ${evidence.evidence.run.status} · main ${plan.data.base.slice(0, 12)}`)
       try {
-        const link = page.getByRole('link', { name: 'Open branch preview' })
+        const link = page.getByRole('link', { name: 'Open local preview' })
         await link.waitFor({ timeout: 155000 })
         assert.equal((await api(page, `${target}/branch-preview`)).data.revision, commit)
         const runtime = await browser.newPage()

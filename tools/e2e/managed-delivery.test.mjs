@@ -42,8 +42,8 @@ async function createFromApi(page, slug) {
   return response.data
 }
 
-async function verifiedRuntime(page, id, commit) {
-  const path = `/api/v1/projects/${id}/app-preview`
+async function verifiedRuntime(page, id, commit, featureId) {
+  const path = `/api/v1/projects/${id}/${featureId ? `features/${featureId}/delivery/branch-preview` : 'app-preview'}`
   const end = Date.now() + 150_000
   let status
   while (Date.now() < end) {
@@ -53,13 +53,13 @@ async function verifiedRuntime(page, id, commit) {
   }
   assert.equal(status?.state, 'Ready', status?.message)
   assert.equal(status.revision, commit)
+  if (featureId) assert.equal(status.featureId, featureId)
   assert.match(status.url, /^http:\/\/127\.0\.0\.1:\d+\/$/)
   return status.url
 }
 
 /** Wait for the fixture's background stop before its API process exits. */
-async function stopPreview(page, projectId) {
-  const path = `/api/v1/projects/${projectId}/app-preview`
+async function stopPreview(page, path) {
   const deadline = Date.now() + 35_000
   let stopAccepted = false
   let state
@@ -75,13 +75,13 @@ async function stopPreview(page, projectId) {
     }
     await new Promise(resolve => setTimeout(resolve, 500))
   }
-  assert.fail(`Fixture preview ${projectId} did not reach Stopped (last state: ${state}).`)
+  assert.fail(`Fixture preview ${path} did not reach Stopped (last state: ${state}).`)
 }
 
-test('create and resume managed delivery without publishing a feature before review', { skip: !enabled, timeout: 480_000 }, async t => {
+test('create and resume managed delivery and review the exact tested branch in isolation', { skip: !enabled, timeout: 600_000 }, async t => {
   const browser = await chromium.launch({ channel: 'chrome' })
   const page = await browser.newPage({ baseURL: origin })
-  const previewProjects = new Set()
+  const previews = new Set()
   let scenarioPassed = false
   try {
     // Preserve the real consent cookie, callback and return routing; never navigate to real GitHub.
@@ -113,7 +113,7 @@ test('create and resume managed delivery without publishing a feature before rev
     const store = join(scope, 'workspaces', project.id.replaceAll('-', ''))
     assert.equal(project.gitHubRepository, 'prism-fixture/managed-catalog')
     assert.equal(project.integrations.find(item => item.provider === 'GitHubBoard')?.state, 'Created')
-    previewProjects.add(project.id)
+    previews.add(`${api}/app-preview`)
     const ready = dialog.getByRole('link', { name: 'New feature', exact: true })
     try { await ready.waitFor({ timeout: 200_000 }) }
     catch (error) { throw new Error(`Project result: ${await dialog.innerText()}`, { cause: error }) }
@@ -175,12 +175,51 @@ test('create and resume managed delivery without publishing a feature before rev
     assert.match(delivery.evidence.diff, /Catalog preview is ready/)
     assert.equal((await request(page, `${deliveryPath}/publish`, 'POST', { approved: false, base: baseline, head })).status, 400)
     assert.equal(git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'), 'refs/heads/main')
-    t.diagnostic(`First approved implementation tested on ${head.slice(0, 12)}; no feature ref or publication.`)
+    const branch = `refs/heads/${delivery.evidence.run.branch}`
+    const review = `${deliveryPath}/branch-preview`
+    previews.add(review)
+    assert.equal((await request(page, `${review}/start`, 'POST', { head: baseline })).status, 409)
+    git(store, 'update-ref', branch, baseline, head)
+    try {
+      assert.equal((await request(page, `${review}/start`, 'POST', { head })).status, 409)
+    } finally { git(store, 'update-ref', branch, head, baseline) }
+    assert.equal((await request(page, `${review}/start`, 'POST', { head })).status, 202)
+    const reviewUrl = await verifiedRuntime(page, project.id, head, feature)
+    assert.notEqual(reviewUrl, url)
+    const reviewPage = await browser.newPage()
+    try {
+      await reviewPage.goto(reviewUrl)
+      await reviewPage.getByText('Catalog preview is ready.', { exact: true }).waitFor()
+    } finally { await reviewPage.close() }
+    assert.equal(git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'), 'refs/heads/main')
+    assert.equal((await request(page, deliveryPath)).data.publication, null)
+    assert.equal(await verifiedRuntime(page, project.id, baseline), url)
+    await stopPreview(page, review)
+
+    const published = await request(page, `${deliveryPath}/publish`, 'POST', { approved: true, base: baseline, head })
+    assert.equal(published.status, 200, JSON.stringify(published.data))
+    assert.equal(published.data.state, 'Published', published.data.publication?.message)
+    const { number } = published.data.publication.pullRequest
+    assert.equal((await request(page, `${review}/start`, 'POST', { head })).status, 409)
+    assert.equal((await request(page, `${review}/start`, 'POST', { number: number + 1, head })).status, 409)
+    assert.equal((await request(page, `${review}/start`, 'POST', { number, head })).status, 202)
+    await verifiedRuntime(page, project.id, head, feature)
+    git(remote, 'update-ref', branch, baseline, head)
+    try {
+      assert.equal((await request(page, `${review}/start`, 'POST', { number, head })).status, 409)
+      assert.equal((await request(page, review)).data.revision, head)
+    } finally { git(remote, 'update-ref', branch, head, baseline) }
+    assert.equal(await verifiedRuntime(page, project.id, baseline), url)
+    assert.equal(git(remote, 'rev-parse', 'main'), baseline)
+    t.diagnostic(`Local and linked PR previews served ${head.slice(0, 12)} on a separate port; wrong, moved and unlinked heads were refused.`)
 
     const earlier = await createFromApi(page, 'managed-resume')
     const old = `/projects/${earlier.id}`
     const oldApi = `/api/v1${old}`
-    previewProjects.add(earlier.id)
+    const wrongProjectReview = `${oldApi}/features/${feature}/delivery/branch-preview`
+    assert.equal((await request(page, wrongProjectReview)).status, 404)
+    assert.equal((await request(page, `${wrongProjectReview}/start`, 'POST', { number, head })).status, 404)
+    previews.add(`${oldApi}/app-preview`)
     await page.goto(`${old}/features/design`)
     await page.getByLabel('Feature name').fill('Existing catalog brief')
     await page.getByLabel('Specification', { exact: true }).fill('Preserve this earlier specification while completing the delivery setup.')
@@ -218,7 +257,7 @@ test('create and resume managed delivery without publishing a feature before rev
     scenarioPassed = true
   } finally {
     try {
-      const cleanup = await Promise.allSettled([...previewProjects].map(id => stopPreview(page, id)))
+      const cleanup = await Promise.allSettled([...previews].map(path => stopPreview(page, path)))
       const failures = cleanup.filter(result => result.status === 'rejected').map(result => result.reason)
       for (const error of failures) t.diagnostic(`Fixture preview cleanup: ${error.message}`)
       if (scenarioPassed && failures.length) throw new AggregateError(failures, 'Could not stop all fixture previews.')

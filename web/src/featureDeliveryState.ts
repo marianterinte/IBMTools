@@ -53,7 +53,7 @@ export function summarizeFailure(run: NonNullable<Delivery['evidence']>['run']) 
 export function mergeTarget(delivery: Delivery) {
   const pull = delivery.publication?.pullRequest
   const { evidence } = delivery
-  if (!pull || pull.merged || !['Published', 'PublishPartial'].includes(delivery.state)
+  if (delivery.revisionPendingPublication || !pull || pull.merged || !['Published', 'PublishPartial'].includes(delivery.state)
     || evidence?.run.status !== 'Passed' || evidence.run.commit !== pull.head || !evidence.diff) return null
   return { number: pull.number, repository: delivery.repository, base: delivery.base, head: pull.head, diff: evidence.diff }
 }

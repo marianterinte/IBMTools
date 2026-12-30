@@ -29,6 +29,8 @@ internal static partial class ProjectChatEndpoints
         project.MapGet("/features/{featureId:guid}/delivery", ReadWizardDelivery).Produces<WizardDelivery>().Produces(404).ProducesProblem(503);
         project.MapPost("/features/{featureId:guid}/delivery/resume", ResumeWizardDelivery).Produces<WizardAccepted>(202)
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        project.MapPost("/features/{featureId:guid}/delivery/adjust", QueueWizardRevision).WorkstationOnly().Produces<WizardAccepted>(202)
+            .ProducesValidationProblem().Produces(403).Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapGet("/features/{featureId:guid}/delivery/design", ReadWizardDesignLink).Produces<WizardDesign>().Produces(404).ProducesProblem(503);
         project.MapPost("/features/{featureId:guid}/delivery/design/read", ReadWizardDesign).AllowProjectMember().Produces<WizardDesign>().Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapPost("/features/{featureId:guid}/delivery/issue/read", ReadWizardIssue).AllowProjectMember().Produces<DotNetReactBootstrap.IssueObservation>().Produces(404).ProducesProblem(503);

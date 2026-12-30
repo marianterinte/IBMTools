@@ -26,6 +26,7 @@ export type Delivery = {
   boardStatus?: string; updatedAt: string; hasDesign: boolean; featureId?: string; checkProfile?: string; manualBrief?: boolean; hasPenpotFrame?: boolean
   criteriaCoverage?: { status: string; detail: string; commit?: string }[]
   managed?: boolean
+  canRequestRevision?: boolean; canReplaceRevision?: boolean; revisionPendingPublication?: boolean; revisionFromHead?: string
 }
 
 export const deliveryCheckProfiles: Record<string, string> = { Standard: 'Standard BA and FE checks', CreateDish: 'Create dish checks', DeleteDish: 'Delete dish checks' }

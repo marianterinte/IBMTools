@@ -122,7 +122,6 @@ try {
     $env:DemoAuth__SimplePasswords = 'false'
     $env:DemoAuth__ManagerPassword = $env:PRISM_RULE_MANAGER
     $env:DemoAuth__DeveloperPassword = $env:PRISM_RULE_DEVELOPER
-    [Environment]::SetEnvironmentVariable("ProjectIntelligence__SemanticProjects__$env:PRISM_RULE_PROJECT", 'true', 'Process')
     & $dotnet publish (Join-Path $api 'DevPrism.Api.csproj') -c Release -o $package -p:RestoreLockedMode=true; Checked
     & $dotnet tool run dotnet-ef database update --no-build --configuration Release --project (Join-Path $source 'src/DevPrism.Infrastructure') --startup-project $api
     Checked
@@ -141,7 +140,10 @@ try {
     $env:PRISM_CORE_DISPOSABLE = '1'
     $env:PRISM_CORE_MANAGER = $env:PRISM_RULE_MANAGER
     $env:PRISM_CORE_DEVELOPER = $env:PRISM_RULE_DEVELOPER
-    if ($ManagedDelivery) { & $node --test tools/e2e/managed-delivery.test.mjs; Checked }
+    if ($ManagedDelivery) {
+        & $node --test tools/e2e/managed-delivery.test.mjs; Checked
+        & $node --test tools/e2e/managed-adjustment.test.mjs; Checked
+    }
     else { & $node --test --test-concurrency=1 tools/e2e/team-v3.test.mjs tools/e2e/business-rules.test.mjs; Checked }
 } finally {
     if ($app -and !$app.HasExited) { Stop-Process -Id $app.Id }

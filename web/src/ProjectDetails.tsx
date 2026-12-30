@@ -4,6 +4,7 @@ import { DeleteProject } from './DeleteProject'
 import type { DeliveryProject } from './ProjectDelivery'
 import { ProjectDeliverySetup } from './ProjectDeliverySetup'
 import { ProjectSetupLinks } from './ProjectSetupLinks'
+import { SemanticProjectSettings } from './SemanticMemory'
 import { Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
 
 /** Uses the server's deletion capability and the same confirmation as Delivery settings. */
@@ -25,6 +26,7 @@ export function ProjectDetails({ project, canManageWorkstation }: { project: Del
           {project.canManage ? <Link className="button button-secondary" to={`${base}/delivery`}>Delivery settings</Link> : null}
         </div>
       </section>
+      <SemanticProjectSettings projectId={project.id} canManage={project.canManage === true} />
       {project.deliverySetup ? <ProjectDeliverySetup project={project} canManage={project.canManage === true && canManageWorkstation} /> : null}
       <ProjectSetupLinks project={project} canRecheck={project.canManage === true && canManageWorkstation} />
       {project.canDelete ? <DeleteProject project={project} /> : null}

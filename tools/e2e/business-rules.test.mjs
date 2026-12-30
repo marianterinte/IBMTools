@@ -42,6 +42,12 @@ test('semantic consent, citation validation and revision-aware decision impact',
   try {
     const manager = await signIn(browser, 'manager@prism.demo', process.env.PRISM_RULE_MANAGER)
     const developer = await signIn(browser, 'developer@prism.demo', process.env.PRISM_RULE_DEVELOPER)
+    const settings = `${root}/feature-memory/settings`
+    assert.equal((await request(developer, settings)).enabled, true)
+    await request(developer, settings, 'PUT', { enabled: false, expected: true }, 403)
+    assert.equal((await request(manager, settings, 'PUT', { enabled: false, expected: true })).enabled, false)
+    await request(developer, `${root}/feature-memory/semantic`, 'POST', { text: conflict }, 409)
+    assert.equal((await request(manager, settings, 'PUT', { enabled: true, expected: false })).enabled, true)
     const suffix = randomUUID().slice(0, 8)
     const ruleKey = `BOOKING-GAP-${suffix.toUpperCase()}`
     const feature = (page, key, name, description) => request(page, `${root}/features`, 'POST', { key, name, description }, 201)

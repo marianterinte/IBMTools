@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using DevPrism.Api.Ai;
 using DevPrism.Api.Mcp;
+using DevPrism.Infrastructure.Persistence;
 
 /// <summary>Runs and observes one operator-configured preview without inheriting Prism credentials.</summary>
 internal sealed partial class DishRatingPreview(IConfiguration config, IHostApplicationLifetime lifetime, GitHubRepoReader reader, DotNetReactBootstrap runner)
@@ -31,8 +32,8 @@ internal sealed partial class DishRatingPreview(IConfiguration config, IHostAppl
     private string? lastError;
     private string? lastMachineError;
     private string? pendingRestart;
-    private Status? branchTransition;
-    private (Guid Feature, string Message)? branchError;
+    private readonly Dictionary<Guid, Status> branchTransitions = [];
+    private readonly Dictionary<Guid, (Guid Feature, string Message)> branchErrors = [];
 
     /// <summary>Limits main-based preview builds to the same project and repository as the configured delivery runner.</summary>
     internal bool CanRestartFromMain(Guid projectId, string? repository) => ProfileFor(projectId) is not null
@@ -145,62 +146,79 @@ internal sealed partial class DishRatingPreview(IConfiguration config, IHostAppl
     }
 
     /// <summary>Observes the independent review pod without attributing another feature's runtime to this PR.</summary>
-    internal async Task<Status> ReadBranch(Guid projectId, Guid featureId, CancellationToken ct)
+    internal async Task<Status> ReadBranch(ProjectRecord project, Guid featureId, CancellationToken ct)
     {
-        if (BranchProfile(projectId) is not { } profile) return NotConfigured();
+        if (BranchProfile(project) is not { } profile) return NotConfigured();
         lock (gate)
         {
-            if (branchTransition is { } active) return active.FeatureId == featureId ? active : BranchBusy();
+            if (branchTransitions.TryGetValue(project.Id, out var active)) return active.FeatureId == featureId ? active : BranchBusy();
         }
+        var starter = !IsDemoProject(project.Id);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        var ownsPod = false;
         try
         {
-            if (!await IsRootlessConnectionReady(profile, deadline.Token)) return new("Unavailable", ConnectionUnavailable);
+            if (!await IsRootlessConnectionReady(profile, deadline.Token))
+                return new("Unavailable", "Start the local rootless Podman machine from App preview, then check this branch preview again.");
             var pod = await FindPod(profile, deadline.Token);
-            var ready = pod is { State: "Running", FeatureId: not null, Revision: not null } && await IsReady(profile, deadline.Token);
+            ownsPod = pod?.FeatureId == featureId;
+            Profile? running = null;
+            if (ownsPod && pod is { State: "Running", Revision: not null })
+            {
+                var candidate = starter ? await ResolveStarterPort(profile, pod.Id, deadline.Token) : profile;
+                if (await IsReady(candidate, deadline.Token, starter)) running = candidate;
+            }
             lock (gate)
             {
-                if (branchTransition is { } active) return active.FeatureId == featureId ? active : BranchBusy();
-                var error = branchError?.Feature == featureId ? branchError.Value.Message : null;
+                if (branchTransitions.TryGetValue(project.Id, out var active)) return active.FeatureId == featureId ? active : BranchBusy();
+                var error = branchErrors.TryGetValue(project.Id, out var failed) && failed.Feature == featureId ? failed.Message : null;
                 if (pod is null) return new(error is null ? "Stopped" : "Failed", error ?? "The branch preview is stopped.", CanStart: true);
                 if (pod.FeatureId != featureId)
                     return new("Occupied", error ?? "Another feature is using the branch preview slot. Starting this preview replaces it after the build.", CanStart: true);
-                return ready ? new("Ready", error ?? "The tested branch is running.", profile.Url, CanStart: true, CanStop: true,
+                return running is not null ? new("Ready", error ?? "The tested branch is running.", running.Url, CanStart: true, CanStop: true,
                     Revision: pod.Revision, RefreshFailed: error is not null, FeatureId: featureId)
                     : new("Unavailable", error ?? "The branch preview did not become ready.", CanStart: true, CanStop: true, FeatureId: featureId);
             }
         }
         catch (Exception ex) when (IsOperationFailure(ex) && !ct.IsCancellationRequested)
-        { return new("Unavailable", Explain(ex, "The branch preview could not be checked.")); }
+        {
+            return new("Unavailable", Explain(ex, "The branch preview could not be checked."),
+                CanStart: ownsPod, CanStop: ownsPod, FeatureId: ownsPod ? featureId : null);
+        }
     }
 
     /// <summary>Admits a tested-branch build or stops the preview currently owned by this feature.</summary>
-    internal Status RequestBranch(Guid projectId, Guid featureId, BranchSource? source)
+    internal Status RequestBranch(ProjectRecord project, Guid featureId, BranchSource? source = null, PreparedStarter? prepared = null)
     {
-        if (BranchProfile(projectId) is not { } profile || source is not null && !CanRestartFromMain(projectId, source.Repository)) return NotConfigured();
+        var start = source is not null || prepared is not null;
+        if (BranchProfile(project, forStop: !start) is not { } profile
+            || source is not null && !CanRestartFromMain(project.Id, source.Repository)
+            || prepared is not null && (IsDemoProject(project.Id) || !GitHubRepoReader.ValidCommit(prepared.Commit))) return NotConfigured();
         lock (gate)
         {
-            if (branchTransition is not null) return BranchBusy();
-            var receipt = new Status(source is null ? "Stopping" : "Starting",
-                source is null ? "Stopping this branch preview…" : "Building the exact tested commit in Podman…", FeatureId: featureId);
-            branchError = null;
-            branchTransition = receipt;
-            _ = Task.Run(() => ChangeBranch(profile, featureId, source));
+            if (branchTransitions.ContainsKey(project.Id)) return BranchBusy();
+            if (prepared is not null && !starterBuild.Wait(0)) return new("Busy", "Another starter is building. Try again when it finishes.");
+            var receipt = new Status(start ? "Starting" : "Stopping",
+                start ? "Building the exact tested commit in Podman…" : "Stopping this branch preview…", FeatureId: featureId);
+            branchErrors.Remove(project.Id);
+            branchTransitions[project.Id] = receipt;
+            _ = Task.Run(() => ChangeBranch(profile, featureId, source, prepared));
             return receipt;
         }
     }
 
     /// <summary>Builds or stops the independent review runtime with a bounded lifetime.</summary>
-    private async Task ChangeBranch(Profile profile, Guid featureId, BranchSource? source)
+    private async Task ChangeBranch(Profile profile, Guid featureId, BranchSource? source, PreparedStarter? prepared)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
-        deadline.CancelAfter(source is null ? TimeSpan.FromSeconds(25) : TimeSpan.FromMinutes(3));
+        deadline.CancelAfter(source is null && prepared is null ? TimeSpan.FromSeconds(25) : TimeSpan.FromMinutes(3));
         string? error = null;
         try
         {
             if (!await IsRootlessConnectionReady(profile, deadline.Token)) throw new PreviewFailure(ConnectionUnavailable);
-            if (source is not null) await Start(profile, source.Repository, deadline.Token, source, featureId);
+            if (prepared is not null) await Start(profile, null, deadline.Token, featureId: featureId, prepared: prepared);
+            else if (source is not null) await Start(profile, source.Repository, deadline.Token, source, featureId);
             else if (await FindPod(profile, deadline.Token) is { } pod && pod.FeatureId == featureId) await Remove(profile, pod.Id, deadline.Token);
         }
         catch (Exception ex) when (IsOperationFailure(ex))
@@ -209,8 +227,10 @@ internal sealed partial class DishRatingPreview(IConfiguration config, IHostAppl
         {
             lock (gate)
             {
-                branchError = error is null ? null : (featureId, error);
-                branchTransition = null;
+                if (error is null) branchErrors.Remove(profile.ProjectId);
+                else branchErrors[profile.ProjectId] = (featureId, error);
+                branchTransitions.Remove(profile.ProjectId);
+                if (prepared is not null) starterBuild.Release();
             }
         }
     }
@@ -282,7 +302,7 @@ internal sealed partial class DishRatingPreview(IConfiguration config, IHostAppl
     private async Task Start(Profile profile, string? repository, CancellationToken ct, BranchSource? branch = null, Guid? featureId = null,
         (string Slug, string Name)? starterProject = null, PreparedStarter? prepared = null)
     {
-        var starter = starterProject is not null;
+        var starter = starterProject is not null || prepared is not null;
         var app = starter ? "starter" : "DishRating";
         var apiProject = starter ? ProjectStarter.ApiProject : "DishRating.Api.csproj";
         var existing = await FindPod(profile, ct);
@@ -290,7 +310,7 @@ internal sealed partial class DishRatingPreview(IConfiguration config, IHostAppl
         {
             var running = starter ? await ResolveStarterPort(profile, existing.Id, ct) : profile;
             if (existing.State == "Running" && await IsReady(running, ct, starter)) return;
-            throw new PreviewFailure("Stop the existing preview before starting it again.");
+            if (featureId is null) throw new PreviewFailure("Stop the existing preview before starting it again.");
         }
 
         var context = Directory.CreateTempSubdirectory("prism-preview-");
@@ -581,8 +601,15 @@ internal sealed partial class DishRatingPreview(IConfiguration config, IHostAppl
         catch (Exception ex) when (IsOperationFailure(ex) && !ct.IsCancellationRequested) { return null; }
     }
 
-    private Profile? BranchProfile(Guid id) => ProfileFor(id) is { } profile
-        ? profile with { Name = profile.Name + "-review", Port = 5182 } : null;
+    private Profile? BranchProfile(ProjectRecord project, bool forStop = false)
+    {
+        if (IsDemoProject(project.Id)) return ProfileFor(project.Id) is { } demo
+            ? demo with { Name = demo.Name + "-review", Port = 5182 } : null;
+        return (ProjectEndpoints.ManagedSource(project) is not null || forStop && ProjectStarter.IsInitialized(project))
+            && StarterProfile(project.Id) is { } starter ? ReviewProfile(starter) : null;
+    }
+
+    private static Profile ReviewProfile(Profile starter) => starter with { Name = starter.Name + "-review" };
 
     /// <summary>Accepts only immutable SHA-256 IDs for resources and offline image inputs.</summary>
     private static bool IsId(string? id) => id is { Length: 64 } && id.All(char.IsAsciiHexDigitLower);

@@ -115,7 +115,8 @@ internal static partial class ProjectChatEndpoints
                 Base = basis, Model = credential.ModelId, Proposal = proposal, CanWriteBoard = github.Token?.CanWriteProjects == true,
                 TrackDuringExecution = false, BriefFeatureId = featureId, Branch = DotNetReactBootstrap.WizardFeatureBranch(id, proposal.Title),
                 PreviousRevision = row?.UpdatedAt, Files = null, PenpotContext = designContext, CheckProfile = checkProfile, Sources = currentSources,
-                CodeRulesRevision = project.CodeRulesRevision, CodeRules = ProjectCode.Guidance(project), ManagedWorkspace = managed?.Workspace };
+                CodeRulesRevision = project.CodeRulesRevision, CodeRules = ProjectCode.Guidance(project), ManagedWorkspace = managed?.Workspace,
+                Revision = null };
             var draft = new FeatureDeliveryPlanRecord { ProjectId = projectId, Id = id, Snapshot = JsonSerializer.Serialize(next), State = "Draft", UpdatedAt = clock.GetUtcNow() };
             db.FeatureDeliveryPlans.Add(draft);
             await db.SaveChangesAsync(ct);

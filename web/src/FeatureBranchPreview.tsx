@@ -1,14 +1,14 @@
 // ADR-41. Keep the running preview tied to a tested local or published revision.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, BusyStatus, Icon, Spinner } from './WorkspaceUi'
-import { deliveryPost, featureDeliveryRequest } from './featureDeliveryApi'
+import { deliveryPost, FeatureRequestError, featureDeliveryRequest } from './featureDeliveryApi'
 
 type BranchStatus = { state: string; message: string; url?: string; revision?: string; featureId?: string;
   canStart?: boolean; canStop?: boolean; refreshFailed?: boolean }
 
 /** Runs a single feature in the separate review pod, without touching the main preview or the PR. */
-export function FeatureBranchPreview({ projectId, featureId, number, branch, head, canStart }: {
-  projectId: string; featureId: string; number?: number; branch?: string; head: string; canStart: boolean
+export function FeatureBranchPreview({ projectId, featureId, number, branch, head, canStart, onAuthorize }: {
+  projectId: string; featureId: string; number?: number; branch?: string; head?: string; canStart: boolean; onAuthorize?: () => void
 }) {
   const cache = useQueryClient()
   const key = ['project', projectId, 'branch-preview', featureId]
@@ -24,29 +24,33 @@ export function FeatureBranchPreview({ projectId, featureId, number, branch, hea
     onError: () => { void cache.invalidateQueries({ queryKey: key, exact: true }) },
   })
   const data = status.isSuccess ? status.data : undefined
-  if (data?.state === 'NotConfigured') return null
   const active = change.isPending || ['Starting', 'Stopping', 'Busy'].includes(data?.state ?? '')
-  const ready = data?.state === 'Ready' && data.featureId === featureId && data.revision === head
-    && data.url === 'http://127.0.0.1:5182/'
-  return <section className="form-divider" aria-label="Branch preview">
-    <h3>Branch preview <code>{head.slice(0, 12)}</code></h3>
-    {branch ? <p className="secondary">Branch: <code>{branch}</code></p> : null}
-    {number === undefined ? <p className="secondary">Review the tested local commit here before publishing. No pull request is required.</p> : null}
+  const url = data?.url && /^http:\/\/127\.0\.0\.1:\d{1,5}\/$/.test(data.url) ? data.url : undefined
+  const matching = head && data?.state === 'Ready' && data.featureId === featureId && data.revision === head && url
+  const ready = matching && !data.refreshFailed
+  const authorizationRequired = change.error instanceof FeatureRequestError && change.error.code === 'RepositoryAuthorization'
+  return <section className="delivery-next feature-preview-card" aria-label="Local feature preview">
+    <span className="icon-tile"><Icon name="play" /></span>
+    <div><h3>Local feature preview</h3>
+    <p>{head ? <>Run the full app in Podman from <code title={branch}>{head.slice(0, 12)}</code>.</> : 'A new preview is available after the adjustment passes its checks.'}</p>
     {active || status.isPending ? <BusyStatus>{change.isPending
       ? change.variables === 'start' ? 'Requesting the tested branch preview in Podman…' : 'Stopping the branch preview…'
       : data?.message ?? 'Checking the branch preview…'}</BusyStatus>
-      : <p role="status">{data?.state === 'Ready' && !ready ? 'A different commit is running. Start a preview for this tested commit.'
+      : <p role="status">{data?.state === 'Ready' && !matching ? 'The running preview is from an earlier commit.'
         : data?.message ?? (status.isError ? 'Branch preview status unavailable.' : '')}
-        {ready ? <> <Badge tone={data.refreshFailed ? 'warning' : 'good'}>Tested commit running</Badge></> : null}</p>}
-    <div className="button-row">
-      {canStart && data?.canStart && !ready ? <button type="button" className="button button-secondary" disabled={active}
-        onClick={() => change.mutate('start')}><Icon name="play" /> Run branch preview</button> : null}
-      {ready && !active ? <a className="button button-primary" href={data.url} target="_blank" rel="noopener noreferrer">Open branch preview <Icon name="arrow" /></a> : null}
-      {data?.canStop ? <button type="button" className="button button-secondary" disabled={active}
-        onClick={() => change.mutate('stop')}>Stop branch preview</button> : null}
-      {status.isError || data?.state === 'Unavailable' && !data.canStart ? <button type="button" className="button button-secondary"
+        {ready ? <> <Badge tone="good">Tested commit running</Badge></> : null}</p>}
+      {change.error ? <p className="notice error" role="alert">{change.error.message}</p> : null}
+    </div>
+    <div className="wizard-inline-actions">
+      {head && data?.canStart && !ready ? <button type="button" className="button wizard-blue" disabled={active || !canStart}
+        onClick={() => change.mutate('start')}><Icon name="play" /> Test local feature</button> : null}
+      {ready && !active ? <a className="button wizard-blue" href={url} target="_blank" rel="noopener noreferrer">Open local preview <Icon name="arrow" /></a> : null}
+      {authorizationRequired && onAuthorize ? <button type="button" className="button wizard-blue" onClick={onAuthorize}>Reconnect GitHub</button> : null}
+      {data?.state === 'PodmanStopped' ? <a className="button wizard-blue" href={`/projects/${projectId}/preview`}>Open App preview</a> : null}
+      {data?.canStop ? <button type="button" className="button wizard-blue" disabled={active}
+        onClick={() => change.mutate('stop')}>Stop preview</button> : null}
+      {status.isError || data?.state === 'Unavailable' && !data.canStart ? <button type="button" className="button wizard-blue"
         disabled={status.isFetching} onClick={() => void status.refetch()}>{status.isFetching ? <><Spinner small /> Checking preview…</> : 'Check preview status'}</button> : null}
     </div>
-    {change.error ? <p className="notice error" role="alert">{change.error.message}</p> : null}
   </section>
 }

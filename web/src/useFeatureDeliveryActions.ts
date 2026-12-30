@@ -37,6 +37,11 @@ export function useFeatureDeliveryActions({ projectId, featureId, onReviewed, on
       onReviewed(result)
     },
   })
+  const adjust = useMutation({
+    mutationFn: (input: { base: string; head: string; feedback: string }) =>
+      featureDeliveryRequest(`${path}/adjust`, deliveryPost({ approved: true, ...input })),
+    onSettled: () => cache.invalidateQueries({ queryKey: key, exact: true }),
+  })
   const publish = useMutation({
     mutationKey: featurePublishKey(projectId, featureId),
     mutationFn: ({ mode, ...target }: PublishCommand) => featureDeliveryRequest<Delivery>(`${path}/publish`,
@@ -71,5 +76,5 @@ export function useFeatureDeliveryActions({ projectId, featureId, onReviewed, on
       void cache.invalidateQueries({ queryKey: sourceKey })
     },
   })
-  return { resume, review, publish, merge, reconcile }
+  return { resume, review, adjust, publish, merge, reconcile }
 }

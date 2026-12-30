@@ -18,4 +18,5 @@ public sealed class ProjectRecord
     public long? CodeRulesRevision { get; set; }
     public string? Provisioning { get; set; }
     public string? StarterTemplate { get; set; }
+    public bool? SemanticAnalysisEnabled { get; set; }
 }

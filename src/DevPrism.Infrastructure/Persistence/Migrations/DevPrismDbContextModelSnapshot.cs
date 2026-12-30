@@ -661,6 +661,11 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("provisioning");
 
+                    b.Property<bool?>("SemanticAnalysisEnabled")
+                        .IsConcurrencyToken()
+                        .HasColumnType("boolean")
+                        .HasColumnName("semantic_analysis_enabled");
+
                     b.Property<string>("Slug")
                         .IsRequired()
                         .HasMaxLength(80)

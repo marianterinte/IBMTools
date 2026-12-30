@@ -16,10 +16,18 @@ internal sealed class ManagedDeliveryModel : HttpMessageHandler
         if (input.RootElement.TryGetProperty("sources", out var files))
         {
             const string path = "web/src/main.jsx";
-            const string before = "<p>Aplicația React rulează.</p>";
-            const string after = "<p>Catalog preview is ready.</p>";
+            var feedback = input.RootElement.TryGetProperty("revisionFeedback", out var adjustment) && adjustment.ValueKind == JsonValueKind.String
+                ? adjustment.GetString() : null;
+            var (before, after) = feedback switch
+            {
+                "Fixture: fail the adjusted React build." => ("<p>Catalog preview is ready.</p>", "<p>Broken revision"),
+                "Make the confirmation visually prominent." => ("<p>Catalog preview is ready.</p>", "<p><strong>Catalog preview is ready.</strong></p>"),
+                "Move the prominent confirmation into a footer." => ("<p><strong>Catalog preview is ready.</strong></p>", "<footer><strong>Catalog preview is ready.</strong></footer>"),
+                null => ("<p>Aplicația React rulează.</p>", "<p>Catalog preview is ready.</p>"),
+                _ => throw new InvalidOperationException("Unexpected fixture feedback."),
+            };
             var source = files.EnumerateArray().Single(item => item.GetProperty("path").GetString() == path).GetProperty("text").GetString()!;
-            if (!source.Contains(before, StringComparison.Ordinal)) throw new InvalidOperationException("The fixture starter was not supplied.");
+            if (!source.Contains(before, StringComparison.Ordinal)) throw new InvalidOperationException("The expected tested source was not supplied.");
             result = new { edits = new[] { new { path, before, after } } };
         }
         else

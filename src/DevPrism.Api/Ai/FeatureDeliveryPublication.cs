@@ -23,11 +23,15 @@ internal static partial class ProjectChatEndpoints
                 var view = WizardView(row);
                 if (view.Evidence is not { Run: { Status: "Passed", Commit: { } head }, Diff: { } diff } evidence
                     || profiles.Find(IbmProfiles.CodingAgents) is not { } profile) return Conflict("The tested diff or IBM profile is not available.");
+                var target = ReadWizardSnapshot(row);
+                var reviewCriteria = string.Join('\n', view.Proposal.AcceptanceCriteria);
+                if (target.Revision is { } revision)
+                    reviewCriteria += "\nApproved adjustment feedback: " + revision.Feedback;
                 var checks = evidence.Run.Message + "\n" + string.Join('\n', (evidence.Run.Output ?? "").Split('\n')
                     .Where(line => line.StartsWith("Prism: ", StringComparison.Ordinal)));
                 var project = await db.Projects.AsNoTracking().SingleAsync(item => item.Id == projectId, ct);
                 var review = await model.ReadFeatureReview(profile, expectedModel: null, diff,
-                    string.Join('\n', view.Proposal.AcceptanceCriteria), checks, ct, ProjectCode.Guidance(project), new(projectId, "Code review", featureId));
+                    reviewCriteria, checks, ct, ProjectCode.Guidance(project), new(projectId, "Code review", featureId));
                 if (review.Answer is not { } answer)
                     return Conflict($"IBM review was not available ({review.State}). You can still review the tested diff in Prism.");
                 row.Evidence = JsonSerializer.Serialize(evidence with { Review = new(head, answer.Message) });
@@ -54,11 +58,14 @@ internal static partial class ProjectChatEndpoints
             if (row is null) return Results.NotFound();
             if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return ClosedFeature();
             var view = WizardView(row);
-            if (view.Evidence is not { Run: { Status: "Passed", Branch: { } branch, Commit: { } head }, Diff: { } diff }
+            if (view.Evidence is not { Run: { Status: "Passed", Commit: { } head }, Diff: { } diff }
                 || view.Base != input.Base || head != input.Head) return Conflict("The approved diff no longer matches the tested artifact.");
-            if (row.State == "Published" && !input.SyncBoard) return Results.Ok(view);
+            if (row.State == "Published" && !input.SyncBoard && !view.RevisionPendingPublication) return Results.Ok(view);
             if (row.State is not ("ReadyToPublish" or "PublishPartial" or "PublishUnknown" or "Published")) return Conflict("There is no publishable result for this feature.");
             var target = ReadWizardSnapshot(row);
+            var branch = WizardBranch(row.Id, target);
+            if (view.Evidence.Run.Branch != (target.Revision?.LocalBranch ?? branch)) return Conflict("The tested branch changed. Review delivery again.");
+            if (input.SyncBoard && view.RevisionPendingPublication) return Conflict("Publish the revised commit before updating the board.");
             var managed = await ReadManagedDeliveryProject(projectId, target, db, ct);
             if (target.ManagedWorkspace is not null && managed is null) return Conflict("The project's delivery workspace changed.");
             if (managed is not null && await runner.OpenManagedDelivery(managed, ct) is null) return MainReadProblem("RepositoryAuthorization");
@@ -132,7 +139,9 @@ internal static partial class ProjectChatEndpoints
                 result = await runner.Deliver(projectId, row.Id, new(target.Repo, target.Base), branch, head, board,
                     null, token, view.Proposal, featureId, approvedBranch: WizardBranch(row.Id, target), setFeatureTodo: false,
                     progress: (stage, cancel) => SaveWizardStage(db, row, stage, clock, cancel), expectedIssue: view.Publication?.IssueUrl,
-                    publishCodeOnly: true, checkpoint: SaveReceipt, issueAttempted: issueAttempted, recordIssueAttempt: RecordIssueAttempt, managed: managed);
+                    publishCodeOnly: true, checkpoint: SaveReceipt, issueAttempted: issueAttempted, recordIssueAttempt: RecordIssueAttempt, managed: managed,
+                    revision: target.Revision);
+            var confirmedCurrent = result.PullRequest is { } confirmed && confirmed.Head == head && result.IssueUrl is not null;
             result = result with { BranchUrl = result.BranchUrl ?? view.Publication?.BranchUrl, IssueUrl = result.IssueUrl ?? view.Publication?.IssueUrl,
                 PullRequest = result.PullRequest ?? view.Publication?.PullRequest, BoardUrl = result.BoardUrl ?? view.Publication?.BoardUrl };
             if (result.Status == "MainMoved" && (view.State is "PublishUnknown" or "PublishPartial"))
@@ -154,8 +163,8 @@ internal static partial class ProjectChatEndpoints
             row.Publication = JsonSerializer.Serialize(new WizardPublication(result, observedStatus, IssueAttempted: issueAttempted));
             row.State = result.Status switch
             {
-                "MainMoved" => "NeedsNewPlan",
-                _ when result is { PullRequest: not null, IssueUrl: not null } => "Published",
+                "MainMoved" when target.Revision?.Pull is null => "NeedsNewPlan",
+                _ when confirmedCurrent => "Published",
                 "DeliveryUnconfirmed" or "PushUnconfirmed" or "IssueUnconfirmed" or "PullUnconfirmed" => "PublishUnknown",
                 _ => "PublishPartial",
             };
@@ -192,8 +201,8 @@ internal static partial class ProjectChatEndpoints
                 if (row is null) return Results.NotFound();
                 if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return ClosedFeature();
                 var current = WizardView(row);
-                if (current.State is not ("Published" or "PublishPartial") || current.Publication?.PullRequest is not { } pull
-                    || current.Evidence is not { Run: { Status: "Passed", Branch: { } branch, Commit: { } tested }, Diff: { } diff }
+                if (current.RevisionPendingPublication || current.State is not ("Published" or "PublishPartial") || current.Publication?.PullRequest is not { } pull
+                    || current.Evidence is not { Run: { Status: "Passed", Commit: { } tested }, Diff: { } diff }
                     || pull.Number != input.Number || pull.Head != tested || pull.Head != input.Head
                     || pull.Base != current.Base || pull.Base != input.Base) return Conflict("Review the currently tested PR commit before merging.");
                 if (pull.Merged) return Results.Ok(current);
@@ -205,7 +214,7 @@ internal static partial class ProjectChatEndpoints
                 if (await runner.ReadFeatureDiff(projectId, current.Repository, current.Base, tested, ct, managed) != diff)
                     return Conflict("The original tested diff could not be verified.");
                 DotNetReactBootstrap.PullRequest? merged;
-                try { merged = await runner.MergeFeature(projectId, current.Repository, branch, pull, ct, managed); }
+                try { merged = await runner.MergeFeature(projectId, current.Repository, WizardBranch(row.Id, target), pull, ct, managed); }
                 catch (Exception error) when (!ct.IsCancellationRequested && error is (HttpRequestException or IOException or OperationCanceledException or JsonException))
                 { return Conflict("GitHub did not confirm the merge. Read the current PR before trying again."); }
                 if (merged is not { Merged: true }) return Conflict("Merge was not confirmed. Check the PR head, main, and GitHub requirements.");

@@ -199,9 +199,9 @@ test('new project: four linked designs, tested commits and cumulative previews',
       await review.getByRole('button', { name: 'Push changes and open PR' }).waitFor()
       await review.getByRole('button', { name: 'Close code review' }).click()
       assert.equal((await request(page, deliveryPath)).data.publication, null)
-      await page.getByRole('button', { name: 'Run branch preview' }).click()
+      await page.getByRole('button', { name: 'Test local feature' }).click()
       try {
-        const link = page.getByRole('link', { name: 'Open branch preview' })
+        const link = page.getByRole('link', { name: 'Open local preview' })
         await link.waitFor({ timeout: 120_000 })
         assert.equal((await request(page, `${deliveryPath}/branch-preview`)).data.revision, sha)
         const preview = await browser.newPage({ viewport: { width: 390, height: 800 } })

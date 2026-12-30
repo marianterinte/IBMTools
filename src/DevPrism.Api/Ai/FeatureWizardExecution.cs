@@ -132,7 +132,7 @@ internal static partial class ProjectChatEndpoints
         if (row is null) return Results.NotFound();
         if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return ClosedFeature();
         var target = ReadWizardSnapshot(row);
-        if (target.PenpotContext is not null && !context.User.IsInRole(WorkspaceAccess.Manager)) return Results.StatusCode(403);
+        if ((target.PenpotContext is not null || target.Revision is not null) && !context.User.IsInRole(WorkspaceAccess.Manager)) return Results.StatusCode(403);
         if (target.Base != input.Base) return Conflict("The approved base changed. Refresh this feature.");
         if (!await WizardTargetCurrent(projectId, target, db, ct) || !await CodeRulesCurrent(projectId, target, db, ct))
             return Conflict("Project context or Code rules changed. Review a fresh plan for this feature.");
@@ -156,7 +156,7 @@ internal static partial class ProjectChatEndpoints
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         if (!await LockBriefProject(projectId, db, ct)) return Results.NotFound();
         if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return ClosedFeature();
-        var snapshot = managed ? JsonSerializer.Serialize(target with { ApprovedBy = db.WorkspaceUserId }) : row.Snapshot;
+        var snapshot = managed || target.Revision is not null ? JsonSerializer.Serialize(target with { ApprovedBy = db.WorkspaceUserId }) : row.Snapshot;
         var count = await db.FeatureDeliveryPlans.Where(item => item.ProjectId == projectId && item.Id == row.Id && item.State == row.State && item.UpdatedAt == row.UpdatedAt)
             .ExecuteUpdateAsync(set => set.SetProperty(item => item.State, "Queued").SetProperty(item => item.UpdatedAt, clock.GetUtcNow())
                 .SetProperty(item => item.Snapshot, snapshot), ct);

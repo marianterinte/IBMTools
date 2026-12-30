@@ -62,7 +62,7 @@ internal static partial class ProjectChatEndpoints
         DotNetReactBootstrap runner, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
     {
         var view = await ReadSavedDelivery(projectId, featureId, db, runner, ct);
-        if (view?.Publication?.PullRequest is not { } pull || view.Evidence?.Run.Branch is not { } branch) return Results.NotFound();
+        if (view?.Publication?.PullRequest is not { } pull || (view.Branch ?? view.Evidence?.Run.Branch) is not { } branch) return Results.NotFound();
         var managed = await CurrentManagedDelivery(projectId, view.Repository, db, ct);
         return Results.Ok(await runner.ReadDeliveredPull(projectId, view.Repository, branch, pull.Number, ct, verifyMain: true, managed: managed));
     });

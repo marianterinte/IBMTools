@@ -13,7 +13,7 @@
   padding-top: 1rem;
   border-top: 1px solid var(--line);
 }
-.new-project-dialog .create-dialog-actions .button { min-height: 2.75rem; }
+.new-project-dialog .create-dialog-actions .button { inline-size: 14rem; max-inline-size: 100%; min-height: 2.75rem; }
 
 .project-setup-steps {
   display: grid;

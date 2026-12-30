@@ -17,9 +17,42 @@ internal static class SemanticMemory
 
     internal static void MapSemanticMemory(this RouteGroupBuilder api)
     {
+        api.MapGet("/projects/{projectId:guid}/feature-memory/settings", ReadSettings).Produces<Settings>().Produces(404);
+        api.MapPut("/projects/{projectId:guid}/feature-memory/settings", SaveSettings).Produces<Settings>().Produces(404).ProducesProblem(409);
         api.MapPost("/projects/{projectId:guid}/feature-memory/semantic", CheckDraft).AllowProjectMember();
         api.MapPost("/projects/{projectId:guid}/features/{featureId:guid}/team-delivery/semantic", CheckSaved).AllowProjectMember();
     }
+
+    internal sealed record Settings(bool Enabled, bool Allowed);
+    internal sealed record SettingsChange(bool Enabled, bool Expected);
+
+    private static bool Allowed(IConfiguration config, Guid projectId) =>
+        config.GetValue<bool?>("ProjectIntelligence:SemanticAnalysisAllowed") is not false
+        && config.GetValue<bool?>($"ProjectIntelligence:SemanticProjects:{projectId:D}") is not false;
+
+    private static async Task<IResult> ReadSettings(Guid projectId, DevPrismDbContext db, IConfiguration config, CancellationToken ct)
+    {
+        var enabled = await WorkspaceAccess.Visible(db).Where(project => project.Id == projectId)
+            .Select(project => (bool?)(project.SemanticAnalysisEnabled ?? true)).SingleOrDefaultAsync(ct);
+        return enabled is bool value ? Results.Ok(new Settings(value, Allowed(config, projectId))) : Results.NotFound();
+    }
+
+    private static async Task<IResult> SaveSettings(Guid projectId, SettingsChange input, DevPrismDbContext db, IConfiguration config, CancellationToken ct)
+    {
+        var project = await WorkspaceAccess.Visible(db).SingleOrDefaultAsync(item => item.Id == projectId, ct);
+        if (project is null) return Results.NotFound();
+        if (!Allowed(config, projectId)) return Results.Problem(statusCode: 409, title: "Workstation policy disables semantic analysis for this project.");
+        if (input.Expected != (project.SemanticAnalysisEnabled ?? true)) return SettingsChanged();
+        project.SemanticAnalysisEnabled = input.Enabled;
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException) { return SettingsChanged(); }
+        return Results.Ok(new Settings(input.Enabled, true));
+    }
+
+    private static IResult SettingsChanged() => Results.Problem(statusCode: 409, title: "Project settings changed. Reload and try again.");
+
+    private static Task<bool> Enabled(Guid projectId, DevPrismDbContext db, CancellationToken ct) =>
+        WorkspaceAccess.Visible(db).AnyAsync(project => project.Id == projectId && project.SemanticAnalysisEnabled != false, ct);
 
     private static Task<IResult> CheckDraft(Guid projectId, Input input, DevPrismDbContext db, IConfiguration config,
         IbmProfiles profiles, OpenCodeModelProbe model, IMemoryCache cache, CancellationToken ct) =>
@@ -32,8 +65,7 @@ internal static class SemanticMemory
     private static async Task<IResult> Check(Guid projectId, Guid? featureId, Input input, DevPrismDbContext db, IConfiguration config,
         IbmProfiles profiles, OpenCodeModelProbe model, IMemoryCache cache, CancellationToken ct)
     {
-        if (!config.GetValue<bool>($"ProjectIntelligence:SemanticProjects:{projectId:D}"))
-            return Results.Problem(statusCode: 409, title: "Semantic analysis is not approved for this project. Local discovery remains available.");
+        if (!Allowed(config, projectId)) return Results.Problem(statusCode: 409, title: "Workstation policy disables semantic analysis for this project. Local discovery remains available.");
         if (db.WorkspaceUserId is not Guid actor) return Results.Unauthorized();
         ProbeCredentialFor(profiles, out var credential);
         if (credential is null) return Results.Problem(statusCode: 409, title: "Configure an approved IBM OpenCode model first.");
@@ -41,6 +73,8 @@ internal static class SemanticMemory
             return Results.Problem(statusCode: 400, title: "Enter 8–3,200 characters to analyze.");
         try
         {
+            if (!await Enabled(projectId, db, ct))
+                return Results.Problem(statusCode: 409, title: "Semantic analysis is off in Project settings. Local discovery remains available.");
             var batch = await Prepare(projectId, featureId, input.Text, input.ExcludeFeatureId, credential.ModelId, db, ct);
             if (batch is null) return Results.NotFound();
             if (Sensitive(batch.Proposed, credential.ApiKey) || batch.Sources.Any(item => Sensitive(item.Text, credential.ApiKey)))
@@ -56,8 +90,7 @@ internal static class SemanticMemory
                 title: $"Semantic analysis did not complete ({observed.State}). Local discovery remains available.");
             ProbeCredentialFor(profiles, out var current);
             if (current?.ModelId != credential.ModelId || current.ApiKey != credential.ApiKey
-                || !config.GetValue<bool>($"ProjectIntelligence:SemanticProjects:{projectId:D}")
-                || !await WorkspaceAccess.Visible(db).AnyAsync(project => project.Id == projectId, ct)
+                || !Allowed(config, projectId) || !await Enabled(projectId, db, ct)
                 || (await Prepare(projectId, featureId, input.Text, input.ExcludeFeatureId, credential.ModelId, db, ct))?.Version != batch.Version)
                 return Stale();
             var matches = observed.Matches!.Select(match =>

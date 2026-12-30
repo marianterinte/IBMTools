@@ -4,7 +4,7 @@
 
 ## Activare și verificare
 
-În profilul privat al stației, activează `ProjectIntelligence:SemanticProjects:<project-id>` numai pentru proiectul aprobat și configurează modelul IBM OpenCode. **Analyze conflicts with AI** pregătește local maximum opt fragmente; **Send these excerpts to IBM** este o a doua acțiune, după verificarea textului și a modelului. Analiza nu citește furnizori prin MCP. Dacă modelul sau lotul s-a schimbat, este necesară o nouă previzualizare. În Team review, o confirmare este legată de o referință tranzitorie a analizei, disponibilă utilizatorului timp de zece minute.
+Analiza semantică este disponibilă implicit. Managerul poate opri funcția în **Projects → Details → Project intelligence**. Pentru a bloca funcția la nivelul stației, setează `ProjectIntelligence:SemanticAnalysisAllowed=false`; o politică explicită `ProjectIntelligence:SemanticProjects:<project-id>=false` rămâne respectată. Configurează modelul IBM OpenCode pentru comparație. **Analyze conflicts with AI** pregătește local maximum opt fragmente; **Send these excerpts to IBM** este o a doua acțiune, după verificarea textului și a modelului. Dacă modelul sau lotul s-a schimbat, este necesară o nouă previzualizare. În Team review, referința analizei rămâne disponibilă zece minute.
 
 Proba Chrome pe PostgreSQL izolat a verificat consimțământul, citatele literale, respingerea unui citat inventat și a unei revizii vechi, izolarea între proiecte și înregistrarea verdictului fără duplicare. Recuperarea este lexicală, cu un eșantion de decizii; comparatorul este semantic. Nu am rulat IBM live și nu avem încă un scor pe corpusul etichetat de minimum 24 de cazuri. Vezi [repetiția reproductibilă](../tools/e2e/README.md#conflicte-semantice-și-impact).
 

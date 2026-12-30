@@ -267,7 +267,9 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
                 {baseChanged ? <p className="notice" role="status">GitHub main changed. Go back to review a fresh plan on the new commit.</p> : null}
                 {!runnerReady && !available.isFetching ? <p className="notice" role="status">{available.data?.runner === 'NotConfigured' ? 'The local coding runner is not configured for this repository.' : 'Start the local Podman runner before implementation.'} <button className="button button-secondary" type="button" onClick={() => void available.refetch()}>Check runner again</button></p> : null}
                </> : briefId ? <>
-                  <p>{enabled ? 'Prism verifies the runner’s main commit and keeps the existing feature and any confirmed issue.' : 'The brief and any confirmed issue stay saved. Repository checks below are independent of the local runner.'}</p>
+                   {!available.isFetching && !draft.isPending ? <p role="status">{enabled
+                     ? 'Setup is ready. Select Review plan to prepare the plan for this saved feature.'
+                     : 'Your feature is saved. Resolve the delivery setup above to prepare a plan.'}</p> : null}
                  {enabled && savedBrief.data?.hasPenpotFrame && account?.account.canManageWorkstation ? <div className="wizard-field">
                    <ToggleSwitch checked={usePenpot} disabled={pending} onChange={setUsePenpot}>Use the reviewed Penpot design in code</ToggleSwitch>
                   {usePenpot ? <small>Keep the attached frame’s page as the only Penpot tab connected to MCP. Prism reads the frame for your review; starting implementation sends that snapshot to IBM.</small> : null}

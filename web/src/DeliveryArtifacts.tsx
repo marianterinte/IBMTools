@@ -13,6 +13,7 @@ export function DeliveryArtifacts({ projectId, featureId, delivery, pullRead, pu
     <div className="delivery-artifacts">
       <article className="delivery-artifact"><strong>Code</strong><p>{evidence?.run.branch ? <code>{evidence.run.branch}</code> : 'Branch not created yet'}</p>
         {evidence?.run.commit ? <p>Tested SHA: <code>{evidence.run.commit.slice(0, 12)}</code></p> : null}
+        {delivery.revisionPendingPublication && pull ? <p>Last confirmed PR head: <code>{pull.head.slice(0, 12)}</code>.</p> : null}
         {publication?.branchUrl ? <a href={publication.branchUrl} target="_blank" rel="noreferrer">Open branch in GitHub</a> : null}</article>
       <article className="delivery-artifact"><strong>Issue &amp; board</strong><p>{publication?.issueUrl ? `Issue #${publication.issueUrl.split('/').at(-1)}` : 'Issue not confirmed'}</p>
         {publication?.issueUrl && delivery.board ? <FeatureBoardStatus key={`${publication.issueUrl}:${delivery.boardStatus ?? ''}`}

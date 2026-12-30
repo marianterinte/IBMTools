@@ -20,6 +20,10 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
         internal string FullName => $"{Owner}/{Slug}";
         internal string Node => $"fixture-repository-{Number}";
         internal string? Board { get; set; }
+        internal string? IssueTitle { get; set; }
+        internal string? IssueBody { get; set; }
+        internal string? PullTitle { get; set; }
+        internal string? PullBranch { get; set; }
     }
 
     /// <summary>Maps only the synthetic owner and a canonical slug to a local bare repository.</summary>
@@ -60,12 +64,53 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
                 Repositories.Add(slug, repo);
                 return Response(HttpStatusCode.Created);
             }
-            if (url.AbsolutePath.StartsWith($"/repos/{Owner}/", StringComparison.Ordinal) && request.Method == HttpMethod.Get
-                && Repositories.TryGetValue(url.AbsolutePath.Split('/')[^1], out var found))
-                return Response(HttpStatusCode.OK, new { full_name = found.FullName, node_id = found.Node, description = found.Marker, @private = true });
+            if (url.AbsolutePath.Split('/') is ["", "repos", Owner, var repositorySlug, .. var path]
+                && Repositories.TryGetValue(repositorySlug, out var found)) return Repository(found, path, request.Method, input?.RootElement);
             if (url.AbsolutePath == "/graphql" && input is not null) return Graph(input.RootElement);
             return Response(HttpStatusCode.NotFound);
         }
+    }
+
+    private static HttpResponseMessage Repository(Repo repo, string[] path, HttpMethod method, JsonElement? input)
+    {
+        const int issue = 1;
+        const int pull = 2;
+        if (method == HttpMethod.Get && path.Length == 0)
+            return Response(HttpStatusCode.OK, new { full_name = repo.FullName, node_id = repo.Node, description = repo.Marker, @private = true });
+
+        object Issue() => new { number = issue, node_id = $"fixture-issue-{repo.Number}", title = repo.IssueTitle,
+            body = repo.IssueBody, state = "open", html_url = $"https://github.com/{repo.FullName}/issues/{issue}" };
+        if (path is ["issues"])
+        {
+            if (method == HttpMethod.Get) return Response(HttpStatusCode.OK, repo.IssueTitle is null ? [] : new[] { Issue() });
+            if (method == HttpMethod.Post && repo.IssueTitle is null && input is { } value)
+            {
+                repo.IssueTitle = value.GetProperty("title").GetString();
+                repo.IssueBody = value.GetProperty("body").GetString();
+                return Response(HttpStatusCode.Created, Issue());
+            }
+        }
+
+        object Pull()
+        {
+            var bare = new Uri(Remote(repo.FullName)).LocalPath;
+            var repository = new { full_name = repo.FullName };
+            return new { number = pull, title = repo.PullTitle, state = "open", draft = false, merged = false, mergeable = true,
+                head = new { repo = repository, @ref = repo.PullBranch, sha = Git(bare, "rev-parse", "refs/heads/" + repo.PullBranch) },
+                @base = new { repo = repository, @ref = "main", sha = Git(bare, "rev-parse", "refs/heads/main") } };
+        }
+        if (path is ["pulls"])
+        {
+            if (method == HttpMethod.Get) return Response(HttpStatusCode.OK, repo.PullBranch is null ? [] : new[] { Pull() });
+            if (method == HttpMethod.Post && repo.PullBranch is null && input is { } value)
+            {
+                repo.PullBranch = value.GetProperty("head").GetString();
+                repo.PullTitle = value.GetProperty("title").GetString();
+                return Response(HttpStatusCode.Created, Pull());
+            }
+        }
+        if (path is ["pulls", "2"] && method == HttpMethod.Get && repo.PullBranch is not null) return Response(HttpStatusCode.OK, Pull());
+        return Response(HttpStatusCode.NotFound);
     }
 
     private static HttpResponseMessage Graph(JsonElement input)
@@ -112,18 +157,20 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
         Git(bare, "config", "uploadpack.allowFilter", "true");
     }
 
-    private static void Git(string directory, params string[] args)
+    private static string Git(string directory, params string[] args)
     {
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("PRISM_MANAGED_GIT")!)
-        { WorkingDirectory = directory, UseShellExecute = false, RedirectStandardError = true };
+        { WorkingDirectory = directory, UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true };
         foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
             start.Environment.Remove(key);
         start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
         start.Environment["GIT_CONFIG_GLOBAL"] = "NUL";
         foreach (var arg in new[] { "-c", "user.name=Prism fixture", "-c", "user.email=fixture@localhost", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false" }.Concat(args)) start.ArgumentList.Add(arg);
         using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEnd();
         if (!process.WaitForExit(10000) || process.ExitCode != 0) throw new InvalidOperationException("Could not prepare fixture Git: " + error);
+        return output.GetAwaiter().GetResult().Trim();
     }
 
     private static HttpResponseMessage Response(HttpStatusCode status, object? body = null) => new(status)

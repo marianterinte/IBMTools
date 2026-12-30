@@ -401,13 +401,16 @@ test('New feature previews Penpot design in the wizard and saves it without a ca
     await page.getByLabel('Describe the feature').fill('Make an accessible room reservation form.')
     await page.getByRole('button', { name: 'Next', exact: true }).click()
     await page.getByLabel('Design option').selectOption('penpot-ai')
+    const brief = page.getByRole('region', { name: 'Feature brief' })
+    const specAction = brief.getByRole('button', { name: 'Generate specification with AI' })
+    assert.equal(await specAction.evaluate(button => Boolean(button.closest('.panel-heading'))), true)
     await page.getByLabel('Feature name', { exact: true }).fill('Room reservation form')
     await page.getByRole('button', { name: 'Generate visual draft with IBM' }).click()
     await page.getByRole('img', { name: 'Proposed Penpot frame' }).waitFor()
     await page.getByRole('button', { name: 'View full screen' }).click()
     await page.getByRole('dialog', { name: 'Penpot design preview' }).waitFor()
     await page.getByRole('button', { name: 'Close preview' }).click()
-    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByRole('button', { name: 'Save design', exact: true }).click()
     assert.equal(saved, undefined)
     await page.reload()
     await page.getByRole('img', { name: 'Selected design preview' }).waitFor()
@@ -425,6 +428,103 @@ test('New feature previews Penpot design in the wizard and saves it without a ca
       saved = request.postDataJSON()
       return { status: 201, json: { featureId } }
     }
+  })
+})
+
+test('Delivery tests the managed feature and queues adjustments against the exact tested head', async () => {
+  const head = 'b'.repeat(40)
+  const path = `${featureApi}/delivery`
+  const tested = { ...delivery, state: 'ReadyToPublish', managed: true, canRequestRevision: true, publication: null,
+    evidence: { diff: 'diff --git a/example b/example', run: { status: 'Passed', commit: head, branch: 'feature/rooms', message: 'Verified' } } }
+  let current = tested
+  let preview = { state: 'Stopped', message: 'Preview is stopped.', canStart: true }
+  let adjustment
+  await withPage(async page => {
+    await page.goto(`${origin}${featurePath}?tab=delivery`)
+    await page.getByRole('button', { name: 'Test local feature' }).click()
+    await page.getByRole('link', { name: 'Open local preview' }).waitFor()
+    await page.getByRole('button', { name: 'Request adjustment' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Request an adjustment' })
+    assert.equal(await dialog.getByRole('button', { name: 'Reimplement feature' }).isDisabled(), true)
+    await dialog.getByLabel('What should change?').fill('Make the footer more compact.')
+    await dialog.getByRole('button', { name: 'Reimplement feature' }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.deepEqual(adjustment, { approved: true, base: tested.base, head, feedback: 'Make the footer more compact.' })
+    await page.getByRole('progressbar', { name: 'Queued' }).waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Review changes and publish' }).count(), 0)
+  }, async (route, request) => {
+    if (route === path) return { json: current }
+    if (route === `${path}/branch-preview`) return { json: preview }
+    if (route === `${path}/branch-preview/start`) {
+      assert.deepEqual(request.postDataJSON(), { head })
+      preview = { state: 'Ready', message: 'Preview ready.', canStop: true, url: 'http://127.0.0.1:5182/', featureId, revision: head }
+      return { status: 202, json: preview }
+    }
+    if (route === `${path}/adjust`) {
+      adjustment = request.postDataJSON()
+      current = { ...tested, state: 'Queued', evidence: null, canRequestRevision: false, revisionPendingPublication: true, revisionFromHead: head }
+      return { status: 202, json: { featureId } }
+    }
+  })
+})
+
+test('Delivery offers a new local preview and an explicit PR update for a tested adjustment', async () => {
+  const previous = 'b'.repeat(40)
+  const revised = 'c'.repeat(40)
+  const path = `${featureApi}/delivery`
+  let pushed = 0
+  let previewRequest
+  await withPage(async page => {
+    await page.goto(`${origin}${featurePath}?tab=delivery`)
+    await page.getByRole('button', { name: 'Test local feature' }).click()
+    await page.getByRole('link', { name: 'Open local preview' }).waitFor()
+    assert.deepEqual(previewRequest, { head: revised })
+    assert.equal(await page.getByRole('button', { name: 'Review and merge' }).count(), 0)
+    await page.getByRole('button', { name: 'Review changes and update PR' }).click()
+    await page.getByRole('button', { name: 'Push update to this PR' }).waitFor()
+    assert.equal(pushed, 0)
+  }, async (route, request) => {
+    if (route === path) return { json: { ...delivery, state: 'ReadyToPublish', managed: true, revisionPendingPublication: true,
+      evidence: { diff: 'diff --git a/example b/example', run: { status: 'Passed', commit: revised, branch: 'prism/revision-demo', message: 'Verified' } } } }
+    if (route === `${path}/pull/read`) return { json: { status: 'ReadSucceeded', pull: { number: 1, state: 'open', head: previous,
+      base: delivery.base, currentMain: delivery.base, mergeable: true, draft: false, observedAt: stamp } } }
+    if (route === `${path}/branch-preview`) return { json: { state: 'Stopped', message: 'Preview is stopped.', canStart: true } }
+    if (route === `${path}/branch-preview/start`) {
+      previewRequest = request.postDataJSON()
+      return { status: 202, json: { state: 'Ready', message: 'Preview ready.', url: 'http://127.0.0.1:5214/', featureId, revision: revised } }
+    }
+    if (route === `${path}/publish`) pushed++
+  })
+})
+
+test('Project intelligence lets a manager turn semantic analysis off without disabling local discovery', async () => {
+  let enabled = true
+  let semanticCalls = 0
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/details`)
+    const setting = page.getByRole('switch', { name: 'Semantic conflict analysis' })
+    assert.equal(await setting.isChecked(), true)
+    await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/feature-memory/settings') && response.request().method() === 'PUT'),
+      setting.click(),
+    ])
+    await page.locator('[role="switch"]:not(:checked)').waitFor()
+    await page.goto(`${origin}${projectPath}/features/new`)
+    await page.getByLabel('Describe the feature').fill('Reject overlapping reservations.')
+    await page.getByText('Semantic analysis is off. Local discovery remains available.').waitFor()
+    await page.getByText('1 feature records checked locally. No match in the checked records.').waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Analyze conflicts with AI' }).count(), 0)
+    assert.equal(semanticCalls, 0)
+  }, async (path, request) => {
+    if (path === `${api}/feature-memory/settings`) {
+      if (request.method() === 'PUT') {
+        assert.deepEqual(request.postDataJSON(), { enabled: false, expected: true })
+        enabled = false
+      }
+      return { json: { enabled, allowed: true } }
+    }
+    if (path === `${api}/feature-memory/check`) return { json: { coverage: 'Checked', sources: 1, matches: [] } }
+    if (path === `${api}/feature-memory/semantic`) semanticCalls++
   })
 })
 

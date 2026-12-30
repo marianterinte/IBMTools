@@ -174,7 +174,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, wizard }: { projectId
   const destinationLabel = dispatched ? lockedLabel : target.data?.fileName && target.data.pageName ? `${target.data.fileName} / ${target.data.pageName}` : undefined
   const manifestUrl = 'http://localhost:4400/manifest.json'
   const showSave = mode !== 'penpot-ai' || Boolean(currentVisual && (created || !dispatched && !revision))
-  const saveLabel = wizard ? 'Next' : mode !== 'penpot-ai' ? 'Save feature' : created ? 'Retry saving feature' : 'Save feature and preview in Prism'
+  const saveLabel = wizard ? 'Save design' : mode !== 'penpot-ai' ? 'Save feature' : created ? 'Retry saving feature' : 'Save feature and preview in Prism'
   const exit = revision ? `${page}/${revision.featureId}?tab=design` : { pathname: fromNewFeature ? `${page}/new` : page, search: fromNewFeature ? '' : back.toString() }
   function leave() {
     void navigate(exit, { state: fromNewFeature ? { featureListSearch: back.toString(), featureRequest: sourceRequest } : undefined })
@@ -258,29 +258,34 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, wizard }: { projectId
             <p>Use a connected design service or skip this step.</p></div><Badge tone="neutral">Optional</Badge></div>
           {designOptions}
           {choices.length === 0 ? <p className="secondary">No design service is connected for this step. You can continue without a design.</p> : null}
+          {mode !== 'none' ? <p className="secondary">Save design keeps your selection for the review step. The feature is saved when you confirm there.</p> : null}
         </section> : null}
         {(!wizard || mode !== 'none') ? <section className="panel" aria-labelledby="design-brief-heading">
-          <div className="panel-heading"><span className="icon-tile"><Icon name="file" /></span><div><h2 id="design-brief-heading">Feature brief</h2><p>Describe the problem, the desired behavior, and how to recognize success.</p></div></div>
+           <div className="panel-heading"><span className="icon-tile"><Icon name="file" /></span><div><h2 id="design-brief-heading">Feature brief</h2><p>Describe the problem, the desired behavior, and how to recognize success.</p></div>
+             {canGenerate ? <div className="wizard-inline-actions"><button type="button" className="button" disabled={busy || !idea.trim() || (mode === 'penpot-ai' && dispatched)}
+               aria-describedby="design-idea-sharing" onClick={() => generation.mutate({ idea: idea.trim() })}>
+               {generation.isPending && generation.variables && 'idea' in generation.variables ? <><Spinner small /> Generating specification…</> : 'Generate specification with AI'}</button></div> : null}
+           </div>
           {sourceRequest.length > initialRequest.length ? <p className="notice">This brief starts with the first 2,000 characters of your request. The full text is still available under Back to request.</p> : null}
           <fieldset className="feature-design-fields" disabled={writing || (mode === 'penpot-ai' && dispatched)}>
              {canGenerate ? <div className="form-field"><label htmlFor="design-feature-idea">Your idea</label>
               <textarea id="design-feature-idea" rows={4} maxLength={2000} value={idea} onChange={event => setIdea(event.target.value)}
                 placeholder="What should change, and what should stay the same?" />
-              <small>Generate specification sends this idea to the configured IBM model. You can also write the specification yourself.</small>
-                <button type="button" className="button button-generate-spec" disabled={busy || !idea.trim()} onClick={() => generation.mutate({ idea: idea.trim() })}>
-                  {generation.isPending && generation.variables && 'idea' in generation.variables ? <><Spinner small /> Generating specification…</> : 'Generate specification with AI'}</button></div> : null}
+               <small id="design-idea-sharing">Generate specification sends this idea to the configured IBM model. You can also write the specification yourself.</small></div> : null}
              {generation.error && generation.variables && 'idea' in generation.variables ? <p className="notice error" role="alert">{generation.error.message}</p> : null}
              {suggestion ? <section className="notice" aria-label="Suggested specification">
+               <div className="panel-heading"><div><strong>{suggestion.title}</strong></div>
+                 <div className="wizard-inline-actions"><button className="button" type="button" disabled={busy} onClick={() => {
+                   setTitle(suggestion.title)
+                   setDescription(suggestion.description)
+                   setCriteria(suggestion.criteria.join('\n'))
+                   setSuggestion(undefined)
+                 }}>Use suggested specification</button></div>
+               </div>
                <p role="status">Specification ready to review. Your edits have not changed.{generation.variables && 'idea' in generation.variables && generation.variables.idea !== idea.trim() ? ' This suggestion uses your earlier idea.' : ''}</p>
-               <strong>{suggestion.title}</strong><p className="record-text">{suggestion.description}</p>
+               <p className="record-text">{suggestion.description}</p>
                {suggestion.criteria.length ? <ul className="compact-list">{suggestion.criteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul> : null}
-               <button className="button button-secondary" type="button" onClick={() => {
-                 setTitle(suggestion.title)
-                 setDescription(suggestion.description)
-                 setCriteria(suggestion.criteria.join('\n'))
-                 setSuggestion(undefined)
-               }}>Use suggested specification</button>
-             </section> : null}
+              </section> : null}
             <div className="form-field"><label htmlFor="design-feature-title">Feature name</label>
               <input id="design-feature-title" name="title" required maxLength={120} value={title} onChange={event => setTitle(event.target.value)} placeholder="e.g. Save dishes to a favorites list" /></div>
             <div className="form-field"><label htmlFor="design-feature-description">Specification</label>
@@ -293,8 +298,15 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, wizard }: { projectId
           <ProjectBrain projectId={projectId} exclude={revision?.featureId} text={[title, description || idea, criteria].join('\n')} />
         </section> : null}
         {!wizard || mode !== 'none' ? <section className="panel" aria-labelledby={wizard ? 'design-provider-heading' : 'design-attachment-heading'}>
-          {wizard ? <h3 id="design-provider-heading">{mode === 'penpot-ai' ? 'Penpot preview' : 'Design reference'}</h3> :
-            <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="design-attachment-heading">Design</h2><p>Create a frame in Penpot or attach an existing design.</p></div><Badge tone="neutral">Optional</Badge></div>}
+          <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div>
+            {wizard ? <h3 id="design-provider-heading">{mode === 'penpot-ai' ? 'Penpot preview' : 'Design reference'}</h3>
+              : <><h2 id="design-attachment-heading">Design</h2><p>Create a frame in Penpot or attach an existing design.</p></>}
+            {mode === 'penpot-ai' ? <p>The preview is generated by IBM from this specification.</p> : null}
+          </div>
+            {mode === 'penpot-ai' && !dispatched ? <div className="wizard-inline-actions"><button type="button" className="button" disabled={!readyBrief || busy}
+              onClick={() => generation.mutate({ brief })}>{generation.isPending && generation.variables && 'brief' in generation.variables
+                ? <><Spinner small /> Generating visual draft…</> : visual ? 'Regenerate preview with IBM' : 'Generate visual draft with IBM'}</button></div> : null}
+          </div>
           <fieldset className="feature-design-fields" disabled={busy}>
              {revision ? <p><a href={revision.previousUrl} target="_blank" rel="noreferrer">Open previous frame in Penpot</a></p> : !wizard ? designOptions : null}
             {mode !== 'penpot-ai' && dispatched ? <p className="notice">Saving with this option does not attach the Penpot frame. Any existing canvas changes remain in Penpot.</p> : null}
@@ -346,10 +358,6 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, wizard }: { projectId
                   ? <Link to={`${base}/connections?provider=penpot&settings=1`}>Open Penpot settings</Link> : null}
                 {!dispatched && destination ? <small>Prism uses this connected tab to create the frame. Keep it open on this page and make sure your Penpot account can edit the file.</small> : null}
               </div>
-                {!dispatched ? <button type="button" className="button button-generate-spec" disabled={!readyBrief || busy}
-                 onClick={() => generation.mutate({ brief })}>
-                  {generation.isPending && generation.variables && 'brief' in generation.variables ? <><Spinner small /> Generating visual draft…</>
-                     : visual ? 'Regenerate preview with IBM' : 'Generate visual draft with IBM'}</button> : null}
                {generation.error && generation.variables && 'brief' in generation.variables ? <p className="notice error" role="alert">{generation.error.message}</p> : null}
               {!dispatched && !readyBrief ? <small>Generate a specification or fill in the feature name and specification above first.</small> : null}
                {currentVisual ? <>
@@ -361,7 +369,6 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, wizard }: { projectId
                       : destination ? revision ? 'Save the revised frame to the connected Penpot page.' : 'Save an editable frame to the connected Penpot page, or keep the preview in Prism.'
                         : revision ? 'Connect the Penpot page above to save this revision.' : 'Save this preview in Prism now, or connect a Penpot page to save an editable frame.'}</p>}
                </> : visual ? <p>The specification changed. Generate a fresh visual draft before creating a frame.</p> : null}
-                {!created && !revision ? <button type="button" className="button button-secondary" onClick={() => setMode('none')}>Use specification only</button> : null}
               {createDesign.error ? <p className="notice error" role="alert">{createDesign.error.message}</p> : null}
               {dispatched ? <button type="button" className="button button-secondary" onClick={() => {
                 if (!window.confirm('Start another design review? Any frame already written will stay in Penpot.')) return

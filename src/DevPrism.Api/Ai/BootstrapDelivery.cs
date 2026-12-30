@@ -59,7 +59,8 @@ internal sealed partial class DotNetReactBootstrap
         OpenCodeModelProbe.PlanningProposal? feature = null, Guid? featureId = null, string? approvedBranch = null, bool setFeatureTodo = true,
         Func<string, CancellationToken, Task>? progress = null, string? expectedIssue = null, bool publishCodeOnly = false,
         Func<DeliveryResult, CancellationToken, Task>? checkpoint = null, bool reconcileOnly = false,
-        bool issueAttempted = false, Func<bool, CancellationToken, Task>? recordIssueAttempt = null, ProjectRecord? managed = null)
+        bool issueAttempted = false, Func<bool, CancellationToken, Task>? recordIssueAttempt = null, ProjectRecord? managed = null,
+        ProjectChatEndpoints.WizardRevision? revision = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(55));
@@ -90,22 +91,31 @@ internal sealed partial class DotNetReactBootstrap
         {
             if (access is null && !await (feature is null ? CheckLocal(destination, approved.Commit, token) : CheckOrigin(destination, token)))
                 return new("StaleBase", "The reviewed repository is unavailable.");
-            var localBranch = approvedBranch ?? (feature is null ? LocalBranch(version) : FeatureBranch(version, feature.Title));
-            if (!ValidPublishBranch(localBranch) || (feature is not null && branch != localBranch))
+            var destinationBranch = approvedBranch ?? (feature is null ? LocalBranch(version) : FeatureBranch(version, feature.Title));
+            var localBranch = revision?.LocalBranch ?? destinationBranch;
+            if (!ValidPublishBranch(localBranch) || !ValidPublishBranch(branch) || feature is not null && branch != destinationBranch
+                || revision is not null && (feature is null || !GitHubRepoReader.ValidCommit(revision.Head)))
                 return new("StaleBuild", "The branch does not match the saved feature plan.");
             var built = await Git(["rev-parse", "--verify", "refs/heads/" + localBranch + "^{commit}"]);
             if (built.Exit != 0 || !GitHubRepoReader.ValidCommit(built.Output)) return new("BuildRequired", "Build and verify the starter before publishing it.");
             commit = built.Output;
             if (commit != reviewedCommit) return new("StaleBuild", "The local commit changed. Refresh the run before publishing.");
             var parent = await Git(["show", "-s", "--format=%P", commit]);
-            var changed = await Git(["diff-tree", "--no-commit-id", "--name-status", "-r", approved.Commit, commit], limit: 4096);
-            var template = feature is null ? ReadTemplate() : [];
             var allowedPaths = managed is null ? FeaturePaths : ManagedFeaturePaths;
-            var paths = changed.Output.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
-            if (parent.Exit != 0 || parent.Output != approved.Commit || changed.Exit != 0
-                || (feature is null ? !paths.Order(StringComparer.Ordinal).SequenceEqual(template.Keys.Select(path => "A\t" + path).Order(StringComparer.Ordinal))
-                    : paths.Length < 1 || paths.Length > allowedPaths.Length || paths.Any(path => !path.StartsWith("M\t", StringComparison.Ordinal) || !allowedPaths.Contains(path[2..]))))
+            if (parent.Exit != 0 || parent.Output != (revision?.Head ?? approved.Commit))
                 return new("StaleBuild", "The local commit no longer matches the approved base and file list.");
+            var template = feature is null ? ReadTemplate() : [];
+            if (feature is null)
+            {
+                var changed = await Git(["diff-tree", "--no-commit-id", "--name-status", "-r", approved.Commit, commit], limit: 4096);
+                var paths = changed.Output.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
+                if (changed.Exit != 0 || !paths.Order(StringComparer.Ordinal).SequenceEqual(template.Keys.Select(path => "A\t" + path).Order(StringComparer.Ordinal)))
+                    return new("StaleBuild", "The local commit no longer matches the approved base and file list.");
+            }
+            else if (!await HasAllowedFeatureChanges(approved.Commit, commit, allowedPaths, (args, limit) => Git(args, limit: limit))
+                || revision is not null && ((await Git(["merge-base", "--is-ancestor", approved.Commit, revision.Head])).Exit != 0
+                    || !await HasAllowedFeatureChanges(revision.Head, commit, allowedPaths, (args, limit) => Git(args, limit: limit))))
+                return new("StaleBuild", "The tested source changes no longer match the reviewed base and file list.");
             foreach (var (path, content) in feature is null ? template : [])
             {
                 var expected = await Git(["hash-object", "--stdin"], content);
@@ -125,6 +135,19 @@ internal sealed partial class DotNetReactBootstrap
             if (progress is not null) await progress("PushingBranch", token);
             var existing = await ReadRef(reference);
             if (existing is null) return new("Unavailable", "Could not check the destination branch.");
+            if (revision?.Pull is { } priorPull)
+            {
+                branchUrl = $"https://github.com/{destination.Repository}/tree/{branch}";
+                return await DeliverPullRevision(projectId, destination.Repository, branch, approved.Commit, commit, priorPull, existing,
+                    ReadRef, async () =>
+                    {
+                        if (access is not null)
+                            return await managedWorkspaces.Publish(access, reference, commit, priorPull.Head, token, advanceFeature: true);
+                        // Exact lease plus the checked direct parent make this a compare-and-swap fast-forward.
+                        await Git(["push", "--porcelain", "--force-with-lease=" + reference + ":" + priorPull.Head, remote, commit + ":" + reference]);
+                        return await ReadRef(reference) == commit;
+                    }, branchUrl, expectedIssue, reconcileOnly, token, managed);
+            }
             if (existing.Length != 0 && existing != commit)
                 return new("BranchExists", "That GitHub branch already exists with a different commit. Choose a new branch name.");
             if (existing.Length == 0)
@@ -185,6 +208,48 @@ internal sealed partial class DotNetReactBootstrap
         {
             return new("DeliveryUnconfirmed", "Prism could not confirm every GitHub step. Retry with the same branch to resume.", branchUrl, issueUrl, PullRequest: pull);
         }
+    }
+
+    /// <summary>Verifies that bounded feature changes are modifications to approved source paths only.</summary>
+    private static async Task<bool> HasAllowedFeatureChanges(string basis, string head, string[] allowedPaths,
+        Func<string[], int, Task<CommandResult>> git)
+    {
+        var changed = await git(["diff-tree", "--no-commit-id", "--name-status", "-r", basis, head], 4096);
+        if (changed.Exit != 0) return false;
+        var files = changed.Output.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
+        return files.Length <= allowedPaths.Length && files.All(file => file.StartsWith("M\t", StringComparison.Ordinal) && allowedPaths.Contains(file[2..]));
+    }
+
+    /// <summary>Updates an already linked PR by advancing its exact branch; a retry verifies the same PR without creating another.</summary>
+    private async Task<DeliveryResult> DeliverPullRevision(Guid projectId, string repo, string branch, string basis, string head, PullRequest previous,
+        string remoteHead, Func<string, Task<string?>> readRef, Func<Task<bool>> advance, string branchUrl, string? issueUrl,
+        bool reconcileOnly, CancellationToken ct, ProjectRecord? managed)
+    {
+        DeliveryResult Unconfirmed(string message) => new("PullUnconfirmed", message, branchUrl, issueUrl);
+        if (issueUrl is null || previous is { Merged: true } || previous.Base != basis
+            || previous.Url != $"https://github.com/{repo}/pull/{previous.Number}")
+            return Unconfirmed("The recorded pull request or issue identity could not be verified.");
+        if (remoteHead != previous.Head && remoteHead != head)
+            return Unconfirmed("GitHub's branch head changed. Prism did not replace it.");
+        var observation = await ReadDeliveredPull(projectId, repo, branch, previous.Number, ct, managed: managed);
+        var pull = observation.Pull;
+        if (remoteHead == previous.Head)
+        {
+            if (pull is not { State: "open" } || pull.Head != previous.Head || pull.Base != basis)
+                return Unconfirmed("The original pull request head or reviewed main changed. Nothing was pushed.");
+            if (reconcileOnly) return new("BranchNotObserved", "GitHub still shows the earlier tested head. No GitHub writes were attempted.", branchUrl, issueUrl);
+            if (await readRef(ManagedDeliveryWorkspace.Main) != basis)
+                return Unconfirmed("The reviewed main changed. Nothing was pushed.");
+            if (!await advance()) return new("PushUnconfirmed", "GitHub did not confirm the revision push. Verify the existing pull request before retrying.", branchUrl, issueUrl);
+            observation = await ReadDeliveredPull(projectId, repo, branch, previous.Number, ct, managed: managed);
+            pull = observation.Pull;
+        }
+        if (pull is not { State: "open" or "merged" } || pull.Head != head || await readRef("refs/heads/" + branch) != head)
+            return Unconfirmed("GitHub has not yet confirmed the revised head on the original pull request. Verify it before retrying.");
+        // A later change to main does not erase a confirmed publication; the merge endpoint rechecks the reviewed base independently.
+        return new("Delivered", pull.State == "merged" ? "GitHub confirmed the revised commit on the same pull request, which was already merged."
+            : "GitHub confirmed the revised commit on the same pull request. Merge requires separate approval.", branchUrl, issueUrl,
+            PullRequest: previous with { Head = head, Merged = pull.State == "merged" });
     }
 
     /// <summary>Creates or verifies the approved task without pushing a branch or publishing any code.</summary>

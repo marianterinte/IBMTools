@@ -121,18 +121,22 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
         {
             managed = await db.Projects.AsNoTracking().SingleOrDefaultAsync(row => row.Id == job.ProjectId, ct);
             if (managed is null || ProjectEndpoints.ManagedSource(managed) is not { } source || source.Workspace != workspace
-                || source.Repository != target.Repo || !runner.CanRunManaged(managed) || target.ApprovedBy is not Guid actor
-                || !await db.ProjectMemberships.AnyAsync(row => row.ProjectId == job.ProjectId && row.UserId == actor && row.CanManageProject, ct))
+                || source.Repository != target.Repo || !runner.CanRunManaged(managed))
                 return new(new("ContextChanged", "The project runner or approval changed. Review a fresh plan."));
         }
+        if ((managed is not null || target.Revision is not null) && (target.ApprovedBy is not Guid actor
+            || !await db.ProjectMemberships.AnyAsync(row => row.ProjectId == job.ProjectId && row.UserId == actor && row.CanManageProject, ct)))
+            return new(new("ContextChanged", "Permission to run this approval changed."));
         if (job.FeatureId is Guid id && !await FeatureWorkIsOpen(job.ProjectId, id, db, ct))
             return new(new("ContextChanged", "Restore or reopen this feature before continuing implementation."));
         if (!await WizardTargetCurrent(job.ProjectId, target, db, ct) || !await CodeRulesCurrent(job.ProjectId, target, db, ct)
             || profiles.Find(IbmProfiles.CodingAgents) is not { } profile)
             return new(new("ContextChanged", "The project, design reference, decisions or model setup changed. Review a fresh plan."));
         var proposal = JsonSerializer.Deserialize<OpenCodeModelProbe.PlanningProposal>(job.ApprovedPlan!)!;
+        var revision = target.Revision;
+        var editBase = revision?.Head ?? target.Base;
         var candidate = job.Candidate is null ? null : JsonSerializer.Deserialize<DotNetReactBootstrap.CandidateEdit>(job.Candidate);
-        if (candidate?.Matches(target.Base, managed is not null) != true) candidate = null;
+        if (candidate?.Matches(editBase, managed is not null) != true) candidate = null;
         var priorRun = job.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(job.Evidence)?.Run;
         var failedCheck = candidate is not null && priorRun is { Status: "ChecksFailed" } ? priorRun : null;
         var approvedDecisions = target.Sources.Where(source => source.Kind == "approved-decision").ToArray();
@@ -149,10 +153,10 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
         }
         // Implementation and recovery can read the pinned repo; only the separately approved publication can write to GitHub.
         var result = await runner.ImplementFeature(job.ProjectId, job.Id, new(target.Repo, target.Base), proposal, profile, target.Model, model, ct,
-            approvedBranch: WizardBranch(job.Id, target), progress: (stage, token) => SaveWizardStage(db, job, stage, clock, token),
+            approvedBranch: revision?.LocalBranch ?? WizardBranch(job.Id, target), progress: (stage, token) => SaveWizardStage(db, job, stage, clock, token),
             failedCheck: failedCheck, checkProfile: target.CheckProfile, designContext: target.PenpotContext?.Layout,
             codeRules: target.CodeRules, decisions: decisions.Select(decision => $"{decision.Key} (revision {decision.Revision}): {decision.Statement}").ToArray(),
-            candidate: candidate, saveCandidate: SaveCandidate, usageFeatureId: job.FeatureId, managedProject: managed);
+            candidate: candidate, saveCandidate: SaveCandidate, usageFeatureId: job.FeatureId, managedProject: managed, revision: revision);
         if (result.Result is not { Status: "Passed", Commit: { } head }) return new(result.Result);
         var diff = await runner.ReadFeatureDiff(job.ProjectId, target.Repo, target.Base, head, ct, managed);
         if (diff is null) return new(result.Result with { Status = "DiffUnavailable", Message = "The verified diff could not be loaded for approval." });

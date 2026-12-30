@@ -121,8 +121,11 @@ internal sealed partial class DishRatingPreview
     /// <summary>Removes only resources owned by this starter. The project row is locked against new preview requests.</summary>
     internal async Task<string?> RemoveStarter(Guid projectId, CancellationToken ct)
     {
-        if (StarterOperation(projectId) is { State: not "Failed" })
-            return "Wait for the starter preview operation to finish before deleting the project.";
+        lock (gate)
+        {
+            if (starterOperations.GetValueOrDefault(projectId) is { State: not "Failed" } || branchTransitions.ContainsKey(projectId))
+                return "Wait for the preview operation to finish before deleting the project.";
+        }
 
         var podman = config["AppPreview:PodmanPath"];
         if (string.IsNullOrWhiteSpace(podman)) return null;
@@ -131,37 +134,46 @@ internal sealed partial class DishRatingPreview
         try
         {
             if (!await IsRootlessConnectionReady(profile, ct)) return ConnectionUnavailable;
-            if (await FindPod(profile, ct) is { } pod) await Remove(profile, pod.Id, ct);
-
-            var network = await Run(profile, ["network", "exists", profile.Name], ct);
-            if (network.Exit == 0)
+            await RemoveStarterResources(ReviewProfile(profile), ct);
+            await RemoveStarterResources(profile, ct);
+            lock (gate)
             {
-                var labels = await Require(profile, ["network", "inspect", "--format", "{{json .Labels}}", profile.Name],
-                    "Could not verify the starter network.", ct);
-                using var metadata = JsonDocument.Parse(labels);
-                if (Owns(metadata.RootElement, profile))
-                    await Require(profile, ["network", "rm", profile.Name], "Could not remove the starter network.", ct);
+                starterOperations.Remove(projectId);
+                branchErrors.Remove(projectId);
             }
-            else if (network.Exit != 1) return "Could not check the starter network.";
-
-            foreach (var target in new[] { "api", "web" })
-            {
-                var image = $"localhost/{profile.Name}-{target}:latest";
-                var exists = await Run(profile, ["image", "exists", image], ct);
-                if (exists.Exit == 1) continue;
-                if (exists.Exit != 0) return "Could not check the starter image.";
-                var label = await Require(profile, ["image", "inspect", "--format", "{{json .Labels}}", image],
-                    "Could not verify the starter image.", ct);
-                using var metadata = JsonDocument.Parse(label);
-                if (Owns(metadata.RootElement, profile))
-                    await Require(profile, ["image", "rm", image], "Could not remove the starter image.", ct);
-            }
-
-            lock (gate) starterOperations.Remove(projectId);
             return null;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && IsOperationFailure(ex))
         { return Explain(ex, "Could not remove the starter preview. Check Podman and try again."); }
+    }
+
+    private static async Task RemoveStarterResources(Profile profile, CancellationToken ct)
+    {
+        if (await FindPod(profile, ct) is { } pod) await Remove(profile, pod.Id, ct);
+
+        var network = await Run(profile, ["network", "exists", profile.Name], ct);
+        if (network.Exit == 0)
+        {
+            var labels = await Require(profile, ["network", "inspect", "--format", "{{json .Labels}}", profile.Name],
+                "Could not verify the starter network.", ct);
+            using var metadata = JsonDocument.Parse(labels);
+            if (Owns(metadata.RootElement, profile))
+                await Require(profile, ["network", "rm", profile.Name], "Could not remove the starter network.", ct);
+        }
+        else if (network.Exit != 1) throw new PreviewFailure("Could not check the starter network.");
+
+        foreach (var target in new[] { "api", "web" })
+        {
+            var image = $"localhost/{profile.Name}-{target}:latest";
+            var exists = await Run(profile, ["image", "exists", image], ct);
+            if (exists.Exit == 1) continue;
+            if (exists.Exit != 0) throw new PreviewFailure("Could not check the starter image.");
+            var label = await Require(profile, ["image", "inspect", "--format", "{{json .Labels}}", image],
+                "Could not verify the starter image.", ct);
+            using var metadata = JsonDocument.Parse(label);
+            if (Owns(metadata.RootElement, profile))
+                await Require(profile, ["image", "rm", image], "Could not remove the starter image.", ct);
+        }
     }
 
     private Profile? StarterProfile(Guid projectId)

@@ -133,7 +133,7 @@ internal sealed partial class DotNetReactBootstrap
         string? approvedBranch = null, Func<string, CancellationToken, Task>? progress = null, Result? failedCheck = null, string? checkProfile = null,
         OpenCodeModelProbe.CanvasLayout? designContext = null, string[]? codeRules = null, string[]? decisions = null,
         CandidateEdit? candidate = null, Func<CandidateEdit, CancellationToken, Task>? saveCandidate = null, Guid? usageFeatureId = null,
-        ProjectRecord? managedProject = null)
+        ProjectRecord? managedProject = null, ProjectChatEndpoints.WizardRevision? revision = null)
     {
         var managed = managedProject is not null;
         var paths = managed ? ManagedFeaturePaths : FeaturePaths;
@@ -171,11 +171,26 @@ internal sealed partial class DotNetReactBootstrap
             }
         }
         var files = baseline.Excerpts!.ToDictionary(file => file.Path, file => file.Text);
-        if (candidate?.Matches(approved.Commit, managed) != true) candidate = null;
         if (!await IsFeatureRunnerReady(ct, managed) || RunnerTools(managed) is not { } tools) return new(new("RunnerUnavailable", StartRunner));
         var podman = tools.Podman;
         Task<CommandResult> Git(string[] args, int limit = 512, bool preserve = false) => Run(git, ["-C", directory, .. args], null, ct,
             limit, utf8: true, preserveOutput: preserve, managedGit: managed);
+        var editParent = revision?.Head ?? approved.Commit;
+        if (revision is not null)
+        {
+            // Reuse immutable files from main and source files from the exact previous tested commit, never the worktree or the current remote head.
+            if (!GitHubRepoReader.ValidCommit(editParent) || (await Git(["merge-base", "--is-ancestor", approved.Commit, editParent])).Exit != 0
+                || !await HasAllowedFeatureChanges(approved.Commit, editParent, paths, (args, limit) => Git(args, limit)))
+                return new(new("StaleBuild", "The previous tested commit is not available on the reviewed base."));
+            foreach (var path in paths)
+            {
+                var blob = await Git(["cat-file", "blob", editParent + ":" + path], GitHubRepoReader.MaxFileBytes + 1, preserve: true);
+                if (blob.Exit != 0 || !FitsFeatureFile(blob.Output))
+                    return new(new("StaleBuild", "The previous tested files could not be verified within the runner's file limit."));
+                files[path] = blob.Output;
+            }
+        }
+        if (candidate?.Matches(editParent, managed) != true) candidate = null;
         Dictionary<string, string>? edit = null;
         var branchName = approvedBranch ?? FeatureBranch(version, proposal.Title);
         if (!ValidPublishBranch(branchName)) return new(new("BranchFailed", "The saved feature branch name is invalid."));
@@ -184,7 +199,8 @@ internal sealed partial class DotNetReactBootstrap
         {
             // A partial delivery resumes the existing code instead of asking the model for a different commit.
             var parent = await Git(["show", "-s", "--format=%P", existing.Output]);
-            if (parent.Exit != 0 || parent.Output != approved.Commit)
+            if (parent.Exit != 0 || parent.Output != editParent
+                || revision is not null && !await HasAllowedFeatureChanges(editParent, existing.Output, paths, (args, limit) => Git(args, limit)))
                 return new(new("StaleBuild", "The saved feature branch no longer matches the approved base."));
             edit = new(StringComparer.Ordinal);
             foreach (var path in paths)
@@ -210,7 +226,8 @@ internal sealed partial class DotNetReactBootstrap
                 editBase.Select(file => new GitHubRepoReader.Excerpt(file.Key, file.Value.ReplaceLineEndings("\n"))).ToArray(),
                 ct, failure, designContext, codeRules, decisions,
                 onRecovery: progress is null ? null : token => progress("RecoveringEdit", token),
-                attribution: new(projectId, failedCheck is null ? "Implementation" : "Fix checks", usageFeatureId, version), managed: managed);
+                attribution: new(projectId, failedCheck is not null ? "Fix checks" : revision is not null ? "Adjust implementation" : "Implementation",
+                    usageFeatureId, revision?.Id ?? version), managed: managed, revisionFeedback: revision?.Feedback);
             if (response.Files is null)
                 return failedCheck is null
                     ? new(new("NoImplementation", "Prism could not apply a code edit from the model. No files were published.",
@@ -221,7 +238,7 @@ internal sealed partial class DotNetReactBootstrap
                 return new(failedCheck with { Message = "IBM did not change the saved candidate. The previous check still needs attention." });
             foreach (var (path, text) in response.Files) editBase[path] = text;
             edit = editBase.Where(file => files[file.Key] != file.Value).ToDictionary();
-            if (edit.Count > 0 && saveCandidate is not null) await saveCandidate(new(approved.Commit, edit), ct);
+            if (edit.Count > 0 && saveCandidate is not null) await saveCandidate(new(editParent, edit), ct);
         }
         if (edit.Count == 0 || edit.All(file => files[file.Key] == file.Value))
             return failedCheck is null ? new(new("NoImplementation", "The model did not change any source files."))
@@ -232,7 +249,7 @@ internal sealed partial class DotNetReactBootstrap
             var check = await VerifyManagedSource(files, ct, progress);
             if (check.Status != "Passed") return new(check);
             if (progress is not null) await progress("SavingCommit", ct);
-            var tested = await CreateBranch(git, directory, approved.Commit, version, edit, ct, proposal.Title, branchName, managed: true);
+            var tested = await CreateBranch(git, directory, editParent, version, edit, ct, proposal.Title, branchName, managed: true);
             return tested is null ? new(new("BranchFailed", "Tests passed, but the verified commit could not be saved."))
                 : new(check with { Branch = tested.Branch, Commit = tested.Commit });
         }
@@ -252,7 +269,7 @@ internal sealed partial class DotNetReactBootstrap
         if (web.Exit is 125 or 126 or 127) return new(new("RunnerUnavailable", "Podman could not execute the isolated React checks.", FailedStage: "TestingWeb"));
         if (web.Exit != 0) return new(new("ChecksFailed", "The React build or frontend tests failed.", Output: web.Output, FailedStage: "TestingWeb"));
         if (progress is not null) await progress("SavingCommit", ct);
-        var branch = await CreateBranch(git, directory, approved.Commit, version, edit, ct, featureTitle: proposal.Title, approvedBranch: branchName);
+        var branch = await CreateBranch(git, directory, editParent, version, edit, ct, featureTitle: proposal.Title, approvedBranch: branchName);
         if (branch is null) return new(new("BranchFailed", "Tests passed, but Prism could not save the verified commit."));
         var diff = await Git(["diff", "--stat", approved.Commit, branch.Commit], 4096);
         return new(new("Passed", "Both builds and the offline API and frontend checks passed.", branch.Branch, branch.Commit,

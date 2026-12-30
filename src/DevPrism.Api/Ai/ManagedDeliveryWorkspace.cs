@@ -121,15 +121,18 @@ internal sealed class ManagedDeliveryWorkspace(IConfiguration config, GitHubAuth
         return commit;
     }
 
-    internal async Task<bool> Publish(Access access, string reference, string commit, string expected, CancellationToken ct)
+    /// <summary>Creates a feature ref or advances an approved ref only from its exact current commit.</summary>
+    internal async Task<bool> Publish(Access access, string reference, string commit, string expected, CancellationToken ct, bool advanceFeature = false)
     {
-        if (!(reference == Main ? GitHubRepoReader.ValidCommit(expected) : expected.Length == 0 && reference.StartsWith("refs/heads/", StringComparison.Ordinal)
-                && DotNetReactBootstrap.ValidPublishBranch(reference[11..])) || !GitHubRepoReader.ValidCommit(commit)) return false;
+        if (!GitHubRepoReader.ValidCommit(commit)) return false;
+        var advancing = reference == Main || advanceFeature;
+        if (reference != Main && (!reference.StartsWith("refs/heads/", StringComparison.Ordinal) || !DotNetReactBootstrap.ValidPublishBranch(reference[11..]))) return false;
+        if (advancing ? !GitHubRepoReader.ValidCommit(expected) : expected.Length != 0) return false;
         if (!await IsVerified(access, ct)) return false;
-        if (reference == Main && await Local(access.Target, ["show", "-s", "--format=%P", commit], ct) != new CommandResult(0, expected)) return false;
+        if (advancing && await Local(access.Target, ["show", "-s", "--format=%P", commit], ct) != new CommandResult(0, expected)) return false;
         if (await Resolve(access, reference, ct) != expected) return false;
         var remote = $"https://github.com/{access.Target.Repository}.git";
-        // The lease is the exact observed ref. Main is only advanced by a direct child; feature refs are create-only.
+        // A non-empty lease can only advance to an exact direct child. Empty leases are create-only.
         _ = await Remote(access, ["push", "--porcelain", "--force-with-lease=" + reference + ":" + expected, remote, commit + ":" + reference], ct);
         return await Resolve(access, reference, ct) == commit && await IsVerified(access, ct);
     }
