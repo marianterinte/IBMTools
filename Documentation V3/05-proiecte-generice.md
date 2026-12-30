@@ -14,7 +14,7 @@
 
 ## Setup complet și reluare din Prism
 
-1. În **Projects → New project**, alege .NET, React și **Initialize starter app**. La integrări, selectează repo-ul privat și boardul GitHub și autorizează contul din Prism. Penpot și Grafana rămân opționale. **Create project** confirmă destinația exactă pentru publicarea inițială.
+1. În **Projects → New project**, păstrează valorile implicite .NET, React și **Initialize starter app**. La integrări, selectează repo-ul privat și boardul GitHub și autorizează contul din Prism. Penpot și Grafana rămân opționale. **Create project** confirmă destinația exactă pentru publicarea inițială.
 2. Prism adaugă codul numai într-un repo privat creat și verificat pentru acel proiect, cu un `main` care conține doar README. Păstrează README-ul și nu suprascrie cod existent. Starterul trece prin build și verificări de bază în Podman rootless, iar **App preview** afișează commitul rulat. Un preview în construcție nu este încă disponibil.
 3. Dacă proiectul există deja sau un pas nu a fost confirmat, folosește **Project details → Delivery setup → Resume setup**. Dacă accesul a expirat, autorizează din Prism și apasă din nou **Resume setup**. Reluarea verifică pasul înregistrat, fără să recreeze proiectul sau să înlocuiască briefurile. Din feature-ul existent, folosește **Implement feature**.
 4. Cu profilul IBM OpenCode configurat: **New feature → Review plan → Start implementation**. Runnerul poate schimba doar logica API și ecranul React din starter, fără dependențe noi. Build-urile și smoke check-urile nu atestă toate criteriile. Codul rămâne local până la aprobarea separată a publicării PR-ului; merge-ul și sincronizarea boardului se aprobă separat.

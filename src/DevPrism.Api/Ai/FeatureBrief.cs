@@ -16,8 +16,8 @@ internal static partial class ProjectChatEndpoints
     /// <summary>Registers local brief creation and the separate GitHub review and approval operations.</summary>
     private static void MapFeatureBriefs(RouteGroupBuilder project)
     {
-        project.MapPost("/feature-briefs", SaveFeatureBrief).Produces<WizardAccepted>(201).Produces<WizardAccepted>()
-            .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(503);
+        project.MapPost("/feature-briefs", SaveFeatureBrief).AllowProjectMember().Produces<WizardAccepted>(201).Produces<WizardAccepted>()
+            .ProducesValidationProblem().Produces(403).Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapPost("/feature-briefs/generate", GenerateDesignDraft).Produces<DesignDraftResult>()
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(429).ProducesProblem(502).ProducesProblem(503).ProducesProblem(504);
         project.MapPost("/feature-briefs/penpot/destination", DiscoverPenpotDestination).WorkstationOnly().Produces<PenpotCanvas.Destination>()
@@ -31,9 +31,10 @@ internal static partial class ProjectChatEndpoints
     }
 
     /// <summary>Saves the feature and its immutable brief atomically; no model, provider or worker is called.</summary>
-    private static Task<IResult> SaveFeatureBrief(Guid projectId, FeatureBriefInput input, DevPrismDbContext db,
+    private static Task<IResult> SaveFeatureBrief(Guid projectId, FeatureBriefInput input, HttpContext context, DevPrismDbContext db,
         IConfiguration configuration, TimeProvider clock, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
     {
+        if ((input.FeatureId is not null || input.DesignOperationId is not null) && !context.CanManageProject()) return Results.StatusCode(403);
         if (input.RequestId == Guid.Empty) return Invalid("requestId", "A save request identifier is required.");
         var title = input.Title?.Trim() ?? "";
         var description = input.Description?.ReplaceLineEndings("\n").Trim() ?? "";
@@ -61,7 +62,7 @@ internal static partial class ProjectChatEndpoints
         }
         var approved = JsonSerializer.Serialize(proposal);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        if (!await LockBriefProject(projectId, db, ct)) return Results.NotFound();
+        if (!await LockBriefProject(projectId, db, ct) || !await WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == projectId, ct)) return Results.NotFound();
         var link = design is null ? null : new BriefDesignReference(design.Provider, design.ScopeKey);
         FeatureDeliveryPlanRecord? designReceipt = null;
         WizardSnapshot? designSnapshot = null;

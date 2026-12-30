@@ -18,6 +18,7 @@
 .wizard-intro { padding-block: 14px var(--delivery-gap); }
 .wizard-intro > p { margin: 0; color: var(--muted); font-size: .86rem; }
 .wizard-path { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.wizard-path-design { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .wizard-path li { display: flex; gap: 10px; align-items: center; padding: clamp(7px, 1.2vw, 14px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface-low); min-width: 0; }
 .wizard-path strong, .wizard-path small { display: block; }
 .wizard-path small { color: var(--muted); font-size: .8rem; }
@@ -28,6 +29,11 @@
 [data-complete='true'] > .wizard-step-number { color: var(--good); background: color-mix(in srgb, var(--good) 10%, var(--surface)); }
 .wizard-form { flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
 .wizard-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; gap: var(--delivery-gap); padding-bottom: var(--delivery-gap); }
+.wizard-layout-single { grid-template-columns: minmax(0, 1fr); }
+.wizard-setup-summary { margin-bottom: var(--delivery-gap); }
+.wizard-context details > summary { cursor: pointer; font-weight: 650; }
+.wizard-context details > .button { margin-top: .7rem; }
+.feature-wizard .feature-design-actions { padding-bottom: var(--delivery-gap); }
 .wizard-card { padding: clamp(14px, 2vw, 24px); min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); overflow-wrap: anywhere; }
 .wizard-card h2, .wizard-card h3, .wizard-card p { margin: 0; }
 .wizard-card > p + p { margin-top: 10px; }
@@ -44,11 +50,7 @@
 .wizard-criterion { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: start; gap: 8px; }
 .wizard-criterion > span { margin-top: 5px; }
 .wizard-card :is(textarea, input, select) { scroll-margin-bottom: 8rem; }
-.wizard-guide { display: grid; gap: 16px; list-style: none; margin: 20px 0; padding: 0; }
-.wizard-guide li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: start; }
-.wizard-guide svg, .feature-review-layout .wizard-card h3 svg { width: 17px; height: 17px; color: var(--accent); }
-.wizard-guide small { display: block; color: var(--muted); }
-.wizard-card .wizard-disclosure { padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-low); color: var(--muted); font-size: .8rem; }
+.feature-review-layout .wizard-card h3 svg { width: 17px; height: 17px; color: var(--accent); }
 .delivery-target-fields { display: grid; gap: 12px; margin: 16px 0; }
 .delivery-target-fields dt { color: var(--muted); font-size: .78rem; }
 .delivery-target-fields dd { margin: 2px 0 0; font-size: .9rem; overflow-wrap: anywhere; }

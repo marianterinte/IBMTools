@@ -109,6 +109,7 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
         Git(seed, "add", "--all");
         Git(seed, "commit", "--quiet", "-m", "Initial fixture main");
         Git(seed, "clone", "--quiet", "--bare", "--no-local", "--template=", seed, bare);
+        Git(bare, "config", "uploadpack.allowFilter", "true");
     }
 
     private static void Git(string directory, params string[] args)

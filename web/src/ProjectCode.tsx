@@ -20,6 +20,7 @@ const messages: Record<string, string> = {
   RepositoryRequired: 'Configure a GitHub repository in Delivery settings.', Changed: 'The branch advanced. Refresh to browse the new commit.',
   BranchMissing: 'This branch no longer exists. Refresh the branch list.', EmptyRepository: 'This repository has no commits yet.',
   AccessRequired: 'The configured Git credential cannot read this repository.', Busy: 'Another repository read is running. Try again shortly.',
+  RepositoryAuthorization: 'Reconnect GitHub to read this private repository.', Unavailable: 'GitHub could not be reached. Refresh the repository to retry.',
   ContentHidden: 'This file may contain credentials and cannot be displayed.', FileUnavailable: 'This file is unavailable or is not supported by the text preview.',
 }
 
@@ -37,7 +38,7 @@ async function readRepository<T>(url: string, signal: AbortSignal, statusOf: (va
 const readRetry = (failures: number, error: Error) => error instanceof RepositoryBusy && failures < 3
 
 /** Separates repository navigation from the project's agent preferences. */
-export function ProjectCode({ projectId, canManage }: { projectId: string; canManage: boolean }) {
+export function ProjectCode({ projectId, canManage, repository }: { projectId: string; canManage: boolean; repository?: string | null }) {
   const base = `/projects/${projectId}`
   const api = `/api/v1${base}/code`
   const [params] = useSearchParams()
@@ -48,12 +49,22 @@ export function ProjectCode({ projectId, canManage }: { projectId: string; canMa
       <Link to={`${base}/code`} aria-current={settings ? undefined : 'page'}>Code</Link>
       <Link to={`${base}/code?tab=agents`} aria-current={settings ? 'page' : undefined}>Code Agents Settings</Link>
     </nav>
-    {settings ? <CodeRules api={api} canManage={canManage} /> : <RepositoryBrowser api={api} settings={`${base}/delivery`} canManage={canManage} />}
+    {settings ? <CodeRules api={api} canManage={canManage} /> : <RepositoryBrowser api={api} projectId={projectId} settings={`${base}/details`}
+      canManage={canManage} repository={repository} authorization={params.get('repositoryAuth')} />}
   </>
 }
 
-function RepositoryBrowser({ api, settings, canManage }: { api: string; settings: string; canManage: boolean }) {
+function RepositoryBrowser({ api, projectId, settings, canManage, repository, authorization }: {
+  api: string; projectId: string; settings: string; canManage: boolean; repository?: string | null; authorization: string | null
+}) {
   const account = useWorkspaceSession()
+  const connect = useMutation({ mutationFn: async () => {
+    const { authorizationUrl } = await featureDeliveryRequest<{ authorizationUrl: string }>('/api/v1/mcp/github/connect',
+      deliveryPost({ projectId, createRepository: true, returnToCode: true }))
+    const destination = new URL(authorizationUrl)
+    if (destination.origin !== 'https://github.com' || destination.pathname !== '/login/oauth/authorize') throw new Error('Unexpected GitHub authorization address.')
+    window.location.assign(destination.href)
+  } })
   const [branchChoice, setBranchChoice] = useState<string>()
   const [directory, setDirectory] = useState('')
   const [selected, setSelected] = useState<NonNullable<Repository['snapshot']['files']>[number]>()
@@ -70,7 +81,7 @@ function RepositoryBrowser({ api, settings, canManage }: { api: string; settings
   const repo = useQuery({ queryKey: [api, 'tree', branch], enabled: branches.isSuccess && branches.data.status === 'Ready',
     retry: readRetry, refetchOnWindowFocus: false, gcTime: 0,
     queryFn: ({ signal }) => readRepository<Repository>(`${api}/repository?${new URLSearchParams(branch ? { branch } : {})}`, signal, value => value.snapshot.status) })
-  const snapshot = repo.data?.snapshot
+  const snapshot = branches.data?.status === 'Ready' ? repo.data?.snapshot : undefined
   const commit = snapshot?.commit
   const file = useQuery({ queryKey: [api, 'file', branch, commit, selected?.path], enabled: Boolean(selected?.previewable && commit),
     retry: readRetry, refetchOnWindowFocus: false, gcTime: 0,
@@ -78,7 +89,8 @@ function RepositoryBrowser({ api, settings, canManage }: { api: string; settings
       ...(branch ? { branch } : {}), commit: commit!, path: selected!.path,
     })}`, signal, value => value.snapshot.status) })
   const excerpt = file.data?.snapshot.excerpts?.[0]
-  const github = repo.data?.repository ? `https://github.com/${repo.data.repository}` : undefined
+  const target = repo.data?.repository ?? repository
+  const github = target ? `https://github.com/${target}` : undefined
   const prefix = directory ? `${directory}/` : ''
   const files = snapshot?.files ?? []
   const folders = [...new Set(files.flatMap(item => {
@@ -97,9 +109,9 @@ function RepositoryBrowser({ api, settings, canManage }: { api: string; settings
   }
   const branchStatus = branches.data?.status
   const gitHubPath = selected?.path ?? directory
-  const canCommit = canManage && account?.account.canManageWorkstation && repo.data?.folderWritesConfigured
+  const canCommit = Boolean(snapshot && canManage && account?.account.canManageWorkstation && repo.data?.folderWritesConfigured)
   return <section className="panel" aria-label="GitHub repository">
-    <div className="panel-heading"><div><h2>GitHub repository</h2><p>{repo.data?.repository ?? 'Configured repository'}{commit ? <> · <code>{commit.slice(0, 12)}</code></> : null}</p></div>
+    <div className="panel-heading"><div><h2>GitHub repository</h2><p>{github ? <a href={github} target="_blank" rel="noreferrer">{target}</a> : 'No repository confirmed'}{commit ? <> · <code>{commit.slice(0, 12)}</code></> : null}</p></div>
       <div className="button-row">
         <button type="button" className="button button-secondary" disabled={branches.isFetching || repo.isFetching} onClick={() => void refresh()}><Icon name="refresh" /> Refresh repository</button>
         {canCommit && branchStatus === 'Ready' && repo.data?.repository ? <button type="button" className="button button-secondary"
@@ -113,7 +125,13 @@ function RepositoryBrowser({ api, settings, canManage }: { api: string; settings
     {branches.isPending || repo.isFetching && !snapshot ? <p role="status">Reading the repository…</p> : null}
     {branches.error || repo.error ? <p className="notice error" role="alert">{(branches.error ?? repo.error)?.message}</p> : null}
     {branchStatus && branchStatus !== 'Ready' ? <p className="notice" role="status">{messages[branchStatus] ?? `Branches unavailable (${branchStatus}).`}
-      {branchStatus === 'RepositoryRequired' && canManage ? <> <Link to={settings}>Delivery settings</Link></> : null}</p> : null}
+      {branchStatus === 'RepositoryRequired' && canManage ? <> <Link to={settings}>Check project setup</Link></> : null}</p> : null}
+    {[branchStatus, snapshot?.status, file.data?.snapshot.status].includes('RepositoryAuthorization') ? <div className="button-row">
+      {canManage && account?.account.canManageWorkstation ? <button type="button" className="button button-primary" disabled={connect.isPending}
+        onClick={() => connect.mutate()}>{connect.isPending ? 'Opening GitHub…' : 'Reconnect GitHub'}</button> : <p>Ask a project manager to reconnect GitHub.</p>}
+      {authorization && authorization !== 'connected' ? <p role="status">GitHub authorization did not complete.</p> : null}
+      {connect.error ? <p role="alert">{connect.error.message}</p> : null}
+    </div> : null}
     {branchStatus === 'Ready' ? <div className="code-toolbar">
       <div className="form-field"><label htmlFor="code-branch">Branch</label><select id="code-branch" value={branch ?? ''}
         onChange={event => { setBranchChoice(event.target.value); openDirectory(''); setCreated(undefined) }}>

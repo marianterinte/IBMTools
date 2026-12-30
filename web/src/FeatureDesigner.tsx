@@ -20,6 +20,10 @@ type VisualDraft = { brief: Specification; layout: PenpotLayout; requestId: stri
 type Recovery = { visual: VisualDraft; url: string; label?: string; created?: CreatedDesign; saveId?: string }
 type Revision = { featureId: string; expectedRevision: string; brief: Specification; previousUrl: string }
 type Destination = { status: string; url?: string; fileName?: string; pageName?: string }
+export type WizardDesign = Specification & { designOperationId?: string; designSelectionId?: string; designUrl?: string;
+  designProvider?: DesignProvider; designPreview?: PenpotLayout; usageGroup: string }
+type WizardDesignStep = { request: string; selection?: WizardDesign; recoveryKey: string; active: boolean; canManage: boolean;
+  onBack: () => void; onSkip: () => void; onContinue: (design: WizardDesign) => void }
 
 const penpotInstructions: Record<string, string> = {
   PluginNotConnected: 'No Penpot editor tab is connected to MCP yet.',
@@ -45,6 +49,11 @@ export function FeatureDesigner({ projectId, revise, penpotSpaceUrl }: { project
     : <DesignForm projectId={projectId} penpotSpaceUrl={penpotSpaceUrl} />
 }
 
+/** Reuses the existing specification, preview and confirmed canvas workflow without leaving the wizard. */
+export function FeatureWizardDesign({ projectId, penpotSpaceUrl, step }: { projectId: string; penpotSpaceUrl?: string; step: WizardDesignStep }) {
+  return <DesignForm projectId={projectId} penpotSpaceUrl={penpotSpaceUrl} wizard={step} />
+}
+
 /** Loads the current saved revision before allowing another canvas write. */
 function ReviseDesign({ projectId, featureId, penpotSpaceUrl }: { projectId: string; featureId: string; penpotSpaceUrl?: string }) {
   const delivery = useFeatureDelivery(projectId, featureId)
@@ -62,13 +71,13 @@ function ReviseDesign({ projectId, featureId, penpotSpaceUrl }: { projectId: str
     brief: { title: brief.proposal.title, description: brief.proposal.description, criteria: brief.proposal.acceptanceCriteria }, previousUrl: reference.data.url }} />
 }
 
-function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string; revision?: Revision; penpotSpaceUrl?: string }) {
+function DesignForm({ projectId, revision, penpotSpaceUrl, wizard }: { projectId: string; revision?: Revision; penpotSpaceUrl?: string; wizard?: WizardDesignStep }) {
   const base = `/projects/${projectId}`
   const page = `${base}/features`
   const api = `/api/v1${base}`
   const location = useLocation()
   const back = new URLSearchParams(typeof location.state?.featureListSearch === 'string' ? location.state.featureListSearch : '')
-  const sourceRequest = typeof location.state?.featureRequest === 'string' ? location.state.featureRequest : ''
+  const sourceRequest = wizard?.request ?? (typeof location.state?.featureRequest === 'string' ? location.state.featureRequest : '')
   const initialRequest = sourceRequest.slice(0, 2000)
   const fromNewFeature = location.state?.fromNewFeature === true
   const navigate = useNavigate()
@@ -76,33 +85,43 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
   const providers = useDesignProviders(projectId)
   const connected = providers.filter(item => item.connected)
   const account = useWorkspaceSession()
-  const recoveryKey = `devprism.penpot.review.${account?.account.id ?? 'signed-out'}.${projectId}${revision ? `.${revision.featureId}.${revision.expectedRevision}` : ''}`
-  const [recovered] = useState(() => account?.account.canManageWorkstation ? recoverDesign(recoveryKey) : undefined)
-  const [usageGroup] = useState(() => recovered?.visual.usageGroup ?? crypto.randomUUID())
-  const [mode, setMode] = useState<DesignMode>(recovered || revision ? 'penpot-ai' : 'none')
-  const [provider, setProvider] = useState<DesignProvider>()
-  const [attachment, setAttachment] = useState('paste')
+  const recoveryKey = wizard?.recoveryKey ?? `devprism.penpot.review.${account?.account.id ?? 'signed-out'}.${projectId}${revision ? `.${revision.featureId}.${revision.expectedRevision}` : ''}`
+  const canGenerate = wizard?.canManage ?? true
+  const canWriteCanvas = canGenerate && account?.account.canManageWorkstation === true
+  const [recovered] = useState(() => canWriteCanvas ? recoverDesign(recoveryKey) : undefined)
+  const [previous] = useState(wizard?.selection)
+  const [usageGroup] = useState(() => recovered?.visual.usageGroup ?? previous?.usageGroup ?? crypto.randomUUID())
+  const [mode, setMode] = useState<DesignMode>(recovered || revision || previous?.designPreview ? 'penpot-ai' : previous ? 'existing' : 'none')
+  const [provider, setProvider] = useState<DesignProvider | undefined>(previous?.designProvider)
+  const [attachment, setAttachment] = useState(previous?.designSelectionId ?? 'paste')
   const [idea, setIdea] = useState(initialRequest)
-  const [title, setTitle] = useState(recovered?.visual.brief.title ?? revision?.brief.title ?? '')
-  const [description, setDescription] = useState(recovered?.visual.brief.description ?? revision?.brief.description ?? initialRequest)
-  const [criteria, setCriteria] = useState((recovered?.visual.brief.criteria ?? revision?.brief.criteria)?.join('\n') ?? '')
+  const [title, setTitle] = useState(recovered?.visual.brief.title ?? revision?.brief.title ?? previous?.title ?? '')
+  const [description, setDescription] = useState(recovered?.visual.brief.description ?? revision?.brief.description ?? previous?.description ?? initialRequest)
+  const [criteria, setCriteria] = useState((recovered?.visual.brief.criteria ?? revision?.brief.criteria ?? previous?.criteria)?.join('\n') ?? '')
   const [publish, setPublish] = useState(false)
   const [lockedUrl, setLockedUrl] = useState(recovered?.url ?? '')
   const [lockedLabel, setLockedLabel] = useState(recovered?.label)
   const [manifestCopy, setManifestCopy] = useState('')
-  const [visual, setVisual] = useState(recovered?.visual)
+  const [visual, setVisual] = useState(() => recovered?.visual ?? (previous?.designPreview ? {
+    brief: { title: previous.title, description: previous.description, criteria: previous.criteria }, layout: previous.designPreview,
+    requestId: crypto.randomUUID(), usageGroup,
+  } : undefined))
   const [dispatched, setDispatched] = useState(Boolean(recovered))
   const [created, setCreated] = useState(recovered?.created)
   const [canvasSaveId, setCanvasSaveId] = useState(recovered?.saveId)
   const [confirmExit, setConfirmExit] = useState(false)
   const [suggestion, setSuggestion] = useState<Specification>()
   const attempt = useRef<{ content: string; requestId: string }>(undefined)
-  const active = providers.find(item => item.id === provider) ?? connected[0] ?? providers[0]
-  const saved = useQuery({ queryKey: ['project', projectId, 'source-selections'], enabled: mode === 'existing', retry: false,
+  const designHeading = useRef<HTMLHeadingElement>(null)
+  const wizardActive = wizard?.active
+  useEffect(() => { if (wizardActive) designHeading.current?.focus() }, [wizardActive])
+  const choices = wizard ? providers.filter(item => item.connected || (item.id === 'PenpotLocal' && penpotSpaceUrl)) : providers
+  const active = choices.find(item => item.id === provider) ?? choices.find(item => item.id === 'PenpotLocal' && penpotSpaceUrl) ?? choices[0]
+  const saved = useQuery({ queryKey: ['project', projectId, 'source-selections'], enabled: mode === 'existing' && (wizard?.active ?? true), retry: false,
     queryFn: ({ signal }) => featureDeliveryRequest<{ items: Selection[]; truncated: boolean }>(`${api}/source-selections`, { signal }) })
-  const links = saved.data?.items.filter(item => providers.some(source => source.id === item.provider)) ?? []
+  const links = saved.data?.items.filter(item => choices.some(source => source.id === item.provider)) ?? []
   const target = useQuery({ queryKey: ['project', projectId, 'penpot-canvas-destination', recoveryKey],
-    enabled: mode === 'penpot-ai' && !dispatched && account?.account.canManageWorkstation === true,
+    enabled: mode === 'penpot-ai' && !dispatched && (wizard?.active ?? true) && canWriteCanvas,
     retry: false, gcTime: 0, refetchOnWindowFocus: true, refetchOnReconnect: false,
     queryFn: ({ signal }) => featureDeliveryRequest<Destination>(`${api}/feature-briefs/penpot/destination`, { method: 'POST', signal }) })
   const generation = useMutation({
@@ -129,7 +148,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
       setCanvasSaveId(requestId)
       try { sessionStorage.setItem(recoveryKey, JSON.stringify({ visual: input.draft, url: input.url, created: design,
         label: input.label, saveId: requestId })) } catch { /* The operation still has a server receipt. */ }
-      save.mutate({ ...input.draft.brief, requestId, designOperationId: design.designOperationId })
+      if (!wizard) save.mutate({ ...input.draft.brief, requestId, designOperationId: design.designOperationId })
     },
   })
   const save = useMutation({
@@ -155,7 +174,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
   const destinationLabel = dispatched ? lockedLabel : target.data?.fileName && target.data.pageName ? `${target.data.fileName} / ${target.data.pageName}` : undefined
   const manifestUrl = 'http://localhost:4400/manifest.json'
   const showSave = mode !== 'penpot-ai' || Boolean(currentVisual && (created || !dispatched && !revision))
-  const saveLabel = mode !== 'penpot-ai' ? 'Save feature' : created ? 'Retry saving feature' : 'Save feature and preview in Prism'
+  const saveLabel = wizard ? 'Next' : mode !== 'penpot-ai' ? 'Save feature' : created ? 'Retry saving feature' : 'Save feature and preview in Prism'
   const exit = revision ? `${page}/${revision.featureId}?tab=design` : { pathname: fromNewFeature ? `${page}/new` : page, search: fromNewFeature ? '' : back.toString() }
   function leave() {
     void navigate(exit, { state: fromNewFeature ? { featureListSearch: back.toString(), featureRequest: sourceRequest } : undefined })
@@ -195,7 +214,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
       ...(mode === 'penpot-ai' && created ? { designOperationId: created.designOperationId }
         : mode === 'penpot-ai' && currentVisual ? { designPreview: currentVisual.layout }
         : mode === 'existing' && attachment !== 'paste' ? { designSelectionId: attachment }
-          : (mode === 'existing' || mode === 'manual') && designUrl ? { designUrl, designProvider: active.id } : {}),
+          : (mode === 'existing' || mode === 'manual') && designUrl && active ? { designUrl, designProvider: active.id } : {}),
     }
     if (body.criteria.length > 4 || body.criteria.some(line => line.length > 140)) {
       const criteria = event.currentTarget.elements.namedItem('criteria') as HTMLTextAreaElement
@@ -203,6 +222,13 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
       criteria.reportValidity()
       return
     }
+    if (wizard) {
+      if (mode === 'none') wizard.onSkip()
+      else wizard.onContinue({ ...body, usageGroup })
+      return
+    }
+    if (wizard && (mode === 'existing' || mode === 'manual') &&
+      (attachment === 'paste' ? !active || !designUrl : !links.some(item => item.id === attachment))) return
     if (mode === 'penpot-ai' && created) {
       const requestId = canvasSaveId ?? crypto.randomUUID()
       setCanvasSaveId(requestId)
@@ -214,25 +240,35 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
     save.mutate({ ...body, requestId: attempt.current.requestId })
   }
 
-  return <>
-    <PageIntro eyebrow="Project / Features" title={revision ? 'Recreate design' : 'Design feature'} description={revision
-      ? 'Edit the specification and review a new frame. The previous frame stays in Penpot.' : 'Shape an idea, attach a design, and save it for implementation later.'}
-      action={<button type="button" className="button button-secondary" disabled={busy} onClick={closeDesigner}><Icon name="back" /> {revision ? 'Back to design' : fromNewFeature ? 'Back to request' : 'Back to features'}</button>} />
-    <WorkspaceColumns context={<>
-      <ContextCard title="Brainstorm" icon="chat"><ul className="compact-list"><li>Who needs this, and what gets in their way today?</li><li>What should change for them? What is out of scope?</li><li>Which outcomes would show that it works?</li></ul></ContextCard>
-      <ContextCard title="What gets saved" icon="database"><p>The reviewed specification and any design link stay in this Prism project. GitHub publication and code implementation each have their own approval.</p></ContextCard>
-    </>}>
-      <form className="feature-designer" onSubmit={submit}>
-        <section className="panel" aria-labelledby="design-brief-heading">
+  const designOptions = <div className="form-field"><label htmlFor="design-feature-mode">Design option</label>
+    <select id="design-feature-mode" value={mode} disabled={busy} onChange={event => {
+      setMode(event.target.value as DesignMode)
+      setProvider(undefined)
+      setAttachment('paste')
+    }}>
+      <option value="none">Without visual design</option>
+      {canWriteCanvas && (!wizard || choices.some(item => item.id === 'PenpotLocal')) ? <option value="penpot-ai">Create design in Penpot with AI</option> : null}
+      {(!wizard || choices.length > 0) ? <><option value="existing">Attach existing design</option><option value="manual">Create or edit in provider (manual)</option></> : null}
+    </select>
+  </div>
+  const form = <form className="feature-designer" onSubmit={submit}>
+        {wizard ? <section className="panel" aria-labelledby="design-attachment-heading">
+          <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div>
+            <h2 id="design-attachment-heading" ref={designHeading} tabIndex={-1}>Design</h2>
+            <p>Use a connected design service or skip this step.</p></div><Badge tone="neutral">Optional</Badge></div>
+          {designOptions}
+          {choices.length === 0 ? <p className="secondary">No design service is connected for this step. You can continue without a design.</p> : null}
+        </section> : null}
+        {(!wizard || mode !== 'none') ? <section className="panel" aria-labelledby="design-brief-heading">
           <div className="panel-heading"><span className="icon-tile"><Icon name="file" /></span><div><h2 id="design-brief-heading">Feature brief</h2><p>Describe the problem, the desired behavior, and how to recognize success.</p></div></div>
           {sourceRequest.length > initialRequest.length ? <p className="notice">This brief starts with the first 2,000 characters of your request. The full text is still available under Back to request.</p> : null}
           <fieldset className="feature-design-fields" disabled={writing || (mode === 'penpot-ai' && dispatched)}>
-            <div className="form-field"><label htmlFor="design-feature-idea">Your idea</label>
+             {canGenerate ? <div className="form-field"><label htmlFor="design-feature-idea">Your idea</label>
               <textarea id="design-feature-idea" rows={4} maxLength={2000} value={idea} onChange={event => setIdea(event.target.value)}
                 placeholder="What should change, and what should stay the same?" />
               <small>Generate specification sends this idea to the configured IBM model. You can also write the specification yourself.</small>
                 <button type="button" className="button button-generate-spec" disabled={busy || !idea.trim()} onClick={() => generation.mutate({ idea: idea.trim() })}>
-                 {generation.isPending && generation.variables && 'idea' in generation.variables ? <><Spinner small /> Generating specification…</> : 'Generate specification with AI'}</button></div>
+                  {generation.isPending && generation.variables && 'idea' in generation.variables ? <><Spinner small /> Generating specification…</> : 'Generate specification with AI'}</button></div> : null}
              {generation.error && generation.variables && 'idea' in generation.variables ? <p className="notice error" role="alert">{generation.error.message}</p> : null}
              {suggestion ? <section className="notice" aria-label="Suggested specification">
                <p role="status">Specification ready to review. Your edits have not changed.{generation.variables && 'idea' in generation.variables && generation.variables.idea !== idea.trim() ? ' This suggestion uses your earlier idea.' : ''}</p>
@@ -255,20 +291,16 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
               <small id="design-criteria-hint">Up to four observable outcomes, one per line (140 characters each).</small></div>
           </fieldset>
           <ProjectBrain projectId={projectId} exclude={revision?.featureId} text={[title, description || idea, criteria].join('\n')} />
-        </section>
-        <section className="panel" aria-labelledby="design-attachment-heading">
-          <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="design-attachment-heading">Design</h2><p>Create a frame in Penpot or attach an existing design.</p></div><Badge tone="neutral">Optional</Badge></div>
+        </section> : null}
+        {!wizard || mode !== 'none' ? <section className="panel" aria-labelledby={wizard ? 'design-provider-heading' : 'design-attachment-heading'}>
+          {wizard ? <h3 id="design-provider-heading">{mode === 'penpot-ai' ? 'Penpot preview' : 'Design reference'}</h3> :
+            <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="design-attachment-heading">Design</h2><p>Create a frame in Penpot or attach an existing design.</p></div><Badge tone="neutral">Optional</Badge></div>}
           <fieldset className="feature-design-fields" disabled={busy}>
-             {revision ? <p><a href={revision.previousUrl} target="_blank" rel="noreferrer">Open previous frame in Penpot</a></p> : <div className="form-field"><label htmlFor="design-feature-mode">Design option</label>
-              <select id="design-feature-mode" value={mode} onChange={event => { setMode(event.target.value as DesignMode); setProvider(undefined); setAttachment('paste') }}>
-                 <option value="none">Without visual design</option>
-                 {account?.account.canManageWorkstation ? <option value="penpot-ai">Create design in Penpot with AI</option> : null}
-                 <option value="existing">Attach existing design</option><option value="manual">Create or edit in provider (manual)</option>
-               </select></div>}
+             {revision ? <p><a href={revision.previousUrl} target="_blank" rel="noreferrer">Open previous frame in Penpot</a></p> : !wizard ? designOptions : null}
             {mode !== 'penpot-ai' && dispatched ? <p className="notice">Saving with this option does not attach the Penpot frame. Any existing canvas changes remain in Penpot.</p> : null}
             {mode === 'manual' ? <>
               <p className="notice">Create or edit the design in the provider, then paste its link below.</p>
-              {connected.length ? <div className="button-row">{connected.map(item => <a key={item.id} className="button button-secondary" href={item.editor}
+               {(wizard ? choices : connected).length ? <div className="button-row">{(wizard ? choices : connected).map(item => <a key={item.id} className="button button-secondary" href={item.id === 'PenpotLocal' ? penpotSpaceUrl ?? item.editor : item.editor}
                 target="_blank" rel="noreferrer" onClick={() => setProvider(item.id)}><McpProviderIcon provider={item.id} /> Open {item.name}</a>)}</div>
                 : <p>No design connection is verified. <Link to={`${base}/connections?settings=1`}>Open Connectivity</Link> or attach a link you already have.</p>}
             </> : null}
@@ -324,7 +356,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
                   <div role="status"><Badge tone={created ? 'good' : 'neutral'}>{created ? 'Created in Penpot' : dispatched ? 'Penpot write not yet confirmed' : 'Preview ready · not saved yet'}</Badge></div>
                   <PenpotLayoutPreview layout={currentVisual.layout} label="Proposed Penpot frame" />
                   <div className="button-row"><PenpotPreviewControls layout={currentVisual.layout} title="Penpot design preview" url={created?.url} /></div>
-                  {created ? <p><a href={created.url} target="_blank" rel="noreferrer">Open the frame in Penpot</a>. {save.error ? 'The feature was not confirmed saved. Use Retry saving feature to attach this same frame.' : null}</p>
+                   {created ? <p><a href={created.url} target="_blank" rel="noreferrer">Open the frame in Penpot</a>. {save.error ? 'The feature was not confirmed saved. Use Retry saving feature to attach this same frame.' : null}</p>
                     : <p>{dispatched ? 'Keep the reviewed page connected. Retry checks the same operation so an existing frame is not duplicated.'
                       : destination ? revision ? 'Save the revised frame to the connected Penpot page.' : 'Save an editable frame to the connected Penpot page, or keep the preview in Prism.'
                         : revision ? 'Connect the Penpot page above to save this revision.' : 'Save this preview in Prism now, or connect a Penpot page to save an editable frame.'}</p>}
@@ -341,30 +373,42 @@ function DesignForm({ projectId, revision, penpotSpaceUrl }: { projectId: string
                 setDispatched(false)
               }}>Start a new design review</button> : null}
             </> : null}
-            {(mode === 'existing' || mode === 'manual') && attachment === 'paste' ? <>
+             {(mode === 'existing' || mode === 'manual') && attachment === 'paste' && active ? <>
               <div className="form-field"><label htmlFor="design-feature-provider">Provider</label>
                 <select id="design-feature-provider" value={active.id} onChange={event => setProvider(event.target.value as DesignProvider)}>
-                  {providers.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+                   {choices.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
                 </select></div>
               <div className="form-field"><label htmlFor="design-feature-url">Design link</label>
-                <input id="design-feature-url" name="designUrl" type="url" required maxLength={2048} aria-describedby="design-url-hint" placeholder={active.editor} />
+                <input id="design-feature-url" name="designUrl" type="url" required maxLength={2048} defaultValue={previous?.designUrl} aria-describedby="design-url-hint" placeholder={active.editor} />
                 <small id="design-url-hint">{active.id === 'Figma' ? 'Paste the URL of a Figma Design file or frame.' : 'Copy the full file address from your local Penpot editor (port 9001).'} Saving the link does not verify file access.</small></div>
             </> : null}
           </fieldset>
-        </section>
+         </section> : null}
         {save.error ? <p className="notice error" role="alert">{save.error.message}</p> : null}
-         <ToggleSwitch checked={publish} disabled={busy} onChange={setPublish}>Publish to GitHub board (review after saving)</ToggleSwitch>
+         {!wizard ? <ToggleSwitch checked={publish} disabled={busy} onChange={setPublish}>Publish to GitHub board (review after saving)</ToggleSwitch> : null}
          <div className="button-row feature-design-actions">
-           <button type="button" className="button button-secondary" disabled={busy} onClick={closeDesigner}>Close</button>
+            <button type="button" className="button button-secondary" disabled={busy} onClick={wizard?.onBack ?? closeDesigner}>{wizard ? 'Back' : 'Close'}</button>
+            {wizard ? <button type="button" className="button button-secondary" disabled={busy} onClick={() => {
+              if (dispatched && !window.confirm('Continue without this design? Any frame already created will stay in Penpot.')) return
+              wizard.onSkip()
+            }}>Skip design</button> : null}
            {mode === 'penpot-ai' && currentVisual && !created && (destination || dispatched) ?
              <button type="button" className={`button ${revision || dispatched ? 'button-primary' : 'button-secondary'}`} disabled={busy || target.isFetching}
                onClick={() => createFrame(currentVisual)}>{createDesign.isPending ? <><Spinner small /> Creating Penpot frame…</>
-                 : dispatched ? 'Retry / check Penpot frame' : 'Create in Penpot and save feature'}</button> : null}
-           {showSave ? <button type="submit" className="button button-primary" disabled={busy}>
-             {save.isPending ? <><Spinner small /> Saving…</> : <><Icon name="check" /> {saveLabel}</>}</button> : null}
+                  : dispatched ? 'Retry / check Penpot frame' : wizard ? 'Create frame in Penpot' : 'Create in Penpot and save feature'}</button> : null}
+            {showSave && (!wizard || mode !== 'none') ? <button type="submit" className="button button-primary" disabled={busy || Boolean(wizard && !readyBrief)}>
+              {save.isPending ? <><Spinner small /> Saving…</> : <><Icon name={wizard ? 'arrow' : 'check'} /> {saveLabel}</>}</button> : null}
          </div>
       </form>
-    </WorkspaceColumns>
+  if (wizard) return form
+  return <>
+    <PageIntro eyebrow="Project / Features" title={revision ? 'Recreate design' : 'Design feature'} description={revision
+      ? 'Edit the specification and review a new frame. The previous frame stays in Penpot.' : 'Shape an idea, attach a design, and save it for implementation later.'}
+      action={<button type="button" className="button button-secondary" disabled={busy} onClick={closeDesigner}><Icon name="back" /> {revision ? 'Back to design' : fromNewFeature ? 'Back to request' : 'Back to features'}</button>} />
+    <WorkspaceColumns context={<>
+      <ContextCard title="Brainstorm" icon="chat"><ul className="compact-list"><li>Who needs this, and what gets in their way today?</li><li>What should change for them? What is out of scope?</li><li>Which outcomes would show that it works?</li></ul></ContextCard>
+      <ContextCard title="What gets saved" icon="database"><p>The reviewed specification and any design link stay in this Prism project. GitHub publication and code implementation each have their own approval.</p></ContextCard>
+    </>}>{form}</WorkspaceColumns>
     {confirmExit ? <CreateDialog title="Close without saving?" description="Any unsaved changes on this page will be discarded."
       submitLabel="Close without saving" cancelLabel="Keep editing" pendingLabel="Closing…" pending={false} error={null} submitIcon={false}
        onDismiss={() => setConfirmExit(false)} onSubmit={event => { event.preventDefault(); leave() }}>{null}</CreateDialog> : null}

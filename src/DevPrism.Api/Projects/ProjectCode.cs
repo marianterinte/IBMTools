@@ -17,6 +17,8 @@ internal static partial class ProjectCode
         new("compatibility", "Compatibility first", "Preserve existing public contracts and workflows. Call out compatibility risks and avoid unrelated changes."),
         new("review", "Regression-focused review", "Focus code review on correctness, edge cases, failure handling and missing regression coverage before style.")
     ];
+    private static readonly Rules DefaultRules = new(Presets.Select(preset => preset.Id).ToArray(),
+        "Use the repository's existing conventions and dependencies. Keep the change within the approved scope. Add or update focused tests for changed behavior and report which checks ran, their results, and any remaining gaps. Ask for clarification when a requirement is ambiguous.");
 
     internal static void MapProjectCode(this RouteGroupBuilder api)
     {
@@ -62,7 +64,7 @@ internal static partial class ProjectCode
     private static IResult StaleRules() => Results.Problem(statusCode: 409, title: "Project settings changed. Reload the rules before saving again.");
 
     private static async Task<IResult> Browse(Guid projectId, string? branch, string? commit, string? path, DevPrismDbContext db,
-        GitHubRepoReader reader, DotNetReactBootstrap runner, CancellationToken ct)
+        GitHubRepoReader reader, GitHubAuthorization github, DotNetReactBootstrap runner, CancellationToken ct)
     {
         if ((branch is not null && !GitHubRepoReader.ValidBranch(branch)) || (commit is not null && !GitHubRepoReader.ValidCommit(commit))
             || path?.Length > 240 || (path is not null && commit is null))
@@ -70,22 +72,47 @@ internal static partial class ProjectCode
         var project = await WorkspaceAccess.Visible(db).AsNoTracking().SingleOrDefaultAsync(row => row.Id == projectId, ct);
         if (project is null) return Results.NotFound();
         if (GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo) return Results.Ok(new RepositoryView(null, new("RepositoryRequired")));
-        var result = await reader.Browse(repo, branch, commit, path, ct);
-        if (!await WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == projectId && row.GitHubRepository == project.GitHubRepository, ct))
+        var result = await ReadRepository(project, repo, github, (token, cancel) => reader.Browse(repo, branch, commit, path, cancel, token),
+            value => value.Status, () => new GitHubRepoReader.Observation("RepositoryAuthorization"), ct);
+        if (!await CurrentRepository(project, db, ct))
             return Results.Problem(statusCode: 409, title: "The configured repository changed. Refresh the repository view.");
         return Results.Ok(new RepositoryView(repo, result, runner.IsFeatureConfigured(projectId, repo)));
     }
 
     /// <summary>Uses the same project-approved repository as the source browser.</summary>
-    private static async Task<IResult> ReadBranches(Guid projectId, DevPrismDbContext db, GitHubRepoReader reader, CancellationToken ct)
+    private static async Task<IResult> ReadBranches(Guid projectId, DevPrismDbContext db, GitHubRepoReader reader, GitHubAuthorization github, CancellationToken ct)
     {
         var project = await WorkspaceAccess.Visible(db).AsNoTracking().SingleOrDefaultAsync(row => row.Id == projectId, ct);
         if (project is null) return Results.NotFound();
         if (GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo) return Results.Ok(new GitHubRepoReader.BranchList("RepositoryRequired", null, []));
-        var result = await reader.ListBranches(repo, ct);
-        return await WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == projectId && row.GitHubRepository == project.GitHubRepository, ct)
+        var result = await ReadRepository(project, repo, github, (token, cancel) => reader.ListBranches(repo, cancel, token),
+            value => value.Status, () => new GitHubRepoReader.BranchList("RepositoryAuthorization", null, []), ct);
+        return await CurrentRepository(project, db, ct)
             ? Results.Ok(result) : FolderConflict("The configured repository changed. Refresh the repository view.");
     }
+
+    /// <summary>Reuses setup OAuth only for the exact, still-verified provisioned repository.</summary>
+    private static async Task<T> ReadRepository<T>(ProjectRecord project, string repo, GitHubAuthorization github,
+        Func<string?, CancellationToken, Task<T>> read, Func<T, string> status, Func<T> authorizationRequired, CancellationToken ct)
+    {
+        if (!ProjectEndpoints.IsProvisionedRepository(project, repo)) return await read(null, ct);
+        if (ProjectEndpoints.ProvisionedRepositoryGrant(project, repo, github) is not { } grant)
+        {
+            var result = await read(null, ct);
+            return status(result) is "AccessRequired" or "Unavailable" ? authorizationRequired() : result;
+        }
+        var identity = await GitHubRepositoryProvisioning.VerifiedNode(repo, project.Id, grant, ct);
+        var expected = ProjectEndpoints.ManagedSource(project)?.RepositoryNode;
+        if (identity is null || (expected is not null && identity != expected)
+            || ProjectEndpoints.ProvisionedRepositoryGrant(project, repo, github) != grant) return authorizationRequired();
+        var authorized = await read(grant.Value, ct);
+        return ProjectEndpoints.ProvisionedRepositoryGrant(project, repo, github) == grant && status(authorized) != "AccessRequired"
+            ? authorized : authorizationRequired();
+    }
+
+    private static Task<bool> CurrentRepository(ProjectRecord project, DevPrismDbContext db, CancellationToken ct) =>
+        WorkspaceAccess.Visible(db).AnyAsync(row => row.Id == project.Id && row.GitHubRepository == project.GitHubRepository
+            && row.Provisioning == project.Provisioning, ct);
 
     private static RulesView View(ProjectRecord project)
     {
@@ -101,7 +128,7 @@ internal static partial class ProjectCode
         return (rules.Instructions.Length == 0 ? guidance : guidance.Append(rules.Instructions)).ToArray();
     }
 
-    private static Rules Read(ProjectRecord project) => project.CodeRules is { } json ? JsonSerializer.Deserialize<Rules>(json) ?? new([], "") : new([], "");
+    private static Rules Read(ProjectRecord project) => project.CodeRules is { } json ? JsonSerializer.Deserialize<Rules>(json) ?? DefaultRules : DefaultRules;
 
     private sealed record Rules(string[] Presets, string Instructions);
     internal sealed record RulesInput(long Revision, string[]? Presets, string? Instructions);

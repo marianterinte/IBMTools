@@ -123,6 +123,63 @@ test('Projects aligns New project to the right and preserves its creation dialog
   })
 })
 
+test('New project keeps identity and stack controls aligned and stacks them on narrow screens', async () => {
+  await withPage(async page => {
+    await page.goto(`${origin}/projects`)
+    await page.getByRole('button', { name: 'New project', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Create a project' })
+    const projectName = dialog.getByLabel('Project name')
+    const slug = dialog.getByLabel('Project slug')
+    const backend = dialog.getByLabel('Backend', { exact: true })
+    const frontend = dialog.getByLabel('Frontend', { exact: true })
+    const starter = dialog.getByRole('switch', { name: 'Initialize starter app' })
+    const next = dialog.getByRole('button', { name: 'Continue to integrations' })
+    assert.ok((await dialog.boundingBox()).width >= 960, 'desktop should use the wider modal')
+    assert.equal(await next.isDisabled(), true)
+    assert.equal(await backend.inputValue(), '.NET')
+    assert.equal(await frontend.inputValue(), 'React')
+    assert.equal(await starter.isChecked(), true)
+
+    await page.setViewportSize({ width: 878, height: 637 })
+    const frame = await dialog.boundingBox()
+    const action = await next.boundingBox()
+    assert.ok(action.y + action.height <= frame.y + frame.height, 'the primary action fits at the reference size')
+
+    for (const width of [1366, 878, 680, 390, 320]) {
+      await page.setViewportSize({ width, height: 640 })
+      for (const [first, second] of [[projectName, slug], [backend, frontend]]) {
+        const left = await first.boundingBox()
+        const right = await second.boundingBox()
+        assert.ok(Math.abs(left.height - right.height) <= 1, `control heights should match at ${width}px`)
+        if (width > 672) {
+          assert.ok(Math.abs(left.y - right.y) <= 1, `controls should share one row at ${width}px`)
+          assert.ok(left.x + left.width < right.x, `controls should have separate columns at ${width}px`)
+        } else {
+          assert.ok(Math.abs(left.x - right.x) <= 1, `controls should share one column at ${width}px`)
+          assert.ok(left.y + left.height < right.y, `controls should have separate rows at ${width}px`)
+        }
+      }
+      assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth), true, `no modal overflow at ${width}px`)
+    }
+
+    await projectName.fill('Room booking')
+    assert.equal(await slug.inputValue(), 'room-booking')
+    await slug.fill('rooms-demo')
+    await projectName.fill('Room booking demo')
+    await starter.uncheck()
+    await next.click()
+    await dialog.getByRole('heading', { name: 'Project integrations' }).waitFor()
+    await dialog.getByText('Continue with a local Prism workspace.', { exact: true }).waitFor()
+    assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth), true)
+    await dialog.getByRole('button', { name: 'Back' }).click()
+    assert.equal(await slug.inputValue(), 'rooms-demo')
+    assert.equal(await starter.isChecked(), false)
+    await backend.selectOption('Node.js')
+    assert.equal(await starter.isDisabled(), true)
+    assert.equal(await starter.isChecked(), false)
+  })
+})
+
 test('MCP setup demo shows only example credentials and links to the right settings', async () => {
   const unexpectedRequests = []
   let onDemo = false
@@ -132,7 +189,7 @@ test('MCP setup demo shows only example credentials and links to the right setti
     const tabs = page.getByRole('navigation', { name: 'Connectivity tabs' })
     onDemo = true
     await tabs.getByRole('link', { name: 'MCP setup demo' }).click()
-    assert.equal(await tabs.getByRole('link', { name: 'MCP setup demo' }).getAttribute('aria-current'), 'page')
+    await tabs.getByRole('link', { name: 'MCP setup demo', current: 'page' }).waitFor()
     const demo = page.getByRole('region', { name: 'How an MCP connection is set up' })
     const figma = demo.getByRole('article', { name: 'Figma Remote MCP' })
     const grafana = demo.getByRole('article', { name: 'Grafana MCP' })
@@ -182,9 +239,6 @@ test('New project shows connection, creation and starter progress without claimi
     await page.getByRole('button', { name: 'New project', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await dialog.getByLabel('Project name').fill('Room booking')
-    await dialog.getByLabel('Backend', { exact: true }).selectOption('.NET')
-    await dialog.getByLabel('Frontend', { exact: true }).selectOption('React')
-    await dialog.getByRole('switch', { name: 'Initialize starter app' }).click()
     await dialog.getByRole('button', { name: 'Continue to integrations' }).click()
     await dialog.getByRole('switch', { name: 'Create private GitHub repo and board' }).click()
     await dialog.getByRole('status').filter({ hasText: 'Checking GitHub…' }).locator('.prism-spinner').waitFor()
@@ -195,6 +249,10 @@ test('New project shows connection, creation and starter progress without claimi
     await dialog.getByRole('button', { name: 'Creating project…' }).locator('.prism-spinner').waitFor()
     create.release({ status: 201, json: projectWithStarter })
     await dialog.getByRole('progressbar', { name: 'Preparing the local runner and starter' }).waitFor()
+    const summary = dialog.getByRole('region', { name: projectWithStarter.name })
+    assert.ok((await summary.locator('dt').allTextContents()).includes('Project slug'))
+    assert.equal(await summary.getByText(projectWithStarter.slug, { exact: true }).isVisible(), true)
+    assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth), true)
     assert.equal(await dialog.getByRole('link', { name: 'New feature', exact: true }).count(), 0)
     setup.release({ json: { status: 'CodePublished', repository: 'example/room-booking', commit: delivery.base } })
     await dialog.getByRole('status').filter({ hasText: 'Checking whether App preview is starting…' }).locator('.prism-spinner').waitFor()
@@ -203,7 +261,11 @@ test('New project shows connection, creation and starter progress without claimi
     assert.equal(await dialog.locator('.prism-spinner').count(), 0)
   }, async (path, request) => {
     if (path === '/api/v1/projects/setup') return connection.result
-    if (path === '/api/v1/projects' && request.method() === 'POST') return create.result
+    if (path === '/api/v1/projects' && request.method() === 'POST') {
+      const { backendStack, frontendStack, initializeStarter } = request.postDataJSON()
+      assert.deepEqual({ backendStack, frontendStack, initializeStarter }, { backendStack: '.NET', frontendStack: 'React', initializeStarter: true })
+      return create.result
+    }
     if (path === `${api}/setup/delivery`) return setup.result
     if (path === `${api}/app-preview`) return preview.result
     if (path === '/api/v1/mcp/github/status') return { json: { connected: true } }
@@ -218,12 +280,15 @@ test('New feature shows progress for runner checks, GitHub checks, plan and appr
   const plan = `${api}/feature-plans`
   await withPage(async page => {
     await page.goto(`${origin}${projectPath}/features/new`)
+    await page.getByLabel('Describe the feature').fill('Reject overlapping reservations.')
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByRole('button', { name: 'Skip design', exact: true }).click()
     await page.getByRole('progressbar', { name: 'Checking delivery setup' }).waitFor()
     availability.release({ json: { enabled: true, runner: 'Ready' } })
+    await page.getByText('GitHub access', { exact: true }).click()
     await page.getByRole('button', { name: 'Check GitHub access', exact: true }).click()
     await page.getByRole('status').filter({ hasText: 'Verifying the saved repository and board' }).locator('.prism-spinner').waitFor()
     check.release({ json: { repositoryStatus: 'Ready', repositoryBranch: 'main', columns: [], observedAt: stamp } })
-    await page.getByLabel('Describe the feature').fill('Reject overlapping reservations.')
     await page.getByRole('button', { name: 'Review plan', exact: true }).click()
     await page.getByRole('progressbar', { name: 'Preparing your plan' }).waitFor()
     const proposal = { ...delivery.proposal, acceptanceCriteria: ['The second reservation is rejected.', 'The first reservation remains saved.'] }
@@ -311,10 +376,78 @@ test('New feature passes the request to optional design and restores it on retur
     await page.getByRole('link', { name: 'New feature', exact: true }).click()
     const request = 'Room overlap rule. '.padEnd(2050, 'x')
     await page.getByLabel('Describe the feature').fill(request)
-    await page.getByRole('link', { name: 'Add a design before saving' }).click()
+    assert.equal(await page.getByText('What happens next', { exact: true }).count(), 0)
+    assert.equal(await page.getByLabel('Figma frame').count(), 0)
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByLabel('Design option').selectOption('manual')
     assert.equal(await page.getByLabel('Specification', { exact: true }).inputValue(), request.slice(0, 2000))
-    await page.getByRole('button', { name: 'Back to request' }).click()
+    assert.equal(await page.getByLabel('Provider', { exact: true }).inputValue(), 'PenpotLocal')
+    assert.deepEqual(await page.getByLabel('Provider', { exact: true }).locator('option').allTextContents(), ['Penpot'])
+    assert.equal(new URL(page.url()).pathname, `${features}/new`)
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
     assert.equal(await page.getByLabel('Describe the feature').inputValue(), request)
+  }, async path => path === api ? { json: { ...project, integrations: [{ provider: 'Penpot', state: 'Created', url: 'http://127.0.0.1:9001/' }] } } : undefined)
+})
+
+test('New feature previews Penpot design in the wizard and saves it without a canvas write', async () => {
+  const layout = { width: 800, height: 500, background: '#F8FAFC', layers: [
+    { kind: 'rect', x: 24, y: 24, width: 752, height: 452, color: '#FFFFFF' },
+    { kind: 'text', x: 48, y: 48, width: 360, height: 48, color: '#111827', text: 'Reserve a room', fontSize: 28 },
+  ] }
+  let saved
+  let canvasWrites = 0
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/features/new`)
+    await page.getByLabel('Describe the feature').fill('Make an accessible room reservation form.')
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByLabel('Design option').selectOption('penpot-ai')
+    await page.getByLabel('Feature name', { exact: true }).fill('Room reservation form')
+    await page.getByRole('button', { name: 'Generate visual draft with IBM' }).click()
+    await page.getByRole('img', { name: 'Proposed Penpot frame' }).waitFor()
+    await page.getByRole('button', { name: 'View full screen' }).click()
+    await page.getByRole('dialog', { name: 'Penpot design preview' }).waitFor()
+    await page.getByRole('button', { name: 'Close preview' }).click()
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    assert.equal(saved, undefined)
+    await page.reload()
+    await page.getByRole('img', { name: 'Selected design preview' }).waitFor()
+    await page.getByRole('button', { name: 'Save feature', exact: true }).click()
+    await page.waitForURL(`**${featurePath}?tab=design`)
+    assert.deepEqual(saved.designPreview, layout)
+    assert.equal(saved.title, 'Room reservation form')
+    assert.equal(canvasWrites, 0)
+  }, async (path, request) => {
+    if (path === api) return { json: { ...project, integrations: [{ provider: 'Penpot', state: 'Created', url: 'http://127.0.0.1:9001/' }] } }
+    if (path === `${api}/feature-briefs/penpot/destination`) return { json: { status: 'PluginNotConnected' } }
+    if (path === `${api}/feature-briefs/generate`) return { json: { layout } }
+    if (path === `${api}/feature-briefs/penpot`) canvasWrites++
+    if (path === `${api}/feature-briefs`) {
+      saved = request.postDataJSON()
+      return { status: 201, json: { featureId } }
+    }
+  })
+})
+
+test('Code shows the verified repository and its default branch, and offers reconnect when access expires', async () => {
+  let authorized = true
+  const repository = 'example/rooms'
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/code`)
+    const branch = page.getByLabel('Branch', { exact: true })
+    assert.equal(await branch.inputValue(), 'main')
+    await page.getByRole('button', { name: 'README.md' }).waitFor()
+    authorized = false
+    await page.getByRole('button', { name: 'Refresh repository' }).click()
+    await page.getByRole('button', { name: 'Reconnect GitHub' }).waitFor()
+    assert.equal(await branch.count(), 0)
+    assert.equal(await page.getByRole('button', { name: 'README.md' }).count(), 0)
+    assert.equal(await page.getByRole('link', { name: repository, exact: true }).getAttribute('href'), `https://github.com/${repository}`)
+  }, async path => {
+    if (path === api) return { json: { ...project, gitHubRepository: repository } }
+    if (path === `${api}/code/repository/branches`) return { json: authorized ? { status: 'Ready', defaultBranch: 'main', items: ['main'] }
+      : { status: 'RepositoryAuthorization', items: [] } }
+    if (path === `${api}/code/repository`) return { json: { repository, snapshot: { status: 'Ready', commit: delivery.base,
+      files: [{ path: 'README.md', previewable: true, size: 32 }] } } }
   })
 })
 
@@ -387,7 +520,9 @@ test('temporary database readiness failure keeps the save dialog mounted', async
   await withPage(async page => {
     await page.goto(`${origin}${projectPath}/features/new`)
     await page.getByLabel('Describe the feature').fill('A local feature without a runner.')
-    await page.getByRole('button', { name: 'Save local record' }).click()
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByRole('button', { name: 'Skip design', exact: true }).click()
+    await page.getByRole('button', { name: 'Save feature', exact: true }).click()
     const save = page.getByRole('dialog', { name: 'Save local feature' })
     await save.getByRole('textbox', { name: 'Name', exact: true }).fill('My unfinished feature')
     database = 'unreachable'

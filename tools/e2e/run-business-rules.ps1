@@ -65,6 +65,8 @@ try {
         }
         Replace-Text (Join-Path $api 'Mcp/GitHubAuthorization.cs') 'new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false }' 'new ManagedDeliveryProvider()'
         Replace-Text (Join-Path $api 'Ai/ManagedDeliveryWorkspace.cs') '$"https://github.com/{access.Target.Repository}.git"' 'ManagedDeliveryProvider.Remote(access.Target.Repository)'
+        Replace-Text (Join-Path $api 'Mcp/GitHubRepoReader.cs') '$"https://github.com/{target}.git"' '(token is not null ? ManagedDeliveryProvider.Remote(target) : "file:///nonexistent-prism-fixture")'
+        Replace-Text (Join-Path $api 'Mcp/GitHubRepoReader.cs') '"protocol.https.allow=always"' '"protocol.file.allow=always"'
         Replace-Text (Join-Path $api 'Ai/RatingCodingPilot.cs') '"protocol.https.allow=always"' '"protocol.file.allow=always"'
         foreach ($file in 'BootstrapDelivery.cs','DishRatingIssueRead.cs','DishRatingPullRequests.cs') {
             $file = Join-Path $api "Ai/$file"

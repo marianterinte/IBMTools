@@ -83,8 +83,8 @@ export function deliveryPost(body: object): RequestInit {
 }
 
 /** Gives the wizard its current server-side setup state, without contacting providers. */
-export function useFeatureWizard(projectId: string) {
-  return useQuery({ queryKey: ['project', projectId, 'feature-wizard'], retry: false,
+export function useFeatureWizard(projectId: string, enabled = true) {
+  return useQuery({ queryKey: ['project', projectId, 'feature-wizard'], retry: false, enabled,
     queryFn: ({ signal }) => featureDeliveryRequest<{ enabled: boolean; reason?: string; blocker?: string; runner?: string;
       prerequisites?: { repositoryConfigured: boolean; model: string; runner: string; boardConfigured: boolean } }>(`/api/v1/projects/${projectId}/feature-plans/availability`, { signal }) })
 }

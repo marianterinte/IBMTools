@@ -82,7 +82,9 @@ test('Design feature and New feature: saved briefs, approval boundaries and canv
       await request.fill('Store an offline draft of the menu layout.')
       await page.reload()
       assert.equal(await request.inputValue(), 'Store an offline draft of the menu layout.')
-      await page.getByRole('button', { name: 'Save local record', exact: true }).click()
+      await page.getByRole('button', { name: 'Next', exact: true }).click()
+      await page.getByRole('button', { name: 'Skip design', exact: true }).click()
+      await page.getByRole('button', { name: 'Save feature', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await dialog.getByLabel(/name/i).fill(`Offline feature ${prefix}`)
       await dialog.getByLabel('Key', { exact: true }).fill(`offline-${prefix}`)
@@ -463,6 +465,8 @@ test('four consecutive IBM implementations with exact tested commit and independ
     for (const item of selected) await t.test(item.title, async () => {
       await page.goto(`${root}/features/new`)
       await page.getByLabel('Describe the feature').fill(item.request)
+      await page.getByRole('button', { name: 'Next', exact: true }).click()
+      await page.getByRole('button', { name: 'Skip design', exact: true }).click()
       const submitted = page.waitForResponse(response => response.url().endsWith(`${apiRoot}/feature-plans`) && response.request().method() === 'POST', { timeout: 115000 })
       await page.getByRole('button', { name: 'Review plan', exact: true }).click()
       const response = await submitted

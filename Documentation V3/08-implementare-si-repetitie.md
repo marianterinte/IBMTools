@@ -23,7 +23,7 @@
 
 ## Repetiția cu trei conturi
 
-1. Dev A creează un record din **New feature → Save local record**. Dev B formulează o cerere similară și vede sursa în **What already exists**. Dacă decide să continue cu o extindere, salvează propunerea și înregistrează relația din **Team review → Project memory**.
+1. Dev A creează un record din **New feature → Next → Skip design → Save feature**. Dev B formulează o cerere similară și vede sursa în **What already exists**. Dacă decide să continue cu o extindere, salvează propunerea și înregistrează relația din **Team review → Project memory**.
 2. Pe o propunere pregătită, autorul atașează un PR cu un check CI. În **Team review** salvează un criteriu automat și unul manual, apoi solicită review. Reviewerul deschide **Features → My reviews**: CI poate fi verde, dar criteriul manual rămâne neacoperit.
 3. Reviewerul înregistrează proba manuală pe head-ul observat și aprobă dovezile. Dacă head-ul se schimbă, **Refresh PR and checks** încarcă noua revizie, iar vechiul verdict rămâne disponibil în **Recorded history**. Aprobarea se reverifică la GitHub înainte de salvare și este distinctă de merge.
 4. Managerul deschide **Team Activity** și urmărește numerele până la feature, PR sau verificare. Conturile GitHub fără asociere explicită nu primesc credit automat.

@@ -97,7 +97,7 @@ test('create and resume managed delivery without publishing a feature before rev
     await dialog.getByLabel('Project name').fill('Managed Catalog')
     await dialog.getByLabel('Backend', { exact: true }).selectOption('.NET')
     await dialog.getByLabel('Frontend', { exact: true }).selectOption('React')
-    await dialog.getByText('Initialize starter app', { exact: true }).click()
+    await dialog.getByRole('switch', { name: 'Initialize starter app' }).check()
     await dialog.getByRole('button', { name: 'Continue to integrations' }).click()
     await dialog.getByRole('switch', { name: 'Create private GitHub repo and board', exact: true }).click()
     await dialog.getByRole('button', { name: 'Authorize GitHub setup', exact: true }).click()
@@ -125,6 +125,18 @@ test('create and resume managed delivery without publishing a feature before rev
     const config = await readFile(join(store, '.git', 'config'), 'utf8')
     assert.doesNotMatch(config, /extraheader|fixture-only|credential|remote/i)
 
+    const branches = await request(page, `${api}/code/repository/branches`)
+    assert.equal(branches.data.status, 'Ready')
+    assert.equal(branches.data.defaultBranch, 'main')
+    const tree = await request(page, `${api}/code/repository?branch=main`)
+    assert.equal(tree.data.snapshot.commit, baseline)
+    assert.ok(tree.data.snapshot.files.some(file => file.path === 'api/Program.cs'))
+    const file = await request(page, `${api}/code/repository?branch=main&commit=${baseline}&path=README.md`)
+    assert.match(file.data.snapshot.excerpts[0].text, /Preserve me/)
+    const rules = (await request(page, `${api}/code/rules`)).data
+    assert.deepEqual(rules.presets, ['clean-code', 'layered', 'compatibility', 'review'])
+    assert.match(rules.instructions, /focused tests/)
+
     const url = await verifiedRuntime(page, project.id, baseline)
     const live = await browser.newPage()
     try {
@@ -136,6 +148,8 @@ test('create and resume managed delivery without publishing a feature before rev
 
     await ready.click()
     await page.getByLabel('Describe the feature').fill('Replace the starter paragraph with Catalog preview is ready. Leave the API health and heading unchanged.')
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByRole('button', { name: 'Skip design', exact: true }).click()
     const draft = postResponse(page, `${api}/feature-plans`)
     await page.getByRole('button', { name: 'Review plan', exact: true }).click()
     const plan = await draft

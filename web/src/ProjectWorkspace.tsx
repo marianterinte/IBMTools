@@ -192,24 +192,24 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
   </WorkspaceFrame>
 
   const base = `/projects/${active.id}`
+  const penpotSpaceUrl = active.integrations?.find(item => item.provider === 'Penpot' && item.state === 'Created')?.url ?? undefined
   if (((wizard && (params.has('brief') || state?.boardCard)) || designer || section === 'delivery') && !active.canManage) return <Navigate to={`${base}/features`} replace />
   const projectWarning = project.isError ? <div className="notice workspace-project-warning" role="status">The project could not be refreshed. Your current work is still here.{' '}
     <button type="button" className="button button-secondary" disabled={project.isFetching} onClick={() => void project.refetch()}>Refresh project</button></div> : null
   if (wizard) return <>
     {projectWarning}
     <Suspense fallback={<main className="workspace-main"><p role="status">Opening the feature wizard…</p></main>}>
-      <FeatureWizard key={`${active.id}:${params.get('brief') ?? 'new'}`} projectId={active.id} projectName={active.name} canManage={active.canManage === true} />
+      <FeatureWizard key={`${active.id}:${params.get('brief') ?? 'new'}`} projectId={active.id} projectName={active.name} canManage={active.canManage === true} penpotSpaceUrl={penpotSpaceUrl} />
     </Suspense>
   </>
   const current = designer ? 'design-feature' : featureId ? 'features' : section
   if (!current) return <Navigate to={`${base}/features`} replace />
-  const penpotSpaceUrl = active.integrations?.find(item => item.provider === 'Penpot' && item.state === 'Created')?.url ?? undefined
   return (
     <WorkspaceFrame {...frame} project={active}>
       {projectWarning}
       {current === 'features' && !featureId && active.integrations?.length ? <details className="workspace-project-integrations"><summary>Project integrations</summary><ProjectSetupLinks inline project={active} canRecheck={active.canManage === true && session?.account.canManageWorkstation === true} /></details> : null}
       {current === 'features' ? <FeatureWorkspace projectId={active.id} featureId={featureId} canManage={active.canManage === true} penpotSpaceUrl={penpotSpaceUrl} /> : null}
-      {current === 'code' ? <ProjectCode key={active.id} projectId={active.id} canManage={active.canManage === true} /> : null}
+       {current === 'code' ? <ProjectCode key={active.id} projectId={active.id} canManage={active.canManage === true} repository={active.gitHubRepository} /> : null}
       {designer ? <Suspense fallback={<p role="status">Opening Design feature…</p>}>
          <FeatureDesigner key={`${active.id}:${params.get('revise') ?? 'new'}`} projectId={active.id} revise={params.get('revise') ?? undefined}
             penpotSpaceUrl={penpotSpaceUrl} />

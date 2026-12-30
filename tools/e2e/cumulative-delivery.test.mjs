@@ -127,7 +127,7 @@ test('new project: four linked designs, tested commits and cumulative previews',
     await dialog.getByLabel('Project name').fill('Cumulative Catalog')
     await dialog.getByLabel('Backend', { exact: true }).selectOption('.NET')
     await dialog.getByLabel('Frontend', { exact: true }).selectOption('React')
-    await dialog.getByText('Initialize starter app', { exact: true }).click()
+    await dialog.getByRole('switch', { name: 'Initialize starter app' }).check()
     await dialog.getByRole('button', { name: 'Continue to integrations' }).click()
     // Supply the isolated runner's preapproved project ID through the normal idempotent create contract.
     await page.route('**/api/v1/projects', async route => {

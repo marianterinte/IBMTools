@@ -25,8 +25,8 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
         Observe(repository, expectedCommit, null, paths, ct);
 
     /// <summary>Lists paths or reads one file from the verified head of the selected branch.</summary>
-    internal Task<Observation> Browse(string repository, string? branch, string? commit, string? path, CancellationToken ct) =>
-        Observe(repository, commit, null, path is null ? null : [path], ct, branch is null ? "HEAD" : $"refs/heads/{branch}", browse: true);
+    internal Task<Observation> Browse(string repository, string? branch, string? commit, string? path, CancellationToken ct, string? token = null) =>
+        Observe(repository, commit, null, path is null ? null : [path], ct, branch is null ? "HEAD" : $"refs/heads/{branch}", browse: true, token: token);
 
     private const string MainRef = "refs/heads/main";
 
@@ -100,7 +100,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
         Observe(repository, commit, null, null, ct, $"refs/heads/{branch}", newFolder: path);
 
     /// <summary>Reads named heads and the symbolic default branch from the fixed GitHub repository.</summary>
-    internal async Task<BranchList> ListBranches(string repository, CancellationToken ct)
+    internal async Task<BranchList> ListBranches(string repository, CancellationToken ct, string? token = null)
     {
         if (GitHubRepoRef.Parse(repository) is not { } target) return new("RepositoryRequired", null, []);
         if (GitPath() is not { } git) return new("GitRequired", null, []);
@@ -111,7 +111,9 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
         try
         {
             Directory.CreateDirectory(directory);
-            var result = await Run(git, directory, ["ls-remote", "--symref", $"https://github.com/{target}.git", "HEAD", "refs/heads/*"], 128_000, deadline.Token);
+            var remote = $"https://github.com/{target}.git";
+            var result = await Run(git, directory, ["ls-remote", "--symref", remote, "HEAD", "refs/heads/*"], 128_000, deadline.Token,
+                authorization: token is null ? null : (remote, token));
             if (result.Exit != 0) return new(Failure(result), null, []);
             var lines = result.Output.Split('\n');
             const string heads = "refs/heads/";
@@ -138,7 +140,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
 
     /// <summary>Verifies the advertised ref, fetches bounded blobs, and rejects a branch change during the read.</summary>
     private async Task<Observation> Observe(string repository, string? expected, string? topic, string[]? paths, CancellationToken ct,
-        string reference = "HEAD", bool investigate = false, bool browse = false, string? newFolder = null)
+        string reference = "HEAD", bool investigate = false, bool browse = false, string? newFolder = null, string? token = null)
     {
         if (GitHubRepoRef.Parse(repository) is not { } target) return new("RepositoryRequired");
         var git = GitPath();
@@ -149,10 +151,11 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
         deadline.CancelAfter(TimeSpan.FromSeconds(25));
         var cancel = deadline.Token;
         var remote = $"https://github.com/{target}.git";
+        (string Remote, string Token)? authorization = token is null ? null : (remote, token);
         try
         {
             Directory.CreateDirectory(directory);
-            var advertised = await Run(git, directory, ["ls-remote", remote, reference], 4096, cancel);
+            var advertised = await Run(git, directory, ["ls-remote", remote, reference], 4096, cancel, authorization: authorization);
             if (advertised.Exit != 0) return new(Failure(advertised));
             if (advertised.Limited) return new("UnverifiedResponse");
             // ls-remote patterns can also match a ref's suffix. Use only the exact reviewed ref.
@@ -166,7 +169,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
             var init = await Run(git, directory, ["init", "--bare", "--quiet", "--template="], 4096, cancel);
             if (init.Exit != 0) return new("Unavailable");
             var fetch = await Run(git, directory, ["fetch", "--quiet", "--no-auto-maintenance", investigate ? "--depth=16" : "--depth=1", "--no-tags",
-                "--no-recurse-submodules", $"--filter=blob:limit={MaxFileBytes + 1}", remote, reference], 4096, cancel);
+                "--no-recurse-submodules", $"--filter=blob:limit={MaxFileBytes + 1}", remote, reference], 4096, cancel, authorization: authorization);
             if (fetch.Exit != 0) return new(Failure(fetch));
             // Do not accept an unfiltered fetch when a server declines partial clone filtering.
             if (fetch.Error.Contains("filtering not recognized", StringComparison.OrdinalIgnoreCase)) return new("FilterUnavailable");
@@ -314,9 +317,10 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
     }
 
     /// <summary>Runs only fixed Git operations. Credentials, when enabled, are supplied by the local Git helper.</summary>
-    private async Task<Command> Run(string git, string directory, string[] args, int limit, CancellationToken ct, bool localOnly = false)
+    private async Task<Command> Run(string git, string directory, string[] args, int limit, CancellationToken ct, bool localOnly = false,
+        (string Remote, string Token)? authorization = null)
     {
-        var helper = localOnly ? "" : config["GitHubRead:CredentialHelper"] switch { "manager" => "manager", "store" => "store", _ => "" };
+        var helper = localOnly || authorization is not null ? "" : config["GitHubRead:CredentialHelper"] switch { "manager" => "manager", "store" => "store", _ => "" };
         var start = new ProcessStartInfo(git)
         {
             WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true,
@@ -334,6 +338,12 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
         start.Environment["GIT_NO_LAZY_FETCH"] = "1";
         start.Environment["GIT_NO_REPLACE_OBJECTS"] = "1";
         start.Environment["LC_ALL"] = "C";
+        if (authorization is { } access)
+        {
+            start.Environment["GIT_CONFIG_COUNT"] = "1";
+            start.Environment["GIT_CONFIG_KEY_0"] = $"http.{access.Remote}.extraHeader";
+            start.Environment["GIT_CONFIG_VALUE_0"] = "Authorization: Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("x-access-token:" + access.Token));
+        }
         foreach (var arg in (string[])["-c", "protocol.allow=never", "-c", localOnly ? "protocol.https.allow=never" : "protocol.https.allow=always", "-c", "http.followRedirects=false",
             "-c", "credential.interactive=never", "-c", "credential.helper=" + helper, .. args]) start.ArgumentList.Add(arg);
 

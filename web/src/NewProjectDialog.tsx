@@ -21,9 +21,9 @@ type Draft = { name: string; slug: string; backend: string; frontend: string; in
 const draftKey = 'prism.new-project.setup'
 const steps = ['Project details', 'Integrations', 'Summary']
 
-/** Restores only the form draft after GitHub's OAuth round trip. */
+/** Starts with the supported starter stack and preserves explicit choices across GitHub OAuth. */
 function initialDraft(resuming: boolean, github: boolean): Draft {
-  const defaults: Draft = { name: '', slug: '', backend: '', frontend: '', initializeStarter: false,
+  const defaults: Draft = { name: '', slug: '', backend: '.NET', frontend: 'React', initializeStarter: true,
     github, penpot: false, grafana: false, team: '', operation: crypto.randomUUID() }
   if (resuming) {
     try {
@@ -148,25 +148,37 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
       else if (validIdentity && blockers.length === 0) create.mutate()
     }}>
     <ol className="project-setup-steps" aria-label="Project setup progress">{steps.map((label, index) => <li key={label}
-      aria-current={step === index ? 'step' : undefined} data-complete={step > index}><span>{step > index ? '✓' : index + 1}</span>{label}</li>)}</ol>
+      aria-current={step === index ? 'step' : undefined} data-complete={step > index}>
+      <span className="project-setup-step-number" aria-hidden="true">{step > index ? '✓' : index + 1}</span>
+      <span>{label}{step > index ? <span className="visually-hidden"> completed</span> : null}</span>
+    </li>)}</ol>
 
     {step === 0 ? <div className="project-setup-step">
-      <section aria-labelledby="project-details-heading">
+      <section className="project-setup-section" aria-labelledby="project-details-heading">
         <h3 id="project-details-heading">Project identity</h3>
         <div className="field-grid">
-          <div className="form-field"><label htmlFor="project-name">Project name</label><input id="project-name" required maxLength={160} ref={nameInput}
-            value={draft.name} onChange={event => {
-              const name = event.target.value
-              update({ name, ...(!editingSlug ? { slug: suggestedSlug(name) } : {}) })
-            }} placeholder="e.g. DishRate" /></div>
-          <div className="form-field"><label htmlFor="project-slug">Project slug</label><input id="project-slug" required maxLength={80} aria-describedby="project-slug-note"
-            value={draft.slug} onChange={event => { setEditingSlug(true); update({ slug: event.target.value }) }} placeholder="e.g. dish-rate" />
-            <small id="project-slug-note">Letters, numbers and hyphens. Used as the name of a new GitHub repo.</small></div>
+          <div className="form-field">
+            <label htmlFor="project-name">Project name</label>
+            <input id="project-name" required maxLength={160} ref={nameInput} aria-describedby="project-name-note"
+              value={draft.name} onChange={event => {
+                const name = event.target.value
+                update({ name, ...(!editingSlug ? { slug: suggestedSlug(name) } : {}) })
+              }} placeholder="e.g. DishRate" />
+            <small id="project-name-note">Shown in your Prism workspace.</small>
+          </div>
+          <div className="form-field">
+            <label htmlFor="project-slug">Project slug</label>
+            <input id="project-slug" required maxLength={80} aria-describedby="project-slug-note"
+              value={draft.slug} onChange={event => { setEditingSlug(true); update({ slug: event.target.value }) }} placeholder="e.g. dish-rate" />
+            <small id="project-slug-note">Letters, numbers, hyphens. Also the GitHub repo name.</small>
+          </div>
         </div>
       </section>
-      <section aria-labelledby="project-stack-heading">
-        <h3 id="project-stack-heading">Technology stack</h3>
-        <p className="secondary">Optional. These choices carry over to Delivery settings.</p>
+      <section className="project-setup-section" aria-labelledby="project-stack-heading">
+        <div className="project-setup-section-heading">
+          <h3 id="project-stack-heading">Technology stack</h3>
+          <p className="secondary">Change or clear these defaults as needed. Your choices carry over to Delivery settings.</p>
+        </div>
         <TechnologyStackFields backend={draft.backend} frontend={draft.frontend}
           onBackend={backend => update({ backend, ...(backend === '.NET' ? {} : { initializeStarter: false }) })}
           onFrontend={frontend => update({ frontend, ...(frontend === 'React' ? {} : { initializeStarter: false }) })} />
@@ -180,14 +192,17 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
       </section>
     </div> : null}
 
-    {configuring ? <>
-      <h3 className="project-integrations-title" ref={integrationHeading} tabIndex={-1}>Project integrations</h3>
+    {configuring ? <section className="project-setup-step" aria-labelledby="project-integrations-title">
+      <div className="project-setup-section-heading">
+        <h3 id="project-integrations-title" ref={integrationHeading} tabIndex={-1}>Project integrations</h3>
+        <p className="secondary">Choose the services to set up for this project. All integrations are optional.</p>
+      </div>
       {busy ? <FeatureActivity title={authorize.isPending ? 'Opening GitHub authorization' : 'Creating your project'}
         detail={authorize.isPending ? 'Prism is preparing GitHub’s consent page.'
           : external ? 'Prism is saving the project and verifying the selected integrations. Confirmed results will be shown separately.'
           : 'Prism is saving your project to the workspace.'}
         waitingHint="Keep this dialog open until Prism confirms what was created." /> : null}
-      <fieldset className="project-setup-step project-setup-providers" aria-label="Project integrations" disabled={busy}>
+      <fieldset className="project-setup-providers" aria-label="Integration options" disabled={busy}>
       <ProjectIntegrationCard provider="GitHubProjects" title="GitHub" summary="Private repository and Projects board" toggleLabel="Create private GitHub repo and board"
         selected={draft.github} onSelect={github => update({ github })}
         connection={owner || connected ? 'Connected' : undefined}
@@ -231,12 +246,13 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
           }}>{checkingConnections ? <><Spinner small /> Checking connections…</> : <><Icon name="refresh" /> Check connections</>}</button> : null}
       </div>
       </fieldset>
-    </> : null}
+    </section> : null}
 
     {result ? <div className="project-setup-step">
-      <section aria-labelledby="project-summary-heading">
+      <section className="project-setup-section" aria-labelledby="project-summary-heading">
         <h3 id="project-summary-heading" ref={summaryHeading} tabIndex={-1}>{result.name}</h3>
         <dl className="project-setup-summary">
+          <div><dt>Project slug</dt><dd><code>{result.slug}</code></dd></div>
           <div><dt>Backend</dt><dd>{result.backendStack || 'Not configured'}</dd></div>
           <div><dt>Frontend</dt><dd>{result.frontendStack || 'Not configured'}</dd></div>
           <div><dt>Delivery repository</dt><dd>{result.gitHubRepository ? <code>{result.gitHubRepository}</code> : 'Not configured'}</dd></div>
