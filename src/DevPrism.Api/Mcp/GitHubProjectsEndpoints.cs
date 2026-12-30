@@ -14,7 +14,7 @@ internal static class GitHubProjectsEndpoints
     internal static void MapGitHubProjects(this RouteGroupBuilder api, WebApplication app)
     {
         var github = api.MapGroup("/mcp/github");
-        github.MapGet("/status", (GitHubCredentials credentials, GitHubAuthorization auth) => Describe(credentials, auth));
+        github.MapGet("/status", CheckStatus).Produces<Status>();
         github.MapPut("/credentials", SaveCredentials).Produces<Status>().ProducesValidationProblem();
         github.MapDelete("/credentials", RemoveCredentials).Produces<Status>();
         github.MapPost("/connect", Connect).Produces<AuthorizationStart>();
@@ -28,14 +28,45 @@ internal static class GitHubProjectsEndpoints
         app.MapGet(GitHubAuthorization.Callback, Complete).RequireAuthorization(policy => policy.RequireRole(WorkspaceAccess.Manager)).ExcludeFromDescription();
     }
 
-    private static Status Describe(GitHubCredentials credentials, GitHubAuthorization auth)
+    private static Status Describe(GitHubCredentials credentials, GitHubAuthorization auth, TimeProvider clock)
     {
         var configuration = credentials.Describe();
-        return new(configuration.Configured, configuration.CanEdit, configuration.Source, auth.Token is not null, auth.Token?.CanWriteProjects == true);
+        var token = auth.Token;
+        var observation = token is null ? null : auth.Observation(token);
+        var state = token is null ? "NotConnected" : ConnectionVerification.VisibleState(observation?.State ?? "NotChecked", observation?.CheckedAt, clock.GetUtcNow());
+        return new(configuration.Configured, configuration.CanEdit, configuration.Source, state == "Connected", token?.CanWriteProjects == true,
+            token is not null, state, observation?.CheckedAt);
+    }
+
+    // Separate from the board/read/write gate: an automatic handshake must not block an operator action.
+    private static async Task<Status> CheckStatus(GitHubCredentials credentials, GitHubAuthorization auth, TimeProvider clock,
+        ILoggerFactory logs, HttpContext context, CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (auth.Token is { } token && Due(token) && auth.VerificationGate.Wait(0))
+        {
+            try
+            {
+                if (ReferenceEquals(token, auth.Token) && Due(token))
+                {
+                    var startedAt = clock.GetUtcNow();
+                    var result = await GitHubProjectsRemote.Read(token, null, logs.CreateLogger("DevPrism.GitHubProjects"), ct);
+                    auth.Observe(token, result.Status, startedAt);
+                }
+            }
+            finally { auth.VerificationGate.Release(); }
+        }
+        return Describe(credentials, auth, clock);
+
+        bool Due(McpSessionState.AccessToken candidate)
+        {
+            var observation = auth.Observation(candidate);
+            return ConnectionVerification.IsDue(observation?.State ?? "NotChecked", observation?.CheckedAt, clock.GetUtcNow());
+        }
     }
 
     private static async Task<IResult> SaveCredentials(HttpRequest request, GitHubCredentials credentials,
-        GitHubAuthorization auth, CancellationToken ct)
+        GitHubAuthorization auth, TimeProvider clock, CancellationToken ct)
     {
         CredentialInput? input;
         try { input = request.HasJsonContentType() ? await request.ReadFromJsonAsync<CredentialInput>(ct) : null; }
@@ -44,13 +75,13 @@ internal static class GitHubProjectsEndpoints
         var secret = input?.ClientSecret;
         if (!LocalOAuthCredentials.Valid(id) || !LocalOAuthCredentials.Valid(secret))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["credentials"] = ["Enter a Client ID and Client Secret without spaces or control characters."] });
-        return ChangeCredentials(credentials, auth, () => credentials.Save(new(id!, secret!)));
+        return ChangeCredentials(credentials, auth, clock, () => credentials.Save(new(id!, secret!)));
     }
 
-    private static IResult RemoveCredentials(GitHubCredentials credentials, GitHubAuthorization auth) =>
-        ChangeCredentials(credentials, auth, credentials.Remove);
+    private static IResult RemoveCredentials(GitHubCredentials credentials, GitHubAuthorization auth, TimeProvider clock) =>
+        ChangeCredentials(credentials, auth, clock, credentials.Remove);
 
-    private static IResult ChangeCredentials(GitHubCredentials credentials, GitHubAuthorization auth, Action change)
+    private static IResult ChangeCredentials(GitHubCredentials credentials, GitHubAuthorization auth, TimeProvider clock, Action change)
     {
         if (!credentials.CanEdit) return Results.Problem(statusCode: 409, title: "GitHub credentials cannot be managed on this PC");
         if (!auth.Gate.Wait(0)) return McpOperations.Busy();
@@ -58,7 +89,7 @@ internal static class GitHubProjectsEndpoints
         {
             change();
             auth.Clear();
-            return Results.Ok(Describe(credentials, auth));
+            return Results.Ok(Describe(credentials, auth, clock));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
         { return Results.Problem(statusCode: 503, title: "Protected GitHub credential storage is unavailable"); }
@@ -163,10 +194,10 @@ internal static class GitHubProjectsEndpoints
         finally { auth.Gate.Release(); }
     }
 
-    private static IResult Disconnect(GitHubCredentials credentials, GitHubAuthorization auth)
+    private static IResult Disconnect(GitHubCredentials credentials, GitHubAuthorization auth, TimeProvider clock)
     {
         if (!auth.Gate.Wait(0)) return McpOperations.Busy();
-        try { auth.Clear(); return Results.Ok(Describe(credentials, auth)); }
+        try { auth.Clear(); return Results.Ok(Describe(credentials, auth, clock)); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
         { return Results.Problem(statusCode: 503, title: "Could not remove the saved GitHub session on this PC."); }
         finally { auth.Gate.Release(); }
@@ -236,7 +267,8 @@ internal static class GitHubProjectsEndpoints
     };
 
     private static IResult DatabaseUnavailable() => Results.Problem(statusCode: 503, title: "The local project database is unavailable");
-    internal sealed record Status(bool Configured, bool CanEdit, string Source, bool Connected, bool CanWriteProjects);
+    internal sealed record Status(bool Configured, bool CanEdit, string Source, bool Connected, bool CanWriteProjects,
+        bool SessionSaved, string State, DateTimeOffset? CheckedAt);
     private sealed record CredentialInput(string? ClientId, string? ClientSecret);
     private sealed record StartInput(Guid? ProjectId, bool WriteProjects = false, bool CreateRepository = false, Guid? PublicationFeature = null,
         bool ReturnToTeamReview = false, bool ReturnToWizard = false, bool ReturnToSetup = false, bool ReturnToCode = false);

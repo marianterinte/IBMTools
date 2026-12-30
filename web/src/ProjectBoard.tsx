@@ -14,6 +14,7 @@ type BoardRead = { status: 'Connected'; board: Board }
 
 class BoardReadBusy extends Error {}
 class BoardReadPaused extends Error {}
+class BoardReadRateLimited extends BoardReadPaused {}
 class BoardReadInvalidated extends BoardReadPaused {}
 
 const readErrors: Record<string, string> = {
@@ -24,6 +25,8 @@ const readErrors: Record<string, string> = {
   UnsupportedTools: 'GitHub MCP did not offer the required Projects read tools.',
   UnverifiedBoard: 'GitHub returned an unexpected board or format.',
   ReadTimedOut: 'GitHub did not finish the board read in time.',
+  Unavailable: 'GitHub MCP did not respond. Prism will check again automatically.',
+  ProtocolError: 'GitHub MCP did not complete the board read. Prism will check again automatically.',
 }
 
 /** Reads local configuration; a network error must never look like no active tracker. */
@@ -45,7 +48,7 @@ async function readBoard(url: string, signal: AbortSignal): Promise<BoardRead> {
     ? readErrors[data.status] : 'The selected board could not be read. Check the provider under Connections.'
   if ([401, 403, 404].includes(response.status) || ['AccessDenied', 'SignInRequired', 'BoardNotAccessible', 'UnverifiedBoard'].includes(data?.status))
     throw new BoardReadInvalidated(message)
-  if (data?.status === 'RateLimited') throw new BoardReadPaused(message)
+  if (response.status === 429 || data?.status === 'RateLimited') throw new BoardReadRateLimited(readErrors.RateLimited)
   throw new Error(message)
 }
 
@@ -173,8 +176,12 @@ function ConnectedBoard({ projectId, version, canManage }: { projectId: string; 
       }
     },
     retry: (failures, error) => error instanceof BoardReadBusy && failures < 2,
-    retryDelay: 800,
-    refetchInterval: query => moving.current || query.state.error instanceof BoardReadPaused ? false : query.state.error ? 270_000 : 90_000,
+    retryDelay: attempt => 1000 * (attempt + 1),
+    refetchInterval: query => {
+      if (moving.current || query.state.error instanceof BoardReadInvalidated) return false
+      if (query.state.error instanceof BoardReadRateLimited) return 180_000
+      return query.state.error ? 30_000 : 90_000
+    },
     refetchOnWindowFocus: query => !moving.current && !(query.state.error instanceof BoardReadPaused),
     refetchOnReconnect: query => !moving.current && !(query.state.error instanceof BoardReadPaused) })
   const move = useMutation({
@@ -222,7 +229,8 @@ function ConnectedBoard({ projectId, version, canManage }: { projectId: string; 
     setReview(undefined)
   }
   if (!connected) return github.isPending ? <p role="status">Checking GitHub connection…</p> : <p className="notice">
-    GitHub connection not verified. <Link to={`/projects/${projectId}/connections?provider=github`}>Check connection</Link>
+    {github.isError ? 'Prism could not check board access. It will retry automatically.' : 'This board needs a GitHub Projects authorization.'}{' '}
+    <Link to={`/projects/${projectId}/connections?provider=github`}>GitHub settings</Link>
   </p>
   const canEdit = canManage && github.data?.canWrite === true
   const snapshot = accessInvalidated || board.error instanceof BoardReadInvalidated ? undefined : board.data?.board
@@ -248,8 +256,8 @@ function ConnectedBoard({ projectId, version, canManage }: { projectId: string; 
   return <div className="project-board-content">
     <div className="button-row project-board-toolbar">
       <button type="button" className="button button-secondary" disabled={busy || board.isFetching} onClick={() => {
-      if (github.isError) void github.refetch()
-      void board.refetch()
+        if (github.isError) void github.refetch()
+        void board.refetch()
       }}>
         <Icon name="refresh" /> {board.error instanceof BoardReadInvalidated ? 'Check board access' : 'Refresh board'}
       </button>
@@ -257,7 +265,7 @@ function ConnectedBoard({ projectId, version, canManage }: { projectId: string; 
         : snapshot ? <p className="secondary">Last confirmed at {new Date(board.dataUpdatedAt).toLocaleTimeString()}.</p> : null}
     </div>
     {board.isError ? <p role="alert" className="notice error">{board.error.message}</p> : null}
-    {snapshot && writesPaused ? <p className="notice" role="status">Showing the last confirmed board. Refresh successfully before changing card status or creating a local link.</p> : null}
+    {snapshot && writesPaused ? <p className="notice" role="status">Showing the last confirmed board. Prism will recheck automatically. Changes are paused until access and the current board are verified.</p> : null}
     {canManage && !canEdit && board.data ? <p className="notice">Status editing requires GitHub Projects write access.{' '}
       {canAuthorize ? <Link to={`/projects/${projectId}/connections?provider=github`}>Authorize board writing in Connections</Link>
         : 'Ask a workspace Manager to authorize board writing.'}</p> : null}

@@ -374,6 +374,7 @@ form { min-width: 0; }
 .connected-providers .mcp-provider-icon { width: 21px; height: 21px; border: 0; border-radius: 5px; }
 .workspace-nav .connected-providers svg { width: 14px; height: 14px; color: inherit; }
 .connection-led { flex: none; width: 7px; height: 7px; margin-inline-start: auto; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 15%, transparent); }
+.connection-led[data-unverified] { background: transparent; border: 1px solid currentColor; box-shadow: none; }
 .feature-design-fields .button svg { width: 15px; height: 15px; }
 .feature-designer, .feature-design-fields { display: grid; gap: 14px; min-width: 0; }
 .feature-design-fields { border: 0; padding: 0; margin: 0; }

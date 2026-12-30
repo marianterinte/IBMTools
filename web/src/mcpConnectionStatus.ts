@@ -68,8 +68,10 @@ export function useDesignProviders(projectId?: string, figmaProjectId = projectI
   const figma = version && frames.data?.length ? 'figma-rest'
     : isMcpConnected(scoped.find(profile => profile.provider === 'Figma')) ? 'figma-mcp'
       : desktop?.status === 'success' && desktop.data?.status === 'Connected' ? 'figma-desktop' : undefined
+  const penpotStatus = penpotCardStatus(penpot)
   return [
     { id: 'Figma', name: 'Figma', provider: figma ?? 'figma', connected: Boolean(figma), editor: 'https://www.figma.com/files/' },
-    { id: 'PenpotLocal', name: 'Penpot', provider: 'penpot', connected: penpotCardStatus(penpot).tone === 'good', editor: 'http://127.0.0.1:9001/' },
+    { id: 'PenpotLocal', name: 'Penpot', provider: 'penpot', connected: penpotStatus.tone === 'good', configured: penpot.data?.configured === true,
+      label: penpotStatus.label, editor: 'http://127.0.0.1:9001/' },
   ] as const
 }

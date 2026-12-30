@@ -2,7 +2,7 @@
 
 În **Connectivity → MCP**, **Global** arată conturile comune și profilurile implicite. **This project** arată linkurile proiectului și permite override doar pentru profilurile Figma Remote MCP și Azure DevOps. **Use global profile** elimină override-ul fără să modifice profilul global sau linkurile. Pentru GitHub Projects, Penpot și Figma REST, deconectarea ori eliminarea credențialului local afectează toate proiectele care îl folosesc. Linkurile rămân salvate.
 
-Pentru prezentare, deschide [Connectivity → MCP setup demo](https://localhost:5081/settings/mcp?tab=mcp-demo). Tabul compară Figma Remote MCP, Grafana MCP și GitHub Projects MCP: endpoint, transport, autentificare, sursă și tool de exemplu. Măștile sunt valori fixe, nu tokenuri reale estompate. Badge-urile citesc doar starea pe care Prism o cunoaște deja; deschiderea tabului nu verifică furnizorii și nu schimbă setările. Linkul de pe fiecare card deschide configurarea reală.
+Pentru prezentare, deschide [Connectivity → MCP setup demo](https://localhost:5081/settings/mcp?tab=mcp-demo). Tabul compară Figma Remote MCP, Grafana MCP și GitHub Projects MCP: endpoint, transport, autentificare, sursă și tool de exemplu. Măștile sunt valori fixe, nu tokenuri reale estompate. Badge-urile afișează starea comună a integrărilor; pentru GitHub și Grafana, Prism poate face o verificare read-only dacă observația a expirat. Linkul de pe fiecare card deschide configurarea reală.
 
 | Integrare | Operație expusă în Prism | Ce nu confirmă |
 |---|---|---|
@@ -26,6 +26,12 @@ Pentru prezentare, deschide [Connectivity → MCP setup demo](https://localhost:
 
 Profilul salvat, contul conectat și sursa verificată sunt trei stări diferite. Linkurile sunt normalizate și nu sunt folosite ca endpointuri arbitrare. PostgreSQL păstrează setările și linkurile, nu tokenurile. Pe Windows, credențialele persistente sunt protejate de DPAPI pentru utilizatorul curent; sesiunile Figma Remote MCP și Azure sunt în memorie. Eliminarea unei copii locale nu revocă grantul la furnizor.
 
-La `SignInRequired`, reconectează contul; la `AccessDenied`, verifică drepturile pe sursa exactă. Pentru `RateLimited`, respectă timpul indicat, dacă există. Citirea de design din Delivery aplică un cooldown pentru Figma MCP, iar verificarea REST nu încearcă automat din nou. Calea prin care s-a făcut citirea contează: Penpot, Figma Desktop, Figma REST și GitHub Projects nu sunt dovezi pentru citirile Remote MCP cerute separat de G0.
+### Reverificarea GitHub, Grafana și Penpot
+
+Prism reverifică automat GitHub Projects MCP, căutarea de dashboarduri Grafana MCP și contul API Penpot cât timp o vedere afișează statusul, inclusiv după restart. Serverul refolosește observația între taburi și proiecte pe aceeași stație. La următoarea citire eligibilă, o verificare sănătoasă se repetă după cel puțin 2 minute, o eroare temporară după 30 de secunde, iar o limitare de cotă sau anumite refuzuri de acces după 3 minute. `SignInRequired` sau `TokenRejected` cer reconectarea ori înlocuirea tokenului, după caz. Scurtăturile GitHub, Grafana și Penpot rămân vizibile și când verificarea nu reușește. Verde indică o verificare reușită în ultimele 150 de secunde.
+
+Indicatorul nu confirmă accesul la fiecare board, fișier sau sursă Loki și nu confirmă pluginul Penpot din editor. La `AccessDenied`, verifică drepturile pe sursa exactă. În **Board**, un timeout păstrează ultima citire confirmată, fără a permite modificări până la o citire reușită; la revocarea accesului, datele vechi sunt ascunse.
+
+Citirea de design din Delivery aplică un cooldown pentru Figma MCP, iar verificarea REST nu încearcă automat din nou. Calea prin care s-a făcut citirea contează: Penpot, Figma Desktop, Figma REST și GitHub Projects nu sunt dovezi pentru citirile Remote MCP cerute separat de G0.
 
 **Cod de referință:** [carduri și navigare](../web/src/McpSettings.tsx), [editarea profilului și verificarea sursei](../web/src/McpProfileForm.tsx), [configurarea clientului Figma OAuth](../web/src/FigmaCredentialSetup.tsx). În backend: [SourceSelection.cs](../src/DevPrism.Api/Projects/SourceSelection.cs), [McpOperations.cs](../src/DevPrism.Api/Mcp/McpOperations.cs), [McpRemote.cs](../src/DevPrism.Api/Mcp/McpRemote.cs), [GitHubProjectsEndpoints.cs](../src/DevPrism.Api/Mcp/GitHubProjectsEndpoints.cs), [PenpotLocalEndpoints.cs](../src/DevPrism.Api/Mcp/PenpotLocalEndpoints.cs), [FigmaRestEndpoints.cs](../src/DevPrism.Api/Mcp/FigmaRestEndpoints.cs).

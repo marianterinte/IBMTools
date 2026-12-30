@@ -25,20 +25,25 @@ internal static class PenpotLocalEndpoints
             .Produces(404).ProducesProblem(409).ProducesProblem(503);
     }
 
-    /// <summary>Reverifies the persisted PAT once after restart; never restores a stale green badge from disk.</summary>
+    /// <summary>Rechecks the saved PAT when due. Reuses the same observation for all clients on this workstation.</summary>
     private static async Task<IResult> Status(PenpotLocalSession session, TimeProvider clock, HttpContext context, CancellationToken ct)
     {
         context.Response.Headers.CacheControl = "no-store";
-        if (session.Describe().State == "NotChecked" && session.Gate.Wait(0))
+        var observed = session.Describe();
+        if (session.Token is not null && ConnectionVerification.IsDue(observed.State, observed.CheckedAt, clock.GetUtcNow())
+            && session.Gate.Wait(0))
         {
             try
             {
-                if (session.Describe().State == "NotChecked" && session.Token is { } token)
+                observed = session.Describe();
+                if (session.Token is { } token && ConnectionVerification.IsDue(observed.State, observed.CheckedAt, clock.GetUtcNow()))
                     session.SetCheck(await PenpotLocal.CheckProfile(token, ct), clock.GetUtcNow());
             }
             finally { session.Gate.Release(); }
         }
-        return Results.Ok(session.Describe());
+        observed = session.Describe();
+        var state = ConnectionVerification.VisibleState(observed.State, observed.CheckedAt, clock.GetUtcNow());
+        return Results.Ok(observed with { State = state, Connected = state == "Connected" });
     }
 
     private static async Task<IResult> Save(PenpotLocal.Access access, PenpotLocalSession session, TimeProvider clock, CancellationToken ct)

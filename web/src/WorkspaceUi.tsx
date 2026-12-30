@@ -178,20 +178,20 @@ function ConnectedProviders({ to, projectId, figmaProjectId }: { to: string; pro
   const grafana = useGrafanaStatus()
   const [figma, penpot] = useDesignProviders(projectId, figmaProjectId)
   const scoped = profiles.isSuccess ? profiles.data : []
-  const tools: { id: McpCardId; name: string; provider: string; connected: boolean }[] = [
-    { id: 'GitHubProjects', name: 'GitHub', provider: 'github', connected: githubCardStatus(github).tone === 'good' },
+  const githubStatus = githubCardStatus(github)
+  const grafanaStatus = grafanaCardStatus(grafana)
+  const tools: { id: McpCardId; name: string; provider: string; connected: boolean; label?: string }[] = [
+    { id: 'GitHubProjects', name: 'GitHub', provider: 'github', connected: githubStatus.tone === 'good', label: githubStatus.label },
     penpot, figma,
-    { id: 'GrafanaLocal', name: 'Grafana', provider: 'grafana', connected: grafanaCardStatus(grafana).tone === 'good' },
+    { id: 'GrafanaLocal', name: 'Grafana', provider: 'grafana', connected: grafanaStatus.tone === 'good', label: grafanaStatus.label },
     { id: 'AzureDevOpsBoards', name: 'Azure DevOps', provider: 'azure', connected: isMcpConnected(scoped.find(profile => profile.provider === 'AzureDevOpsBoards')) },
   ]
-  const connected = tools.filter(tool => tool.connected)
-  if (!connected.length) return null
-  return <ul className="connected-providers" aria-label="Connected providers">
-    {connected.map(tool => <li key={tool.id}>
-      <Link to={`${to}${to.includes('?') ? '&' : '?'}provider=${tool.provider}`}>
+  return <ul className="connected-providers" aria-label="Provider shortcuts">
+    {tools.filter(tool => tool.label || tool.connected).map(tool => <li key={tool.id}>
+      <Link to={`${to}${to.includes('?') ? '&' : '?'}provider=${tool.provider}`} title={tool.label ?? 'Connected'}>
         <McpProviderIcon provider={tool.id} />
-        <span>{tool.name}</span><span className="connection-led" aria-hidden="true" />
-        <span className="visually-hidden"> (connected)</span>
+        <span>{tool.name}</span><span className="connection-led" data-unverified={!tool.connected || undefined} aria-hidden="true" />
+        <span className="visually-hidden"> ({tool.label ?? 'connected'})</span>
       </Link>
     </li>)}
   </ul>

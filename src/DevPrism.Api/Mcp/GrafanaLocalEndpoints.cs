@@ -10,7 +10,7 @@ internal static class GrafanaLocalEndpoints
     internal static void MapGrafanaLocal(this RouteGroupBuilder api)
     {
         var group = api.MapGroup("/mcp/grafana");
-        group.MapGet("/status", (GrafanaLocalSession session) => session.Describe()).WorkstationOnly()
+        group.MapGet("/status", Status).WorkstationOnly()
             .Produces<GrafanaLocalSession.Status>().Produces(403);
         group.MapPut("/credentials", Save).WorkstationOnly().Produces<GrafanaLocalSession.Status>()
             .ProducesValidationProblem().Produces(403).ProducesProblem(409).ProducesProblem(422).ProducesProblem(503);
@@ -18,6 +18,26 @@ internal static class GrafanaLocalEndpoints
             .Produces(403).ProducesProblem(409).ProducesProblem(503);
         group.MapPost("/disconnect", Disconnect).WorkstationOnly().Produces<GrafanaLocalSession.Status>()
             .Produces(403).ProducesProblem(409).ProducesProblem(503);
+    }
+
+    /// <summary>Verifies dashboard search when the shared observation is due, including after a restart.</summary>
+    private static async Task<IResult> Status(GrafanaLocalSession session, TimeProvider clock, HttpContext context, CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var observed = session.Describe();
+        if (observed.Configured && ConnectionVerification.IsDue(observed.State, observed.CheckedAt, clock.GetUtcNow())
+            && session.Gate.Wait(0))
+        {
+            try
+            {
+                observed = session.Describe();
+                if (session.Token is { } token && ConnectionVerification.IsDue(observed.State, observed.CheckedAt, clock.GetUtcNow()))
+                    session.SetCheck(await GrafanaLocal.Check(token, ct), clock.GetUtcNow());
+            }
+            finally { session.Gate.Release(); }
+        }
+        observed = session.Describe();
+        return Results.Ok(observed with { State = ConnectionVerification.VisibleState(observed.State, observed.CheckedAt, clock.GetUtcNow()) });
     }
 
     /// <summary>Rejects an unverified replacement without affecting the operator's current connection.</summary>

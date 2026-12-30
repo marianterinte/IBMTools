@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
-import { githubApi, githubRequest as request, githubStatusKey as statusKey, type GitHubStatus, type useGitHubStatus } from './githubProjectsApi'
+import { githubApi, githubCardStatus, githubRequest as request, githubStatusKey as statusKey, type GitHubStatus, type useGitHubStatus } from './githubProjectsApi'
 import { ProviderSourceLinks } from './ProviderConnections'
 import { Icon, type ProjectOption } from './WorkspaceUi'
 import { credentialInputType } from './credentialInput'
@@ -79,7 +79,10 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
     },
   })
   const busy = saving || connection.isPending || read.isPending
-  const connected = !status.isError && state?.connected
+  const connected = githubCardStatus(status).tone === 'good'
+  const sessionSaved = state?.sessionSaved ?? state?.connected ?? false
+  const needsSignIn = state?.configured && (!sessionSaved || state.state === 'SignInRequired') && !status.isError
+  const canRequestBoard = sessionSaved && !needsSignIn && !status.isError
 
   async function updateStatus(value: GitHubStatus) {
     await client.cancelQueries({ queryKey: statusKey })
@@ -118,8 +121,10 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
   }
 
   return <>
-    <p>{connected ? (state?.canWriteProjects ? 'Board writing is authorized for manual status changes and approved delivery actions.' : 'Your GitHub account is connected for reading project boards.')
-      : 'Connect your GitHub account to view GitHub Projects boards.'}</p>
+    <p>{connected ? 'GitHub Projects MCP was verified. Access to a specific board is checked separately.'
+      : needsSignIn ? 'Sign in to GitHub to verify your Projects connection.'
+        : sessionSaved ? 'The GitHub session is saved. Prism will recheck MCP availability automatically.' : 'GitHub sign-in is not verified.'}</p>
+    {state?.checkedAt ? <p className="secondary">Last checked: {new Date(state.checkedAt).toLocaleString()}</p> : null}
     <p className="secondary"><strong>Cont comun pe acest PC.</strong> Global și This project folosesc aceeași autentificare GitHub. Doar linkurile către boarduri sunt specifice proiectului.</p>
     {!projectId ? <GitHubProjectPicker projects={projects} loading={projectsLoading} /> : null}
     {status.isError ? <p className="notice error" role="alert">Could not load the local GitHub setup status.</p> : null}
@@ -128,11 +133,13 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
     <div className="button-row">
       {state?.canEdit ? <button type="button" className="button button-secondary" disabled={busy}
         aria-expanded={showSetup} aria-controls={setupId} onClick={() => setShowSetup(!showSetup)}>{state.configured ? 'Edit GitHub credentials' : 'Set up GitHub sign-in'}</button> : null}
-      {!connected ? <button type="button" className="button button-primary" disabled={busy || status.isError || !state?.configured}
+      {needsSignIn ? <button type="button" className="button button-primary" disabled={busy}
         onClick={() => { setNotice(undefined); connection.mutate('connect') }}>Connect GitHub</button> : null}
+      {sessionSaved && !needsSignIn ? <button type="button" className="button button-secondary" disabled={status.isFetching}
+        onClick={() => void status.refetch()}>Refresh GitHub status</button> : null}
       {state?.configured && !state.canWriteProjects ? <button type="button" className="button button-secondary" disabled={busy || status.isError}
         onClick={() => { setNotice(undefined); connection.mutate('connect-write') }}>Authorize board writing</button> : null}
-      {connected ? <button type="button" className="button button-secondary" disabled={busy}
+      {sessionSaved ? <button type="button" className="button button-secondary" disabled={busy}
         onClick={() => {
           if (!window.confirm('Deconectezi GitHub Projects pentru toate proiectele de pe acest PC? Linkurile salvate rămân intacte.')) return
           setNotice(undefined)
@@ -166,11 +173,14 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
     {connection.error ? <p className="notice error" role="alert">{connection.error.message}</p> : null}
     {projectId ? <>
         <ProviderSourceLinks projectId={projectId} provider="GitHubProjects" active={expanded} onRemoved={(id) => { if (read.variables === id) read.reset() }}
-          renderReadCheck={(id) => <button type="button" className="button button-secondary" disabled={!connected || busy}
+          renderReadCheck={(id) => <button type="button" className="button button-secondary" disabled={!canRequestBoard || busy}
             onClick={() => read.mutate(id)}><Icon name="refresh" /> {read.isPending && read.variables === id ? 'Loading…' : read.data?.board && read.variables === id ? 'Refresh board' : 'Load board'}</button>} />
         {read.error ? <p className="notice error" role="alert">{read.error.message}</p> : null}
         {read.data && !read.data.board ? <p className="notice error" role="alert">{boardFailure(read.data)}</p> : null}
-        {connected && read.data?.board ? <GitHubBoard board={read.data.board} /> : null}
+        {canRequestBoard && read.data?.board ? <>
+          {!connected ? <p className="secondary">Last board read · the shared GitHub status is not currently verified.</p> : null}
+          <GitHubBoard board={read.data.board} />
+        </> : null}
       </> : null}
   </>
 }

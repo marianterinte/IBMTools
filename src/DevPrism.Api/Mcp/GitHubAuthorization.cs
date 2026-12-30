@@ -19,9 +19,11 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
 
     private Attempt? pending;
     private McpSessionState.AccessToken? signedIn = store.Load(credentials.Current, clock.GetUtcNow());
+    private ConnectionObservation? observation;
     private SetupGrant? repositoryGrant;
     private DeleteGrant? deletionGrant;
     internal SemaphoreSlim Gate { get; } = new(1, 1);
+    internal SemaphoreSlim VerificationGate { get; } = new(1, 1);
     internal McpSessionState.AccessToken? Token => Volatile.Read(ref signedIn) is { } token && token.ExpiresAt > clock.GetUtcNow() ? token : null;
     internal McpSessionState.AccessToken? RepositoryGrant => CurrentSetupGrant?.Token;
 
@@ -41,7 +43,23 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
     internal void ForgetToken()
     {
         Volatile.Write(ref signedIn, null);
+        Volatile.Write(ref observation, null);
         store.Clear();
+    }
+
+    internal ConnectionObservation? Observation(McpSessionState.AccessToken token) =>
+        Volatile.Read(ref observation) is { } value && ReferenceEquals(value.Token, token) ? value : null;
+
+    /// <summary>Discards results for replaced grants and keeps a newer provider observation.</summary>
+    internal void Observe(McpSessionState.AccessToken token, string state, DateTimeOffset startedAt)
+    {
+        while (ReferenceEquals(Token, token))
+        {
+            var current = Volatile.Read(ref observation);
+            if (current is not null && ReferenceEquals(current.Token, token) && current.StartedAt > startedAt) return;
+            var next = new ConnectionObservation(token, state, startedAt, clock.GetUtcNow());
+            if (ReferenceEquals(Interlocked.CompareExchange(ref observation, next, current), current)) return;
+        }
     }
 
     internal (string Url, string State) Start(Guid? projectId, bool writeProjects, bool createRepository = false, Guid? cleanupActor = null,
@@ -119,6 +137,7 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
     {
         if (credentials.Current is { } app) store.Save(app, token);
         Volatile.Write(ref signedIn, token);
+        Observe(token, "Connected", clock.GetUtcNow());
     }
 
     private static bool Matches(string? value, string expected) => value?.Length == expected.Length
@@ -134,6 +153,7 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
     }
 
     private sealed record SetupGrant(McpSessionState.AccessToken Token, string Owner);
+    internal sealed record ConnectionObservation(McpSessionState.AccessToken Token, string State, DateTimeOffset StartedAt, DateTimeOffset CheckedAt);
     internal void AcceptDeletion(Guid project, Guid actor, string owner, McpSessionState.AccessToken token) =>
         Volatile.Write(ref deletionGrant, new(project, actor, owner, token));
 

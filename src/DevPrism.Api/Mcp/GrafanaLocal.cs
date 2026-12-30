@@ -97,7 +97,8 @@ internal static partial class GrafanaLocal
                 return "UnverifiedResponse";
             if (result.IsError == true)
                 return text.Contains("[401]", StringComparison.Ordinal) ? "TokenRejected"
-                    : text.Contains("[403]", StringComparison.Ordinal) ? "AccessDenied" : "ReadFailed";
+                    : text.Contains("[403]", StringComparison.Ordinal) ? "AccessDenied"
+                    : text.Contains("[429]", StringComparison.Ordinal) ? "RateLimited" : "ReadFailed";
             using var parsed = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 24 });
             return parse(parsed.RootElement);
         }
@@ -105,7 +106,12 @@ internal static partial class GrafanaLocal
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return "TimedOut"; }
         catch (Exception error) when (!ct.IsCancellationRequested && error is (HttpRequestException or IOException or McpException or InvalidOperationException))
         {
-            return handler.Failure is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? "McpAccessDenied" : "Unavailable";
+            return handler.Failure switch
+            {
+                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "McpAccessDenied",
+                HttpStatusCode.TooManyRequests => "RateLimited",
+                _ => "Unavailable",
+            };
         }
     }
 

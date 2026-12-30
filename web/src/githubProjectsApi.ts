@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
+import { providerStatusInterval, providerStatusSignal, useRecentVerification } from './providerVerification'
 
 export const githubApi = '/api/v1/mcp/github'
 export const githubStatusKey = ['github-projects-status'] as const
-export type GitHubStatus = { configured: boolean; canEdit: boolean; source: 'Local' | 'External' | 'None' | 'Unreadable'; connected: boolean; canWriteProjects?: boolean }
+export type GitHubStatus = { configured: boolean; canEdit: boolean; source: 'Local' | 'External' | 'None' | 'Unreadable'; connected: boolean; canWriteProjects?: boolean;
+  sessionSaved?: boolean; state?: string; checkedAt?: string }
 
 export const githubAuthMessages: Record<string, string> = {
   connected: 'GitHub returned from sign-in. The current connection status for this PC is shown below.',
@@ -27,14 +29,25 @@ export async function githubRequest<T>(path: string, options?: RequestInit, isKn
 }
 
 export function useGitHubStatus(enabled = true) {
-  return useQuery({ queryKey: githubStatusKey, enabled, queryFn: ({ signal }) => githubRequest<GitHubStatus>(`${githubApi}/status`, { signal }),
-    retry: false, refetchInterval: (query) => query.state.data?.connected ? 60_000 : false })
+  const status = useQuery({ queryKey: githubStatusKey, enabled,
+    queryFn: ({ signal }) => githubRequest<GitHubStatus>(`${githubApi}/status`, { signal: providerStatusSignal(signal, 35_000) }),
+    staleTime: 5_000, retry: false, refetchInterval: query => providerStatusInterval(query.state.data?.state) })
+  const recent = useRecentVerification(status.data?.checkedAt, status.dataUpdatedAt)
+  return { ...status, recent }
+}
+
+const verificationLabels: Record<string, string> = {
+  NotChecked: 'Checking saved session', VerificationStale: 'Verification pending', SignInRequired: 'Sign-in required',
+  AccessDenied: 'MCP access denied', RateLimited: 'Rate limited · will retry', UnsupportedTools: 'Projects tools unavailable',
+  ReadTimedOut: 'Verification timed out · will retry', ProtocolError: 'MCP protocol error · will retry',
 }
 
 export function githubCardStatus(status: ReturnType<typeof useGitHubStatus>) {
   if (status.isPending) return { label: 'Loading…', tone: 'neutral' } as const
   if (status.isError) return { label: 'Status unavailable', tone: 'warning' } as const
-  if (status.data?.connected) return { label: 'Connected', tone: 'good' } as const
+  if (status.data?.connected && status.recent) return { label: 'MCP verified', tone: 'good' } as const
+  if (status.data?.connected) return { label: 'Verification pending', tone: 'warning' } as const
+  if (status.data?.sessionSaved || status.data?.connected) return { label: verificationLabels[status.data.state ?? ''] ?? 'MCP not verified · will retry', tone: 'warning' } as const
   if (!status.data?.configured) return { label: 'Setup required', tone: 'warning' } as const
   return { label: 'Not connected', tone: 'neutral' } as const
 }

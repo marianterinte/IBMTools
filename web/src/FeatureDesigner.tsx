@@ -115,7 +115,8 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, wizard }: { projectId
   const designHeading = useRef<HTMLHeadingElement>(null)
   const wizardActive = wizard?.active
   useEffect(() => { if (wizardActive) designHeading.current?.focus() }, [wizardActive])
-  const choices = wizard ? providers.filter(item => item.connected || (item.id === 'PenpotLocal' && penpotSpaceUrl)) : providers
+  // Keep Penpot selectable during an API outage; creating a frame still checks the exact editor destination.
+  const choices = wizard ? providers.filter(item => item.connected || (item.id === 'PenpotLocal' && (item.configured || penpotSpaceUrl))) : providers
   const active = choices.find(item => item.id === provider) ?? choices.find(item => item.id === 'PenpotLocal' && penpotSpaceUrl) ?? choices[0]
   const saved = useQuery({ queryKey: ['project', projectId, 'source-selections'], enabled: mode === 'existing' && (wizard?.active ?? true), retry: false,
     queryFn: ({ signal }) => featureDeliveryRequest<{ items: Selection[]; truncated: boolean }>(`${api}/source-selections`, { signal }) })

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useId, useState } from 'react'
 import { Link } from 'react-router'
 import { credentialInputType } from './credentialInput'
-import { penpotApi as api, penpotRequest as request, penpotStatusKey as statusKey, type PenpotStatus as Status, type usePenpotStatus } from './penpotLocalApi'
+import { penpotApi as api, penpotCardStatus, penpotRequest as request, penpotStatusKey as statusKey, type PenpotStatus as Status, type usePenpotStatus } from './penpotLocalApi'
 import { ProviderSourceLinks } from './ProviderConnections'
 import { Badge, Icon, type ProjectOption } from './WorkspaceUi'
 import { featureDeliveryRequest } from './featureDeliveryApi'
@@ -22,7 +22,7 @@ function canvasStatus(status: string) {
     case 'McpUnavailable': return 'Serverul local Penpot MCP nu răspunde.'
     case 'ConnectPenpotAccount':
     case 'TeamUnverified': return 'Verifică în această pagină contul Penpot; Prism are nevoie de el pentru a confirma echipa fișierului.'
-    default: return 'Prism nu a putut verifica pagina conectată. Reconectează pluginul și încearcă din nou.'
+    default: return 'Prism nu a putut verifica pagina conectată. Verifică din nou destinația.'
   }
 }
 
@@ -49,7 +49,8 @@ export function PenpotLocalPanel({ status, projectId, projects, projectsLoading,
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>()
   const state = status.data
-  const connected = !status.isError && state?.connected
+  const connected = penpotCardStatus(status).tone === 'good'
+  const canCheckFile = Boolean(state?.configured && state.state !== 'SignInRequired' && !status.isError)
   const connection = useMutation({
     mutationFn: (action: 'refresh' | 'disconnect') => request<Status>(`${api}/${action}`, { method: 'POST' }),
     onSuccess: async (result, action) => {
@@ -70,7 +71,7 @@ export function PenpotLocalPanel({ status, projectId, projects, projectsLoading,
   })
   const canvasResult = canvas.variables === projectId && canvas.isSuccess ? canvas.data : undefined
   const busy = saving || connection.isPending || read.isPending
-  const fileResult = connected && read.variables?.credentialVersion === state?.version ? read.data : undefined
+  const fileResult = canCheckFile && read.variables?.credentialVersion === state?.version ? read.data : undefined
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -97,7 +98,10 @@ export function PenpotLocalPanel({ status, projectId, projects, projectsLoading,
   }
 
   return <>
-    <p>{connected ? 'Contul Penpot este conectat prin API (PAT). Sesiunea MCP din editor se verifică separat.' : 'Conectează contul Penpot înainte de a verifica un fișier. Nu ai nevoie de un link ca să salvezi tokenul.'}</p>
+    <p>{connected ? 'Contul Penpot a fost verificat prin API. Sesiunea MCP din editor se verifică separat.'
+      : state?.state === 'SignInRequired' ? 'Penpot nu mai acceptă tokenul salvat. Verifică sau înlocuiește tokenul.'
+        : state?.configured ? 'Tokenul este salvat. Prism va reîncerca automat verificarea API dacă serviciul nu răspunde.'
+          : 'Conectează contul Penpot înainte de a verifica un fișier.'}</p>
     <p className="secondary"><strong>Cont comun pe acest PC.</strong> Global și This project afișează aceeași conectare. Linkurile către design se salvează separat în fiecare proiect.</p>
     <div className="button-row">
       {state?.canEdit ? <button type="button" className={`button ${state.configured ? 'button-secondary' : 'button-primary'}`} disabled={busy}
@@ -147,10 +151,10 @@ export function PenpotLocalPanel({ status, projectId, projects, projectsLoading,
     {projectId && expanded ? <>
       <ProviderSourceLinks projectId={projectId} provider="PenpotLocal" active={expanded}
         onRemoved={selectionId => { if (read.variables?.selectionId === selectionId) read.reset() }}
-        renderReadCheck={selectionId => <button type="button" className="button button-secondary" disabled={busy || !connected || !state}
+         renderReadCheck={selectionId => <button type="button" className="button button-secondary" disabled={busy || !canCheckFile}
           onClick={() => { if (state) read.mutate({ selectionId, credentialVersion: state.version }) }}>
           <Icon name="refresh" /> {read.isPending && read.variables?.selectionId === selectionId ? 'Se citește…' : 'Verifică fișierul'}</button>} />
-      {!connected ? <p className="secondary">Poți salva un link oricând. Verificarea fișierelor necesită un cont conectat.</p> : null}
+       {!canCheckFile ? <p className="secondary">Poți salva un link oricând. Pentru verificarea fișierului, Prism are nevoie de un token Penpot acceptat.</p> : null}
       {read.error ? <p className="notice error" role="alert">{read.error.message}</p> : null}
       {read.data && !read.data.file && read.variables?.credentialVersion === state?.version ? <p className="notice error" role="alert">{statusText(read.data.status)}</p> : null}
       {fileResult?.file ? <div role="status" className="form-divider">

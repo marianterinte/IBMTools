@@ -227,6 +227,72 @@ test('MCP setup demo shows only example credentials and links to the right setti
   }, { width: 390, height: 768 })
 })
 
+test('provider shortcuts stay visible through a timeout and only fresh checks turn green', async () => {
+  let scenario = 'healthy'
+  const providers = ['/api/v1/mcp/github/status', '/api/v1/mcp/grafana/status', '/api/v1/mcp/penpot/status']
+  const hydrated = '2026-12-30T12:00:00Z'
+  await withPage(async page => {
+    await page.clock.install({ time: new Date(hydrated) })
+    await page.goto(`${origin}/settings/mcp?provider=github`)
+    const shortcuts = page.getByRole('list', { name: 'Provider shortcuts' })
+    await shortcuts.getByRole('link', { name: 'GitHub (MCP verified)' }).waitFor()
+    await shortcuts.getByRole('link', { name: 'Grafana (Dashboard search verified)' }).waitFor()
+    await shortcuts.getByRole('link', { name: 'Penpot (Account API verified)' }).waitFor()
+
+    scenario = 'degraded'
+    await page.clock.fastForward(16_000)
+    await shortcuts.getByRole('link', { name: 'GitHub (Verification timed out · will retry)' }).waitFor()
+    await shortcuts.getByRole('link', { name: 'Grafana (Local MCP unavailable · will retry)' }).waitFor()
+    await shortcuts.getByRole('link', { name: 'Penpot (Verification pending)' }).waitFor()
+    assert.equal(await shortcuts.locator('.connection-led[data-unverified]').count(), 3)
+    assert.equal(await page.getByRole('button', { name: 'Connect GitHub', exact: true }).count(), 0)
+
+    scenario = 'recovered'
+    await page.clock.fastForward(16_000)
+    await shortcuts.getByRole('link', { name: 'GitHub (MCP verified)' }).waitFor()
+    await shortcuts.getByRole('link', { name: 'Grafana (Dashboard search verified)' }).waitFor()
+    await shortcuts.getByRole('link', { name: 'Penpot (Account API verified)' }).waitFor()
+
+    scenario = 'rejected'
+    await page.clock.fastForward(16_000)
+    await shortcuts.getByRole('link', { name: 'GitHub (Sign-in required)' }).waitFor()
+    await shortcuts.getByRole('link', { name: 'Grafana (Token rejected or expired)' }).waitFor()
+    await shortcuts.getByRole('link', { name: 'Penpot (Token invalid or expired)' }).waitFor()
+    await page.getByRole('button', { name: 'Connect GitHub', exact: true }).waitFor()
+    assert.equal(await shortcuts.locator('.connection-led[data-unverified]').count(), 3)
+  }, async (path, request) => {
+    if (!providers.includes(path)) return
+    assert.equal(request.method(), 'GET')
+    const checkedAt = scenario === 'degraded' && path === providers[2] ? '2026-12-30T11:55:00Z'
+      : scenario === 'recovered' || scenario === 'rejected' ? '2026-12-30T12:00:30Z' : hydrated
+    const state = scenario === 'degraded' ? (['ReadTimedOut', 'Unavailable', 'Connected'][providers.indexOf(path)])
+      : scenario === 'rejected' ? (['SignInRequired', 'TokenRejected', 'SignInRequired'][providers.indexOf(path)]) : 'Connected'
+    return { json: { configured: true, canEdit: true, source: 'Local', sessionSaved: true, connected: state === 'Connected', state, checkedAt } }
+  })
+})
+
+test('an open board rechecks automatically after a temporary provider failure', async () => {
+  let reads = 0
+  const boardPath = `${api}/tracker/v1/board/read`
+  await withPage(async page => {
+    await page.clock.install()
+    await page.goto(`${origin}${projectPath}/features?view=board`)
+    await page.getByText('Fixture card', { exact: true }).waitFor()
+    const move = page.getByRole('button', { name: 'Move Fixture card to another status' })
+    await page.getByRole('button', { name: 'Refresh board', exact: true }).click()
+    await page.getByText(/Prism will recheck automatically/).waitFor()
+    assert.equal(await move.isDisabled(), true)
+    await page.clock.fastForward(31_000)
+    await page.getByText('Last confirmed at', { exact: false }).waitFor()
+    assert.equal(await move.isEnabled(), true)
+    assert.equal(reads, 3)
+  }, async (path, request) => {
+    if (path !== boardPath) return
+    assert.equal(request.method(), 'POST')
+    if (++reads === 2) return { status: 504, json: { status: 'ReadTimedOut' } }
+  })
+})
+
 test('New project shows connection, creation and starter progress without claiming preview readiness', async () => {
   const connection = gate()
   const create = gate()
