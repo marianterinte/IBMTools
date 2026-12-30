@@ -1,7 +1,8 @@
 # Runs integration tests using a disposable source copy, PostgreSQL and synthetic providers.
 #Requires -Version 7.4
 [CmdletBinding()]
-param([switch]$ManagedDelivery, [switch]$TrackerOnly, [string]$PostgresBin = 'C:/Program Files/PostgreSQL/17/bin')
+param([switch]$ManagedDelivery, [switch]$TrackerOnly, [string]$PostgresBin = 'C:/Program Files/PostgreSQL/17/bin',
+    [ValidateRange(1024, 65535)][int]$ManagedAppPort = 5082)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 Set-Location $root
@@ -32,6 +33,8 @@ $source = Join-Path $scope 'source'
 $package = Join-Path $scope 'package'
 $podman = if (!$TrackerOnly) { (Get-Command podman.exe -CommandType Application).Source }
 $dbPort = if ($TrackerOnly) { 55448 } else { 55440 }
+$appPort = if ($ManagedDelivery -and !$TrackerOnly) { $ManagedAppPort } else { 5082 }
+$env:PRISM_MANAGED_ORIGIN = "https://localhost:$appPort"
 $container = Split-Path -Leaf $scope
 $connection = @('--connection', 'podman-machine-default')
 $image = 'docker.io/library/postgres:17.9'
@@ -40,7 +43,7 @@ $started = $false
 $nativeDb = $false
 $data = Join-Path $scope 'postgres'
 try {
-    if (Get-NetTCPConnection -State Listen -LocalPort 5082,$dbPort -ErrorAction SilentlyContinue) { throw "Ports 5082 and $dbPort must be free." }
+    if (Get-NetTCPConnection -State Listen -LocalPort $appPort,$dbPort -ErrorAction SilentlyContinue) { throw "Ports $appPort and $dbPort must be free." }
     if (!$TrackerOnly) {
         if ((& $podman @connection info --format '{{.Host.Security.Rootless}}') -ne 'true') { throw 'Start the rootless Podman machine first.' }
         & $podman @connection image exists $image; Checked
@@ -54,11 +57,11 @@ try {
     New-Item -ItemType Directory -Path $web -Force | Out-Null
     Copy-Item 'web/dist/*' $web -Recurse
     Get-ChildItem (Join-Path $web 'assets') -Filter 'index-*.js' | ForEach-Object {
-        Replace-Text $_.FullName 'https://localhost:5081' 'https://localhost:5082'
+        Replace-Text $_.FullName 'https://localhost:5081' $env:PRISM_MANAGED_ORIGIN
     }
     $api = Join-Path $source 'src/DevPrism.Api'
     Copy-Item 'tools/e2e/fixtures/CumulativeModel.cs' $api
-    Replace-Text (Join-Path $api 'Local/LocalWorkspace.cs') '5081' '5082'
+    Replace-Text (Join-Path $api 'Local/LocalWorkspace.cs') '5081' $appPort
     Replace-Text (Join-Path $api 'Program.cs') 'builder.Services.AddSingleton<IbmProfiles>();' 'builder.Services.AddSingleton(_ => CumulativeModel.Profile(Environment.GetEnvironmentVariable("PRISM_RULE_STORAGE")!));'
     if ($ManagedDelivery -or $TrackerOnly) {
         Copy-Item 'tools/e2e/fixtures/ManagedDeliveryModel.cs','tools/e2e/fixtures/ManagedDeliveryProvider.cs' $api
@@ -71,11 +74,13 @@ try {
         $fixtureBoard = Join-Path $api 'Mcp/GitHubProjectsRemote.cs'
         Replace-Text $fixtureBoard 'using var handler = new McpEndpointHandler(Endpoint);' 'return await Task.FromResult(ManagedDeliveryProvider.ReadBoard(token, project)); /*'
         Replace-Text $fixtureBoard 'return await ReadWithClient(http, Endpoint, () => handler.Failure, project, logger, ct);' '*/'
+        Replace-Text (Join-Path $api 'Mcp/GitHubProjectsSync.cs') 'new McpEndpointHandler(WriteEndpoint)' 'new ManagedDeliveryProvider()'
+        Replace-Text (Join-Path $api 'Mcp/GitHubProjectsSync.cs') '() => handler.Failure' '() => null'
         Replace-Text (Join-Path $api 'Ai/ManagedDeliveryWorkspace.cs') '$"https://github.com/{access.Target.Repository}.git"' 'ManagedDeliveryProvider.Remote(access.Target.Repository)'
         Replace-Text (Join-Path $api 'Mcp/GitHubRepoReader.cs') '$"https://github.com/{target}.git"' '(token is not null ? ManagedDeliveryProvider.Remote(target) : "file:///nonexistent-prism-fixture")'
         Replace-Text (Join-Path $api 'Mcp/GitHubRepoReader.cs') '"protocol.https.allow=always"' '"protocol.file.allow=always"'
         Replace-Text (Join-Path $api 'Ai/RatingCodingPilot.cs') '"protocol.https.allow=always"' '"protocol.file.allow=always"'
-        foreach ($file in 'BootstrapDelivery.cs','DishRatingIssueRead.cs','DishRatingPullRequests.cs') {
+        foreach ($file in 'BootstrapDelivery.cs','BootstrapTrackerIssue.cs','DishRatingIssueRead.cs','DishRatingPullRequests.cs') {
             $file = Join-Path $api "Ai/$file"
             if ((Get-Content -LiteralPath $file -Raw).Contains('new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }')) {
                 Replace-Text $file 'new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }' 'new ManagedDeliveryProvider()'
@@ -157,11 +162,11 @@ try {
         -RedirectStandardOutput (Join-Path $scope 'app.stdout') -RedirectStandardError (Join-Path $scope 'app.stderr')
     $ready = $false
     for ($attempt = 0; $attempt -lt 30 -and !$app.HasExited; $attempt++) {
-        try { $ready = (Invoke-RestMethod 'https://localhost:5082/api/v1/health' -TimeoutSec 2 -NoProxy).database -eq 'ready' } catch { }
+        try { $ready = (Invoke-RestMethod "$env:PRISM_MANAGED_ORIGIN/api/v1/health" -TimeoutSec 2 -NoProxy).database -eq 'ready' } catch { }
         if ($ready) { break }
         Start-Sleep -Milliseconds 350
     }
-    if (!$ready) { throw "Fixture Prism failed to start. Logs: $scope" }
+    if (!$ready -or $app.HasExited) { throw "Fixture Prism failed to start. Logs: $scope" }
     $env:PRISM_CORE_PROJECT = $env:PRISM_RULE_PROJECT
     $env:PRISM_CORE_DISPOSABLE = '1'
     $env:PRISM_CORE_MANAGER = $env:PRISM_RULE_MANAGER

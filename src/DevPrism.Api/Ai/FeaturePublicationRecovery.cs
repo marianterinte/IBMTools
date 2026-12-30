@@ -27,7 +27,8 @@ internal static partial class ProjectChatEndpoints
             var managed = await ReadManagedDeliveryProject(projectId, target, db, ct);
             if (target.ManagedWorkspace is not null && managed is null) return Conflict("The project's delivery workspace changed.");
             if (managed is not null && await runner.OpenManagedDelivery(managed, ct) is null) return MainReadProblem("RepositoryAuthorization");
-            var issue = current.Publication?.IssueUrl;
+            var issue = current.Publication?.IssueUrl ?? await db.FeatureTrackerSync.Where(item => item.ProjectId == projectId && item.FeatureId == featureId)
+                .Select(item => item.IssueUrl).SingleOrDefaultAsync(ct);
             if (issue is null)
             {
                 var linked = await LinkedGitHubIssues(projectId, featureId, db, ct);
@@ -37,7 +38,8 @@ internal static partial class ProjectChatEndpoints
             var branch = WizardBranch(row.Id, target);
             var result = await runner.Deliver(projectId, row.Id, new(current.Repository, current.Base), branch, head, null, null, ct,
                 current.Proposal, featureId, approvedBranch: branch, setFeatureTodo: false,
-                expectedIssue: issue, publishCodeOnly: true, reconcileOnly: true, managed: managed, revision: target.Revision);
+                expectedIssue: issue, publishCodeOnly: true, reconcileOnly: true, managed: managed, revision: target.Revision,
+                reactModules: target.ReactModules);
             var confirmedCurrent = result is { Status: "Delivered", PullRequest: { } pull, IssueUrl: not null } && pull.Head == head;
             result = result with { BranchUrl = result.BranchUrl ?? current.Publication?.BranchUrl,
                 IssueUrl = result.IssueUrl ?? current.Publication?.IssueUrl, PullRequest = result.PullRequest ?? current.Publication?.PullRequest,

@@ -18,33 +18,63 @@ internal sealed class ManagedDeliveryModel : HttpMessageHandler
             const string path = "web/src/main.jsx";
             var feedback = input.RootElement.TryGetProperty("revisionFeedback", out var adjustment) && adjustment.ValueKind == JsonValueKind.String
                 ? adjustment.GetString() : null;
-            var (before, after) = feedback switch
+            const string welcome = "web/src/components/CatalogWelcome.jsx";
+            const string footer = "web/src/components/CatalogFooter.jsx";
+            if (!system.Contains("web/src/components/", StringComparison.Ordinal))
+                throw new InvalidOperationException("The managed implementation must expose the React module scope.");
+            if (feedback is null)
             {
-                "Fixture: fail the adjusted React build." => ("<p>Catalog preview is ready.</p>", "<p>Broken revision"),
-                "Make the confirmation visually prominent." => ("<p>Catalog preview is ready.</p>", "<p><strong>Catalog preview is ready.</strong></p>"),
-                "Move the prominent confirmation into a footer." => ("<p><strong>Catalog preview is ready.</strong></p>", "<footer><strong>Catalog preview is ready.</strong></footer>"),
-                null => ("<p>Aplicația React rulează.</p>", "<p>Catalog preview is ready.</p>"),
-                _ => throw new InvalidOperationException("Unexpected fixture feedback."),
-            };
-            var source = files.EnumerateArray().Single(item => item.GetProperty("path").GetString() == path).GetProperty("text").GetString()!;
-            if (!source.Contains(before, StringComparison.Ordinal)) throw new InvalidOperationException("The expected tested source was not supplied.");
-            result = new { edits = new[] { new { path, before, after } } };
+                const string root = "createRoot(document.getElementById('root')).render(<App />)";
+                result = new
+                {
+                    edits = new[] { new { path, before = ReadSource(path).Trim(), after = $"import React from 'react'\nimport {{ createRoot }} from 'react-dom/client'\nimport App from './App.jsx'\n\n{root}" } },
+                    newFiles = new Dictionary<string, string> {
+                        ["web/src/App.jsx"] = "import React from 'react'\nimport HomePage from './pages/HomePage.jsx'\nexport default function App() { return <HomePage /> }\n",
+                        ["web/src/pages/HomePage.jsx"] = ReadSource(path).Replace("import { createRoot } from 'react-dom/client'", "import CatalogWelcome from '../components/CatalogWelcome.jsx'", StringComparison.Ordinal)
+                            .Replace("function App()", "export default function HomePage()", StringComparison.Ordinal)
+                            .Replace("<p>Aplicația React rulează.</p>", "<CatalogWelcome />", StringComparison.Ordinal).Replace(root, "", StringComparison.Ordinal),
+                        [welcome] = "import React from 'react'\nexport default function CatalogWelcome() { return <p>Catalog preview is ready.</p> }\n",
+                    },
+                };
+            }
+            else
+            {
+                var (before, after) = feedback switch
+                {
+                    "Fixture: reject a non-source file." => ("<p>Catalog preview is ready.</p>", "<p>Should not be saved</p>"),
+                    "Fixture: fail the adjusted React build." => ("<p>Catalog preview is ready.</p>", "<p>Broken revision"),
+                    "Make the confirmation visually prominent." => ("<p>Catalog preview is ready.</p>", "<p><strong>Catalog preview is ready.</strong></p>"),
+                    "Move the prominent confirmation into a footer." => ("<p><strong>Catalog preview is ready.</strong></p>", "<CatalogFooter />"),
+                    _ => throw new InvalidOperationException("Unexpected fixture feedback."),
+                };
+                if (!ReadSource(welcome).Contains(before, StringComparison.Ordinal)) throw new InvalidOperationException("The expected component was not supplied.");
+                var edits = new List<object> { new { path = welcome, before, after } };
+                var newFiles = new Dictionary<string, string>();
+                if (feedback == "Move the prominent confirmation into a footer.")
+                {
+                    edits.Add(new { path = welcome, before = "import React from 'react'", after = "import React from 'react'\nimport CatalogFooter from './CatalogFooter.jsx'" });
+                    newFiles.Add(footer, "import React from 'react'\nexport default function CatalogFooter() { return <footer><strong>Catalog preview is ready.</strong></footer> }\n");
+                }
+                if (feedback == "Fixture: reject a non-source file.") newFiles.Add("web/package.json", "{}\n");
+                result = new { edits, newFiles };
+            }
+            string ReadSource(string filePath) => files.EnumerateArray().Single(item => item.GetProperty("path").GetString() == filePath).GetProperty("text").GetString()!;
         }
         else
         {
-            if (!system.Contains("managed .NET + React starter", StringComparison.Ordinal))
+            if (!system.Contains("managed .NET + React starter", StringComparison.Ordinal) || !system.Contains("web/src/components/", StringComparison.Ordinal))
                 throw new InvalidOperationException("The reviewed prompt must identify the correct runner.");
             result = new
             {
                 kind = "proposal", message = "Review the catalog welcome change.",
                 proposal = new
                 {
-                    kind = "feature", title = "Catalog welcome", description = "Replace the React welcome text without changing API health.",
+                    kind = "feature", title = "Catalog welcome", description = "Compose a catalog homepage from React components without changing API health.",
                     acceptanceCriteria = new[] { "The React page displays Catalog preview is ready.", "The health endpoint remains intact." },
                     assumptions = Array.Empty<string>(),
                     tasks = new[]
                     {
-                        new { id = "web", area = "frontend", title = "Change welcome copy", details = "Update the paragraph on the React page.", dependsOn = Array.Empty<string>() },
+                        new { id = "web", area = "frontend", title = "Compose the homepage", details = "Move the page and welcome section into source modules, keeping the entry point small.", dependsOn = Array.Empty<string>() },
                         new { id = "qa", area = "qa", title = "Check the starter", details = "Build React and keep the API health check working.", dependsOn = new[] { "web" } },
                     },
                 },

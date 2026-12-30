@@ -469,6 +469,53 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureTrackerSyncRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("FeatureId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Column")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IssueAttempted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("IssueUrl")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("LeaseUntil")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Repository")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TrackerVersion")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("ProjectId", "FeatureId");
+
+                    b.HasIndex("NextAttemptAt");
+
+                    b.ToTable("feature_tracker_sync", (string)null);
+                });
+
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.McpProfileRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -700,6 +747,11 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("uuid")
                         .HasColumnName("project_id");
+
+                    b.Property<bool>("AutoSync")
+                        .IsConcurrencyToken()
+                        .HasColumnType("boolean")
+                        .HasColumnName("auto_sync");
 
                     b.Property<Guid>("SelectionId")
                         .HasColumnType("uuid")
@@ -1010,6 +1062,16 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureTrackerSyncRecord", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.FeatureRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "FeatureId")
+                        .HasPrincipalKey("ProjectId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

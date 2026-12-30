@@ -22,7 +22,8 @@ export function FeatureCreateDialog({ projectId, draft, boardProof, description,
   const page = `/projects/${projectId}/features`
   const tracker = useTrackerSettings(projectId)
   const account = useWorkspaceSession()
-  const share = !boardProof && tracker.data?.active?.provider === 'GitHubProjects' && account?.account.canManageWorkstation === true
+  const autoSync = !boardProof && tracker.data?.active?.autoSync === true
+  const share = !autoSync && !boardProof && tracker.data?.active?.provider === 'GitHubProjects' && account?.account.canManageWorkstation === true
   const create = useMutation({
     mutationFn: async (data: Fields): Promise<SavedFeature> => {
       if (boardProof) return { ...data, id: (await saveBoardLink(projectId, boardProof, { newFeature: data })).featureId }
@@ -53,7 +54,8 @@ export function FeatureCreateDialog({ projectId, draft, boardProof, description,
 
   return <CreateDialog title={boardProof ? 'Create feature from card' : 'Save local feature'}
     description={boardProof
-      ? 'Review the local feature and link it to this card. Nothing is published to the tracker.' : share
+      ? 'Review the local feature and link it to this card. Nothing is published to the tracker.' : autoSync
+        ? 'Save in Prism and sync the feature to the active GitHub board.' : share
         ? 'Save in Prism, then review the issue and board before sharing with GitHub.' : 'Save a feature in Prism.'}
     submitLabel="Save feature" pendingLabel="Saving feature…" pending={create.isPending} error={create.error}
     onSubmit={submit} onDismiss={onDismiss}>

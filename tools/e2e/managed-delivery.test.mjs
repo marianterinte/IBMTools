@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 
-const origin = 'https://localhost:5082'
+const origin = process.env.PRISM_MANAGED_ORIGIN ?? 'https://localhost:5082'
 const scope = process.env.PRISM_MANAGED_STORAGE
 const enabled = process.env.PRISM_MANAGED_DISPOSABLE === '1' && Boolean(scope)
 
@@ -155,6 +155,7 @@ test('create and resume managed delivery and review the exact tested branch in i
     const plan = await draft
     assert.equal(plan.status(), 200, (await plan.json()).title)
     assert.equal((await plan.json()).base, baseline)
+    assert.equal((await plan.json()).reactModules, true)
     assert.equal(git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'), 'refs/heads/main')
     await page.getByRole('button', { name: 'Start implementation', exact: true }).click()
     await page.waitForURL(/\/features\/[a-f0-9-]{36}\?tab=delivery$/)
@@ -173,6 +174,9 @@ test('create and resume managed delivery and review the exact tested branch in i
     const head = delivery.evidence.run.commit
     assert.equal(git(store, 'show', '-s', '--format=%P', head), baseline)
     assert.match(delivery.evidence.diff, /Catalog preview is ready/)
+    assert.match(git(store, 'show', `${head}:web/src/main.jsx`), /import App from '\.\/App\.jsx'/)
+    assert.match(git(store, 'show', `${head}:web/src/pages/HomePage.jsx`), /<CatalogWelcome \/>/)
+    assert.match(git(store, 'show', `${head}:web/src/components/CatalogWelcome.jsx`), /Catalog preview is ready/)
     assert.equal((await request(page, `${deliveryPath}/publish`, 'POST', { approved: false, base: baseline, head })).status, 400)
     assert.equal(git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'), 'refs/heads/main')
     const branch = `refs/heads/${delivery.evidence.run.branch}`
@@ -225,6 +229,13 @@ test('create and resume managed delivery and review the exact tested branch in i
     assert.equal(shared.data.publication.pullRequest.number, number)
     assert.equal(shared.data.evidence.run.commit, head)
     assert.equal(shared.data.state, 'Published')
+
+    // Model a fast-forward on the synthetic provider. The next plan must read existing modules on main.
+    git(remote, 'update-ref', 'refs/heads/main', head, baseline)
+    const followUp = await request(page, `${api}/feature-plans`, 'POST', { allowIbm: true, request: 'Adjust the catalog welcome copy.' })
+    assert.equal(followUp.status, 200, followUp.data?.title)
+    assert.equal(followUp.data.base, head)
+    assert.ok(followUp.data.files.includes('web/src/components/CatalogWelcome.jsx'))
 
     const earlier = await createFromApi(page, 'managed-resume')
     const old = `/projects/${earlier.id}`

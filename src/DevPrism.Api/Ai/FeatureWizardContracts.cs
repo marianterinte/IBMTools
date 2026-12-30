@@ -22,8 +22,9 @@ internal static partial class ProjectChatEndpoints
     internal sealed record WizardDraft(string Kind, string Message, Guid? PlanId = null, string? Repository = null, string? Base = null,
         string? Board = null, string? Branch = null, bool CanWriteBoard = false, PlanningProposal? Proposal = null,
         Guid? DesignId = null, DateTimeOffset? ExpiresAt = null, PlanningSource[]? Sources = null, string[]? Files = null, string? CheckProfile = null,
-        WizardDesignInput? DesignContext = null, long? CodeRulesRevision = null);
-    internal sealed record WizardDesignInput(string Url, DateTimeOffset ObservedAt, CanvasLayout Layout, long? Revision = null);
+        WizardDesignInput? DesignContext = null, long? CodeRulesRevision = null, bool ReactModules = false);
+    internal sealed record WizardDesignInput(string Url, DateTimeOffset ObservedAt, CanvasLayout? Layout, long? Revision = null,
+        DevPrism.Api.Mcp.PenpotCanvas.DesignData? Design = null);
     internal sealed record WizardAccepted(Guid FeatureId);
     internal sealed record WizardSnapshot(string Request, string Repo, string Base, Guid TrackerVersion, string Board, long ProjectVersion,
         string Model, PlanningSource[] Sources, bool CanWriteBoard, PlanningProposal Proposal, Guid? DesignId = null, bool TrackDuringExecution = false,
@@ -31,7 +32,8 @@ internal static partial class ProjectChatEndpoints
         string[]? Files = null, string? Clarification = null, string? CheckProfile = null, bool ManualBrief = false,
         BriefDesignReference? BriefDesign = null, PenpotAttempt? PenpotAttempt = null, ReviewedPenpotContext? PenpotContext = null,
         long? CodeRulesRevision = null, string[]? CodeRules = null, long? ExistingRecordVersion = null, FeatureVisualAttempt? VisualAttempt = null,
-        CanvasLayout? DesignPreview = null, Guid? ManagedWorkspace = null, Guid? ApprovedBy = null, WizardRevision? Revision = null);
+        CanvasLayout? DesignPreview = null, Guid? ManagedWorkspace = null, Guid? ApprovedBy = null, WizardRevision? Revision = null,
+        bool ReactModules = false);
     internal sealed record WizardRevision(Guid Id, string Head, string Feedback, DotNetReactBootstrap.PullRequest? Pull, Guid SourceEvidenceId)
     {
         internal string LocalBranch => "prism/revision-" + Id.ToString("N");

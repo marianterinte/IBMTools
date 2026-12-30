@@ -1,7 +1,7 @@
 // Spec: 06_CONNECTORS_AND_SYNC. Active tracker shared by Features and tracker settings.
 import { useQuery } from '@tanstack/react-query'
 
-type ActiveTracker = { selectionId: string; version: string; provider: 'GitHubProjects' | 'AzureDevOpsBoards'; sourceUrl: string; boardReadSupported: boolean }
+type ActiveTracker = { selectionId: string; version: string; provider: 'GitHubProjects' | 'AzureDevOpsBoards'; sourceUrl: string; boardReadSupported: boolean; autoSync?: boolean }
 export type TrackerSettings = { active: ActiveTracker | null }
 export const trackerKey = (projectId: string) => ['project', projectId, 'tracker'] as const
 

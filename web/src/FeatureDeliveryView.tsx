@@ -81,7 +81,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
   const tested = evidence?.diff && evidence.run.commit ? { repository: delivery.repository, base: delivery.base, head: evidence.run.commit, diff: evidence.diff } : null
   const issueUrl = publication?.issueUrl
   const linkedBoard = boardTarget && boardColumn && pull && issueUrl && ['Published', 'PublishPartial', 'PublishUnknown'].includes(delivery.state)
-  const boardReviewTarget = !delivery.revisionPendingPublication && linkedBoard && tested && checksPassed && pull.head === tested.head && remotePull?.head === tested.head
+   const boardReviewTarget = !tracker.data?.active?.autoSync && !delivery.revisionPendingPublication && linkedBoard && tested && checksPassed && pull.head === tested.head && remotePull?.head === tested.head
     ? { column: boardColumn, url: boardTarget, repository: tested.repository, base: tested.base, head: tested.head,
       branch: evidence?.run.branch, pullNumber: pull.number, issueUrl } satisfies BoardReviewTarget
     : undefined

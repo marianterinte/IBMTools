@@ -22,6 +22,24 @@ internal sealed class CumulativeModel : HttpMessageHandler
         var user = body.RootElement.GetProperty("messages").EnumerateArray().Last().GetProperty("content").GetString()!;
         const string path = "web/src/main.jsx";
         using var input = JsonDocument.Parse(user);
+        if (input.RootElement.TryGetProperty("context", out var designContext))
+        {
+            var evidence = designContext.GetProperty("evidence").EnumerateArray().ToArray();
+            bool Has(string kind, string text) => evidence.Any(fact => fact.GetProperty("kind").GetString() == kind
+                && fact.GetProperty("summary").GetString()!.Contains(text, StringComparison.Ordinal));
+            if (designContext.GetProperty("projectName").GetString() != "Piese auto" || !Has("prism-feature", "After the existing hero")
+                || !Has("repository-ui", "Piese auto") || !Has("repository-style", "--auto-accent")
+                || !Has("repository-application", "/api/parts") || !Has("repository-schema", "part_number")
+                || user.Contains("Synthetic excluded record", StringComparison.Ordinal) || user.Contains("synthetic-seed-row", StringComparison.Ordinal))
+                throw new InvalidOperationException("The feature design prompt did not carry the expected project-scoped evidence.");
+            var sourceRequest = input.RootElement.GetProperty("request");
+            return sourceRequest.TryGetProperty("idea", out _) ? Reply(new { title = "Catalog piese auto",
+                description = "Afișează catalogul după hero și folosește /api/parts.", criteria = new[] { "Afișează numărul piesei.", "Tratează lista goală." } })
+                : Reply(new { width = 480, height = 360, background = "#FFFFFF", layers = new object[] {
+                    new { kind = "rect", x = 0, y = 0, width = 480, height = 80, color = "#EE4400" },
+                    new { kind = "text", x = 12, y = 12, width = 350, height = 40, color = "#111111", text = "Catalog piese auto", fontSize = 24 },
+                } });
+        }
         var title = input.RootElement.GetProperty("proposal").GetProperty("title").GetString();
         var source = input.RootElement.GetProperty("sources").EnumerateArray().Single(item => item.GetProperty("path").GetString() == path)
             .GetProperty("text").GetString()!;
@@ -47,9 +65,11 @@ internal sealed class CumulativeModel : HttpMessageHandler
         }
         if (title == "Catalog count")
             edits.Add(Edit("</main>", "{dishes ? <output aria-label=\"Result count\">{dishes.filter(dish => dish.name.toLowerCase().includes(query.toLowerCase())).length}</output> : null}\n  </main>"));
-        return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new
-        {
-            choices = new[] { new { finish_reason = "stop", message = new { content = JsonSerializer.Serialize(new { edits }) } } },
-        }) };
+        return Reply(new { edits });
     }
+
+    private static HttpResponseMessage Reply(object content) => new(HttpStatusCode.OK) { Content = JsonContent.Create(new
+        {
+            choices = new[] { new { finish_reason = "stop", message = new { content = JsonSerializer.Serialize(content) } } },
+        }) };
 }

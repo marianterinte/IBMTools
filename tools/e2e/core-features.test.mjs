@@ -184,6 +184,7 @@ test('Design feature and New feature: saved briefs, approval boundaries and canv
         await attach.getByRole('button', { name: 'Attach design' }).click()
         await page.getByRole('link', { name: 'Open in Figma', exact: true }).waitFor()
         await page.reload()
+        await page.getByRole('link', { name: 'Open in Figma', exact: true }).waitFor()
         const visualPath = `${apiRoot}/features/${featureId}/visual-design`
         const linked = (await api(page, visualPath)).data
         assert.equal(linked.reference.url, figmaUrl)

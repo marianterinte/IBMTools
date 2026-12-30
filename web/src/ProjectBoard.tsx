@@ -92,15 +92,17 @@ export function ProjectTrackerSettings({ projectId }: { projectId: string }) {
   const sources = useQuery({ queryKey: ['project', projectId, 'source-selections'],
     queryFn: ({ signal }) => configuration<Sources>(`${api}/source-selections`, signal), retry: false })
   const active = settings.data?.active
+  const [selectionDraft, setSelectionDraft] = useState<{ version?: string; id: string }>()
   const save = useMutation({
-    mutationFn: async (selectionId: string | null) => {
+    mutationFn: async ({ selectionId, autoSync }: { selectionId: string | null; autoSync: boolean }) => {
       const response = await fetch(`${api}/tracker`, { method: 'PUT', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ selectionId, expectedVersion: active?.version ?? null }) })
+        body: JSON.stringify({ selectionId, autoSync, expectedVersion: active?.version ?? null, expectedAutoSync: active ? !!active.autoSync : null }) })
       if (response.status === 409) throw new Error('The active tracker changed elsewhere. Reload settings and select it again.')
       if (!response.ok) throw new Error('The selected source could not be activated.')
       return response.json() as Promise<TrackerSettings>
     },
     onSuccess: async (result) => {
+      setSelectionDraft(undefined)
       const key = trackerKey(projectId)
       await cache.cancelQueries({ queryKey: key })
       cache.setQueryData(key, result)
@@ -110,6 +112,9 @@ export function ProjectTrackerSettings({ projectId }: { projectId: string }) {
   const candidates = sources.data?.items.filter((item) => item.provider === 'GitHubProjects'
     || (item.provider === 'AzureDevOpsBoards' && !new URL(item.sourceUrl).pathname.includes('/_workitems/'))) ?? []
   const activeInOptions = candidates.some((item) => item.id === active?.selectionId)
+  const selection = selectionDraft && selectionDraft.version === active?.version ? selectionDraft.id : active?.selectionId ?? ''
+  const syncSupported = candidates.find(item => item.id === selection)?.provider === 'GitHubProjects'
+    || selection === active?.selectionId && active?.provider === 'GitHubProjects'
   const canChooseTracker = settings.isSuccess && sources.isSuccess && (candidates.length > 0 || Boolean(active))
   const reloadButton = <button type="button" className="button button-secondary" disabled={settings.isFetching || sources.isFetching || save.isPending}
     onClick={() => { save.reset(); void settings.refetch(); void sources.refetch() }}>Reload settings</button>
@@ -117,8 +122,12 @@ export function ProjectTrackerSettings({ projectId }: { projectId: string }) {
   /** Deliberately activates one saved source, or selects none, without changing external state. */
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const selected = String(new FormData(event.currentTarget).get('tracker') ?? '')
-    if (!save.isPending && settings.isSuccess && selected !== (active?.selectionId ?? '')) save.mutate(selected || null)
+    const fields = new FormData(event.currentTarget)
+    const selected = String(fields.get('tracker') ?? '')
+    const autoSync = (candidates.find(item => item.id === selected)?.provider === 'GitHubProjects'
+      || selected === active?.selectionId && active?.provider === 'GitHubProjects') && fields.get('auto-sync') === 'on'
+    if (!save.isPending && settings.isSuccess && (selected !== (active?.selectionId ?? '') || autoSync !== !!active?.autoSync))
+      save.mutate({ selectionId: selected || null, autoSync })
   }
 
   return <section className="panel" aria-labelledby={`${id}-title`}>
@@ -128,13 +137,17 @@ export function ProjectTrackerSettings({ projectId }: { projectId: string }) {
     <Link className="text-link" to={`${project}/connections?provider=${active?.provider === 'AzureDevOpsBoards' ? 'azure' : 'github'}`}>Manage source links and sign-in <Icon name="arrow" /></Link>
     {settings.isPending || sources.isPending ? <p role="status">Loading tracker settings…</p> : null}
     {settings.isError || sources.isError ? <p className="notice error" role="alert">Could not load project tracker settings or saved source links.</p> : null}
-    {canChooseTracker ? <form key={active?.version ?? 'none'} onSubmit={submit} className="form-divider" aria-label="Set active tracker">
+    {canChooseTracker ? <form key={`${active?.version ?? 'none'}-${!!active?.autoSync}`} onSubmit={submit} className="form-divider" aria-label="Set active tracker">
       <div className="form-field"><label htmlFor={`${id}-tracker`}>Active tracker</label>
-        <select id={`${id}-tracker`} name="tracker" defaultValue={active?.selectionId ?? ''} disabled={settings.isFetching || save.isPending}>
+        <select id={`${id}-tracker`} name="tracker" value={selection} disabled={settings.isFetching || save.isPending}
+          onChange={event => setSelectionDraft({ version: active?.version, id: event.target.value })}>
           <option value="">No active tracker</option>
           {active && !activeInOptions ? <option value={active.selectionId}>{active.sourceUrl}</option> : null}
           {candidates.map((source) => <option key={source.id} value={source.id}>{source.provider === 'GitHubProjects' ? 'GitHub' : 'Azure DevOps'} — {source.sourceUrl}</option>)}
         </select></div>
+      <label><input key={selection} name="auto-sync" type="checkbox" defaultChecked={selection === active?.selectionId && active?.autoSync}
+        disabled={!syncSupported || save.isPending} /> Automatically sync Prism features to GitHub Projects</label>
+      <p className="secondary">For the selected GitHub board, saving a feature shares its title and brief. Mark done and Reopen set the board status to Done and Todo. This setting only supports GitHub Projects.</p>
       <div className="button-row">
         <button className="button button-primary" type="submit" disabled={settings.isFetching || save.isPending}>{save.isPending ? 'Saving…' : 'Save tracker'}</button>
         {reloadButton}

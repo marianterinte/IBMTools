@@ -74,7 +74,7 @@ internal static partial class ProjectChatEndpoints
             }
 
             // Once admitted, finish readback even if the browser navigates away. A replay only reads the existing marker.
-            var result = await PenpotCanvas.Observe(target, row.Id, null, existing ? null : layout, CancellationToken.None);
+            var result = await PenpotCanvas.Observe(target, row.Id, null, existing ? null : layout, CancellationToken.None, proposal.Title);
             if (result is { Status: "Confirmed", FrameId: { } created } && !existing)
                 result = await PenpotCanvas.Observe(target, row.Id, created, null, CancellationToken.None);
             if (result is not { Status: "Confirmed", FrameId: { } confirmed })
@@ -91,14 +91,15 @@ internal static partial class ProjectChatEndpoints
     /// <summary>Reports missing or mismatched plugin sessions without displaying the provider's raw output.</summary>
     private static IResult PenpotDesignProblem(string status) => status switch
     {
-        "DifferentTarget" => Conflict("The Penpot file or page changed after review. Check the destination again before creating a frame."),
+        "DifferentTarget" => Conflict("The connected Penpot page does not match the reviewed destination. Open the linked page, connect the plugin there and try again."),
         "OutsideDesignSpace" => Conflict("Open a file in this Prism project's Penpot design space and connect the plugin there."),
         "PluginNotConnected" or "EditorRequired" => Conflict("Open the target page in Penpot and connect the Penpot MCP plugin there."),
         "MultipleSessions" => Conflict("More than one Penpot MCP session is connected. Leave only the target tab connected and retry."),
         "ConnectPenpotAccount" => Conflict("Connect the local Penpot account in Connectivity to resolve the editor link."),
         "TeamUnverified" => Conflict("Prism could not verify the Penpot team for the connected file. Check the account's access in Connectivity."),
-        "FrameMissing" => Conflict("The confirmed Penpot frame is no longer on this page. Restore it or implement from the specification alone."),
-        "UnsupportedLayout" or "UnverifiedResponse" => Conflict("Prism could not verify the frame layout. Use up to 28 text and rectangle layers with solid fills, or implement from the specification alone."),
+        "FrameMissing" => Conflict("The linked Penpot frame was not found on this page. Check its link or implement from the specification alone."),
+        "UnsupportedLayout" or "UnverifiedResponse" => Conflict("Prism could not verify the frame data through Penpot MCP. Check the editor or choose the specification alone."),
+        "SensitiveDesign" => Invalid("design", "The Penpot frame contains sensitive content. Remove it before including the design."),
         "Confirmed" or "FrameIncomplete" => Conflict("A frame for this operation already exists. Check the file before starting a new review."),
         _ => Results.Problem(statusCode: 503, title: $"Penpot MCP could not verify the selected session ({status}). Start the local MCP server and connect the plugin in the destination tab."),
     };
@@ -108,5 +109,26 @@ internal static partial class ProjectChatEndpoints
     internal sealed record PenpotCreated(Guid DesignOperationId, string Url, Guid FrameId);
     internal sealed record PenpotAttempt(Guid Actor, string TargetUrl, CanvasLayout Layout, Guid? FrameId = null, Guid? SavedFeatureId = null,
         bool Direct = false, Guid? RevisionFeatureId = null, DateTimeOffset? RevisionAt = null, CanvasLayout? ConfirmedLayout = null);
-    internal sealed record ReviewedPenpotContext(string Url, CanvasLayout Layout, DateTimeOffset ObservedAt, long? Revision = null);
+    internal sealed record ReviewedPenpotContext(string Url, CanvasLayout? Layout, DateTimeOffset ObservedAt, long? Revision = null,
+        PenpotCanvas.DesignData? Design = null, Guid? VisualOperation = null);
+
+    /// <summary>Uses the most recent exact Penpot choice, falling back to a prior iteration or brief.</summary>
+    private static (string Url, Guid Frame, Guid? Marker)? ImplementationPenpotFrame(WizardSnapshot? visual, WizardSnapshot? brief, Guid? operation)
+    {
+        var attempt = visual?.VisualAttempt;
+        (string Url, Guid Frame, Guid? Marker)? iteration = attempt is { Provider: SourceSelection.Penpot, Result.Url: var url }
+            && SourceSelection.TryPenpotBoard(url, out var frame) ? (url, frame, attempt.CanvasOperation) : null;
+        var reference = ReadLink(visual?.BriefDesign);
+        return attempt?.CanvasOperation == operation ? iteration ?? reference ?? ReadLink(brief?.BriefDesign)
+            : reference ?? iteration ?? ReadLink(brief?.BriefDesign);
+
+        static (string Url, Guid Frame, Guid? Marker)? ReadLink(BriefDesignReference? link)
+        {
+            if (link is not { Provider: SourceSelection.Penpot } || !TryBriefDesign(link.Provider, link.ScopeKey, out var source)) return null;
+            if (link.FrameId is Guid saved && SourceSelection.TryPenpotLink(source.SourceUrl, out _, out var page, out _) && page is not null
+                && !SourceSelection.TryPenpotBoard(source.SourceUrl, out _))
+                return ($"{source.SourceUrl}&board-id={saved:D}", saved, link.Direct ? null : link.OperationId);
+            return SourceSelection.TryPenpotBoard(source.SourceUrl, out var attached) ? (source.SourceUrl, attached, null) : null;
+        }
+    }
 }

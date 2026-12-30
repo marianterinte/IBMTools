@@ -110,7 +110,7 @@ export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacy
     {canManage && current && !review ? <FeatureDesignReference key={current.operation ?? 'unattached'} source={source} revision={current}
       saved={saved} loading={sources.isPending} unavailable={sources.isError} projectId={projectId} disabled={busy} /> : null}
     {canEdit ? <>
-      <p>Generate a visual draft from the saved feature description and acceptance criteria. Creating a new frame keeps earlier frames available in their editor.</p>
+      <p>Generate a visual draft from the saved feature and the available Prism records and committed code. Creating a new frame keeps earlier frames available in their editor.</p>
       {review ? <div className="button-row">
         <button type="button" className="button button-primary" onClick={() => setDialog(true)}>Review or recheck frame</button>
         <button type="button" className="button button-secondary" onClick={() => {
@@ -142,7 +142,7 @@ export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacy
           <input id="feature-figma-file" type="url" value={url} maxLength={2048} disabled={busy} onChange={event => { setFigmaUrl(event.target.value); check.reset() }} />
           <small>Paste a file or frame link. Prism checks the linked page, or the first page for a plain file link.</small></div> :
            <><small>Open the destination page in Penpot and connect its MCP plugin. Leave only that editor tab connected.</small>
-             {url || penpotSpaceUrl ? <p><a href={url || penpotSpaceUrl} target="_blank" rel="noreferrer">{url ? 'Open selected Penpot file' : 'Open project design space in Penpot'}</a></p> : null}</>}
+              <p><a href={url || penpotSpaceUrl || 'http://127.0.0.1:9001/'} target="_blank" rel="noreferrer">{url ? 'Open selected Penpot file' : 'Open Penpot'}</a></p></>}
         <div className="button-row"><button type="button" className="button button-secondary" disabled={busy || provider === 'Figma' && !url.trim()}
           onClick={() => { setChosen(provider); check.mutate({ provider, url }) }}>{check.isPending ? 'Checking…' : 'Check destination'}</button>
           <Link to={`/projects/${projectId}/connections?settings=1&provider=${provider === 'Figma' ? 'figma-mcp' : 'penpot'}`}>Connectivity</Link></div>
@@ -152,7 +152,7 @@ export function FeatureVisualDesign({ projectId, featureId, canManage, hasLegacy
         <div className="form-field"><label htmlFor="feature-visual-notes">Design notes (optional)</label>
           <textarea id="feature-visual-notes" rows={3} maxLength={1000} value={notes} disabled={busy}
             onChange={event => { setNotes(event.target.value); setDraft(undefined) }} />
-          <small>These notes and the saved feature details are sent to IBM when you generate a draft.</small></div>
+           <small>Generation sends these notes, the saved feature, and limited relevant registry and repository context to IBM.</small></div>
         <div className="button-row"><button type="button" className="button button-primary" disabled={busy || !current}
           onClick={() => { if (current) { setChosen(provider); generate.mutate({ revision: current, provider, notes }) } }}>{generate.isPending ? 'Generating…' : draft || current?.frame || hasLegacyDesign ? 'Regenerate design' : 'Generate design'}</button></div>
         {generate.error ? <p className="notice error" role="alert">{generate.error.message}</p> : null}

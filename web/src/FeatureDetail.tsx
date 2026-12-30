@@ -12,12 +12,15 @@ import { FeatureAccessError, useFeatureRecord } from './featureRegistryApi'
 import { kindLabel, type Feature } from './featureRegistry'
 import { ContextCard, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
 import { TeamReview } from './TeamReview'
+import { FeatureTrackerSync } from './FeatureTrackerSync'
+import { useTrackerSettings } from './projectTrackerApi'
 
 /** Opens a persisted feature and distinguishes missing import support from an empty source. */
 export function FeatureDetail({ projectId, featureId, page, prismOnly, githubBoard, canManage, penpotSpaceUrl }: {
   projectId: string; featureId: string; page: string; prismOnly: boolean; githubBoard: boolean; canManage: boolean; penpotSpaceUrl?: string
 }) {
   const feature = useFeatureRecord(projectId, featureId)
+  const tracker = useTrackerSettings(projectId)
   const featureData = feature.error instanceof FeatureAccessError ? undefined : feature.data
   const navigate = useNavigate()
   const [changing, setChanging] = useState<{ item: Feature; action: LifecycleAction }>()
@@ -73,7 +76,8 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, githubBoa
         {feature.isPending ? <p className="panel" role="status">Loading feature…</p> : null}
         {feature.isError ? <p className="notice error" role="alert">{feature.error.message}</p> : null}
         {delivery.error ? <p className="notice error" role="alert">{delivery.error.message} <button type="button" className="button button-secondary" onClick={() => void delivery.refetch()}>Retry loading delivery</button></p> : null}
-        {featureData ? <>
+         {featureData ? <>
+           <FeatureTrackerSync key={featureId} projectId={projectId} featureId={featureId} canManage={canManage} archived={!!featureData.archivedAt} />
           {!workOpen ? <p className="notice">{featureData.archivedAt ? 'This item is archived in Prism. Restore it to continue working.' : 'This item is marked done in Prism. Reopen it to continue working.'}</p> : null}
            <nav className="connectivity-tabs" aria-label="Feature views">
              <Link aria-current={!deliveryTab && !designTab && !teamTab ? 'page' : undefined} to={`${page}/${featureId}?tab=overview`} state={state}>Overview</Link>
@@ -92,7 +96,8 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, githubBoa
             {delivery.data?.hasDesign ? <FeatureDesign key={featureId} projectId={projectId} featureId={featureId} canManage={canWork} /> : null}
           </> : <>
              <FeatureOverview projectId={projectId} item={featureData} delivery={delivery.data}
-                canManage={canManage} canWork={canWork} canCreateIssue={prismOnly && delivery.isSuccess} githubBoard={githubBoard && delivery.isSuccess}
+                 canManage={canManage} canWork={canWork} canCreateIssue={prismOnly && delivery.isSuccess} githubBoard={githubBoard && delivery.isSuccess}
+                 autoSync={tracker.data?.active?.autoSync === true}
                 openPublicationReview={state?.reviewBriefPublication === true}
                awaitingReconciliation={Boolean(awaitingReconciliation)} />
           </>}

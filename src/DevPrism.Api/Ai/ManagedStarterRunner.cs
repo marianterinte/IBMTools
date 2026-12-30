@@ -9,6 +9,7 @@ using static RatingCodingPilot;
 internal sealed partial class DotNetReactBootstrap
 {
     internal static readonly string[] ManagedFeaturePaths = ["api/Program.cs", "web/src/main.jsx"];
+    internal static bool IsManagedFeaturePath(string path) => ManagedFeaturePaths.Contains(path) || ManagedReactSources.IsModule(path);
     private const string StarterApiChecks = """
         cd /work
         export HOME=/work DOTNET_CLI_HOME=/work DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_PROCESSOR_COUNT=2
@@ -79,13 +80,18 @@ internal sealed partial class DotNetReactBootstrap
         string commit, CancellationToken ct)
     {
         var template = ProjectStarter.Source(project);
-        var expected = template.Keys.Order(StringComparer.Ordinal);
+        if (!GitHubRepoReader.ValidCommit(commit)) return new("UnsupportedBase");
         var tree = await managedWorkspaces.Local(target, ["ls-tree", "-r", "--name-only", commit], ct, 8192);
-        if (tree.Exit != 0 || !tree.Output.Split('\n').Select(line => line.TrimEnd('\r')).Order(StringComparer.Ordinal).SequenceEqual(expected))
+        if (tree.Exit != 0 || tree.Output.Length >= 8192) return new("UnsupportedBase", commit);
+        var paths = tree.Output.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
+        var modules = paths.Where(path => !template.ContainsKey(path)).ToArray();
+        if (!template.Keys.All(paths.Contains) || modules.Length > ManagedReactSources.MaxModules
+            || modules.Any(path => !ManagedReactSources.IsModule(path))
+            || paths.Distinct(StringComparer.OrdinalIgnoreCase).Count() != paths.Length)
             return new("UnsupportedBase", commit);
-        var files = await managedWorkspaces.ReadFiles(target, commit, template.Keys.Where(path => path != "README.md"), ct);
-        if (files is null || files.Any(file => ManagedFeaturePaths.Contains(file.Key)
-            ? !FitsFeatureFile(file.Value) : file.Value.ReplaceLineEndings("\n") != template[file.Key]))
+        var files = await managedWorkspaces.ReadFiles(target, commit, paths.Where(path => path != "README.md"), ct);
+        if (files is null || !ManagedReactSources.Fits(files.Where(file => IsManagedFeaturePath(file.Key)))
+            || files.Any(file => !IsManagedFeaturePath(file.Key) && file.Value.ReplaceLineEndings("\n") != template[file.Key]))
             return new("UnsupportedBase", commit);
         return new("Ready", commit, files.Select(file => new GitHubRepoReader.Excerpt(file.Key, file.Value)).ToArray());
     }

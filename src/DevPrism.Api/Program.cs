@@ -25,6 +25,7 @@ builder.Services.AddDbContext<DevPrismDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DevPrism")));
 builder.Services.AddHostedService<SyncRunRecovery>();
 builder.Services.AddHostedService<FeatureWizardWorker>();
+builder.Services.AddHostedService<FeatureTrackerWorker>();
 builder.Services.AddHostedService<MonitoringDemo>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<McpSessionState>();

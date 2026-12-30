@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using DevPrism.Api.Features;
 using DevPrism.Api.Mcp;
+using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -221,6 +222,11 @@ internal static partial class ProjectChatEndpoints
                     else db.Features.Add(feature);
                 }
                 else db.Features.Add(feature);
+                if (db.Entry(feature).State == EntityState.Added)
+                {
+                    feature.CreatedBy = db.WorkspaceUserId;
+                    await FeatureTrackerSync.Queue(feature, db, clock, ct);
+                }
                 var receipt = new ChatPlanReceiptRecord
                 {
                     ProjectId = projectId, SessionId = sessionId, PlanId = plan.Id, PlanVersion = version,

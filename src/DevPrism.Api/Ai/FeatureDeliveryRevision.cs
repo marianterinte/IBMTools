@@ -75,6 +75,7 @@ internal static partial class ProjectChatEndpoints
             var snapshot = JsonSerializer.Serialize(target with
             {
                 Revision = new(Guid.NewGuid(), head, feedback, pull, replace?.SourceEvidenceId ?? historyId), ApprovedBy = db.WorkspaceUserId,
+                ReactModules = managed is not null,
             });
             var updated = await db.FeatureDeliveryPlans.Where(item => item.ProjectId == projectId && item.Id == row.Id
                 && item.State == row.State && item.UpdatedAt == row.UpdatedAt)

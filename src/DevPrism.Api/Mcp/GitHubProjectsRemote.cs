@@ -10,7 +10,7 @@ using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
 /// <summary>Reads a single selected project using only the official GitHub Projects read tools.</summary>
-internal static class GitHubProjectsRemote
+internal static partial class GitHubProjectsRemote
 {
     private static readonly Uri Endpoint = new("https://api.githubcopilot.com/mcp/x/projects/readonly");
     private const string GetTool = "projects_get";
@@ -179,14 +179,8 @@ internal static class GitHubProjectsRemote
     private static async Task<JsonElement> Call(McpClient client, string tool, JsonElement schema,
         Dictionary<string, object?> args, string resultKey, CancellationToken ct)
     {
+        VerifyArgs(schema, args);
         var method = (string)args["method"]!;
-        if (!McpJson.Property(schema, "properties", out var properties)
-            || args.Any(arg => !McpJson.Property(properties, arg.Key, out _))
-            || (McpJson.Property(properties, "method", out var methodSchema) && McpJson.Property(methodSchema, "enum", out var methods)
-                && (methods.ValueKind != JsonValueKind.Array || !methods.EnumerateArray().Any(value => value.ValueKind == JsonValueKind.String && value.GetString() == method)))
-            || (McpJson.Property(schema, "required", out var required) && (required.ValueKind != JsonValueKind.Array
-                || required.EnumerateArray().Any(key => key.ValueKind != JsonValueKind.String || !args.ContainsKey(key.GetString()!)))))
-            throw new NotSupportedException();
         var result = await client.CallToolAsync(tool, args, cancellationToken: ct);
         if (result.IsError == true) throw new ReadRejectedError(ClassifyRejection(result));
         if (result.StructuredContent is JsonElement { ValueKind: JsonValueKind.Object } structured)
@@ -195,6 +189,18 @@ internal static class GitHubProjectsRemote
         if (text is not [var block] || string.IsNullOrWhiteSpace(block.Text)) throw new JsonException();
         using var payload = JsonDocument.Parse(block.Text, new JsonDocumentOptions { MaxDepth = 32 });
         return Unwrap(payload.RootElement, method, resultKey).Clone();
+    }
+
+    private static void VerifyArgs(JsonElement schema, Dictionary<string, object?> args)
+    {
+        var method = (string)args["method"]!;
+        if (!McpJson.Property(schema, "properties", out var properties)
+            || args.Any(arg => !McpJson.Property(properties, arg.Key, out _))
+            || (McpJson.Property(properties, "method", out var methodSchema) && McpJson.Property(methodSchema, "enum", out var methods)
+                && (methods.ValueKind != JsonValueKind.Array || !methods.EnumerateArray().Any(value => value.ValueKind == JsonValueKind.String && value.GetString() == method)))
+            || (McpJson.Property(schema, "required", out var required) && (required.ValueKind != JsonValueKind.Array
+                || required.EnumerateArray().Any(key => key.ValueKind != JsonValueKind.String || !args.ContainsKey(key.GetString()!)))))
+            throw new NotSupportedException();
     }
 
     private static JsonElement Unwrap(JsonElement payload, string method, string key)

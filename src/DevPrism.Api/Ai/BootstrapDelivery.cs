@@ -60,7 +60,7 @@ internal sealed partial class DotNetReactBootstrap
         Func<string, CancellationToken, Task>? progress = null, string? expectedIssue = null, bool publishCodeOnly = false,
         Func<DeliveryResult, CancellationToken, Task>? checkpoint = null, bool reconcileOnly = false,
         bool issueAttempted = false, Func<bool, CancellationToken, Task>? recordIssueAttempt = null, ProjectRecord? managed = null,
-        ProjectChatEndpoints.WizardRevision? revision = null)
+        ProjectChatEndpoints.WizardRevision? revision = null, bool reactModules = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(55));
@@ -101,7 +101,6 @@ internal sealed partial class DotNetReactBootstrap
             commit = built.Output;
             if (commit != reviewedCommit) return new("StaleBuild", "The local commit changed. Refresh the run before publishing.");
             var parent = await Git(["show", "-s", "--format=%P", commit]);
-            var allowedPaths = managed is null ? FeaturePaths : ManagedFeaturePaths;
             if (parent.Exit != 0 || parent.Output != (revision?.Head ?? approved.Commit))
                 return new("StaleBuild", "The local commit no longer matches the approved base and file list.");
             var template = feature is null ? ReadTemplate() : [];
@@ -112,10 +111,13 @@ internal sealed partial class DotNetReactBootstrap
                 if (changed.Exit != 0 || !paths.Order(StringComparer.Ordinal).SequenceEqual(template.Keys.Select(path => "A\t" + path).Order(StringComparer.Ordinal)))
                     return new("StaleBuild", "The local commit no longer matches the approved base and file list.");
             }
-            else if (!await HasAllowedFeatureChanges(approved.Commit, commit, allowedPaths, (args, limit) => Git(args, limit: limit))
+            else if (!await HasAllowedFeatureChanges(approved.Commit, commit, managed is not null, reactModules, (args, limit) => Git(args, limit: limit))
                 || revision is not null && ((await Git(["merge-base", "--is-ancestor", approved.Commit, revision.Head])).Exit != 0
-                    || !await HasAllowedFeatureChanges(revision.Head, commit, allowedPaths, (args, limit) => Git(args, limit: limit))))
+                    || !await HasAllowedFeatureChanges(revision.Head, commit, managed is not null, reactModules, (args, limit) => Git(args, limit: limit))))
                 return new("StaleBuild", "The tested source changes no longer match the reviewed base and file list.");
+            if (feature is not null && managed is not null && access is not null
+                && (await ReadManagedCommit(managed, access.Target, commit, token)).Status != "Ready")
+                return new("StaleBuild", "The tested commit no longer matches the managed starter profile.");
             foreach (var (path, content) in feature is null ? template : [])
             {
                 var expected = await Git(["hash-object", "--stdin"], content);
@@ -210,14 +212,22 @@ internal sealed partial class DotNetReactBootstrap
         }
     }
 
-    /// <summary>Verifies that bounded feature changes are modifications to approved source paths only.</summary>
-    private static async Task<bool> HasAllowedFeatureChanges(string basis, string head, string[] allowedPaths,
+    /// <summary>Verifies changes to approved source paths, including additions under the reviewed React module scope.</summary>
+    private static async Task<bool> HasAllowedFeatureChanges(string basis, string head, bool managed, bool reactModules,
         Func<string[], int, Task<CommandResult>> git)
     {
-        var changed = await git(["diff-tree", "--no-commit-id", "--name-status", "-r", basis, head], 4096);
-        if (changed.Exit != 0) return false;
+        var changed = await git(["diff-tree", "--no-commit-id", "--no-renames", "--name-status", "-r", basis, head], 4096);
+        if (changed.Exit != 0 || changed.Output.Length >= 4096) return false;
         var files = changed.Output.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
-        return files.Length <= allowedPaths.Length && files.All(file => file.StartsWith("M\t", StringComparison.Ordinal) && allowedPaths.Contains(file[2..]));
+        var fixedPaths = managed ? ManagedFeaturePaths : FeaturePaths;
+        var allowModules = managed && reactModules;
+        return files.Length <= fixedPaths.Length + (allowModules ? ManagedReactSources.MaxModules : 0)
+            && files.All(file => file.Split('\t') switch
+            {
+                ["M", var path] => IsEditableFeaturePath(path, managed, reactModules),
+                ["A", var path] => allowModules && ManagedReactSources.IsModule(path),
+                _ => false,
+            });
     }
 
     /// <summary>Updates an already linked PR by advancing its exact branch; a retry verifies the same PR without creating another.</summary>

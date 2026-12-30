@@ -71,7 +71,8 @@ internal static partial class ProjectChatEndpoints
             if (managed is not null && await runner.OpenManagedDelivery(managed, ct) is null) return MainReadProblem("RepositoryAuthorization");
             var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
             if (!await WizardTargetCurrent(projectId, target, db, ct)) return Conflict("The delivery target or approved context changed.");
-            var expectedIssue = view.Publication?.IssueUrl;
+            var sync = await db.FeatureTrackerSync.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
+            var expectedIssue = view.Publication?.IssueUrl ?? sync?.IssueUrl;
             if (!input.SyncBoard && expectedIssue is null)
             {
                 var linkedIssues = await LinkedGitHubIssues(projectId, featureId, db, ct);
@@ -84,6 +85,7 @@ internal static partial class ProjectChatEndpoints
             var boardGrant = input.SyncBoard && board is not null ? await ProjectEndpoints.BoardGrant(projectId, board, db, github, ct) : null;
             if (input.SyncBoard)
             {
+                if (tracker?.AutoSync == true) return Conflict("The active board follows the Prism feature status. Use Tracker sync to refresh it.");
                 if (board is null) return Conflict("Select an active GitHub Projects board before syncing the issue.");
                 if ((target.Board.Length == 0 || input.BoardUrl is not null) && input.BoardUrl != board.Url)
                     return Conflict("Review the current board destination before syncing the issue.");
@@ -100,6 +102,11 @@ internal static partial class ProjectChatEndpoints
                 if (tracker != await ProjectTrackerEndpoints.LoadActive(projectId, db, ct))
                     return Conflict("The board changed during verification. Review the destination again.");
             }
+            else if (expectedIssue is null && sync?.LeaseUntil > clock.GetUtcNow())
+                return Conflict("Wait for Tracker sync to confirm the issue before publishing code.");
+            if (expectedIssue is not null && !expectedIssue.StartsWith($"https://github.com/{target.Repo}/issues/", StringComparison.OrdinalIgnoreCase)
+                || expectedIssue is null && sync is { IssueAttempted: true } && !string.Equals(sync.Repository, target.Repo, StringComparison.OrdinalIgnoreCase))
+                return Conflict("The saved issue or attempt belongs to another repository. Review the delivery settings.");
             if (await runner.ReadFeatureDiff(projectId, target.Repo, target.Base, head, ct, managed) != diff) return Conflict("The original tested diff could not be verified.");
             if (input.SyncBoard && target.Board.Length == 0 && board is not null && tracker is not null)
                 row.Snapshot = JsonSerializer.Serialize(target with { Board = board.Url, TrackerVersion = tracker.Version });
@@ -113,7 +120,7 @@ internal static partial class ProjectChatEndpoints
             DotNetReactBootstrap.DeliveryResult result;
             var lastConfirmed = view.Publication ?? (expectedIssue is null ? null : new DotNetReactBootstrap.DeliveryResult(
                 "IssueLinked", "The delivery uses the linked GitHub issue.", IssueUrl: expectedIssue));
-            var issueAttempted = row.Publication is not null && JsonSerializer.Deserialize<WizardPublication>(row.Publication)?.IssueAttempted == true;
+            var issueAttempted = sync?.IssueAttempted == true || row.Publication is not null && JsonSerializer.Deserialize<WizardPublication>(row.Publication)?.IssueAttempted == true;
 
             // Preserve the attempted write even if its HTTP response or the local clone is lost.
             async Task RecordIssueAttempt(bool attempted, CancellationToken cancel)
@@ -150,7 +157,7 @@ internal static partial class ProjectChatEndpoints
                     null, token, view.Proposal, featureId, approvedBranch: WizardBranch(row.Id, target), setFeatureTodo: false,
                      progress: (stage, cancel) => SaveWizardStage(db, row, stage, clock, cancel), expectedIssue: expectedIssue,
                     publishCodeOnly: true, checkpoint: SaveReceipt, issueAttempted: issueAttempted, recordIssueAttempt: RecordIssueAttempt, managed: managed,
-                    revision: target.Revision);
+                     revision: target.Revision, reactModules: target.ReactModules);
             var confirmedCurrent = result.PullRequest is { } confirmed && confirmed.Head == head && result.IssueUrl is not null;
             result = result with { BranchUrl = result.BranchUrl ?? view.Publication?.BranchUrl, IssueUrl = result.IssueUrl ?? view.Publication?.IssueUrl,
                 PullRequest = result.PullRequest ?? view.Publication?.PullRequest, BoardUrl = result.BoardUrl ?? view.Publication?.BoardUrl };

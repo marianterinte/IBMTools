@@ -36,6 +36,11 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
     /// <summary>Reads context from the latest main without using a cached browser commit.</summary>
     internal Task<Observation> ReadMain(string repository, string topic, CancellationToken ct) => Observe(repository, null, topic, null, ct, MainRef);
 
+    /// <summary>Reads a small, balanced feature-design sample from the configured branch, including schema as code.</summary>
+    internal Task<Observation> ReadDesignContext(string repository, string? branch, string topic, string? token, CancellationToken ct) =>
+        Observe(repository, null, topic, null, ct, branch is not null && ValidBranch(branch) ? $"refs/heads/{branch}" : "HEAD",
+            token: token, designContext: true);
+
     /// <summary>Reads the exact main snapshot approved for implementation, and refuses a moved base.</summary>
     internal Task<Observation> ReadPinnedMainFiles(string repository, string expectedCommit, string[] paths, CancellationToken ct) =>
         Observe(repository, expectedCommit, null, paths, ct, MainRef);
@@ -140,7 +145,8 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
 
     /// <summary>Verifies the advertised ref, fetches bounded blobs, and rejects a branch change during the read.</summary>
     private async Task<Observation> Observe(string repository, string? expected, string? topic, string[]? paths, CancellationToken ct,
-        string reference = "HEAD", bool investigate = false, bool browse = false, string? newFolder = null, string? token = null)
+        string reference = "HEAD", bool investigate = false, bool browse = false, string? newFolder = null, string? token = null,
+        bool designContext = false)
     {
         if (GitHubRepoRef.Parse(repository) is not { } target) return new("RepositoryRequired");
         var git = GitPath();
@@ -205,6 +211,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
                 files = files.Take(maxBrowseFiles).Where(CanPreview).ToArray();
             }
             if (investigate) return await InspectSnapshot(git, directory, commit, topic!, files, cancel);
+            if (designContext) return await InspectDesignSnapshot(git, directory, commit, topic!, files, cancel);
             Entry[] selected;
             if (paths is not null)
             {
@@ -278,7 +285,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
     }
 
     /// <summary>Keeps source line numbers and samples relevant code even when it is below the file header.</summary>
-    private static string SampleCode(string source, string[] terms)
+    internal static string SampleCode(string source, string[] terms)
     {
         const int limit = 3000;
         var lines = source.ReplaceLineEndings("\n").Split('\n');

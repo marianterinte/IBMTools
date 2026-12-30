@@ -3,6 +3,7 @@ namespace DevPrism.Api.Features;
 
 using System.Text.RegularExpressions;
 using DevPrism.Api.Local;
+using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -28,6 +29,8 @@ internal static partial class FeatureEndpoints
             .ProducesProblem(403).ProducesProblem(409).ProducesProblem(503);
         features.MapPost("/{featureId:guid}/lifecycle", ChangeLifecycle).Produces<FeatureSummary>()
             .ProducesValidationProblem().Produces(404).Produces(403).ProducesProblem(409).ProducesProblem(503);
+        features.MapGet("/{featureId:guid}/tracker-sync", FeatureTrackerSync.Read).Produces<FeatureTrackerSync.Receipt>().Produces(404).ProducesProblem(503);
+        features.MapPost("/{featureId:guid}/tracker-sync", FeatureTrackerSync.Request).Produces(202).Produces(404).Produces(409).ProducesProblem(503);
     }
 
     private const int PageSize = 50;
@@ -90,7 +93,7 @@ internal static partial class FeatureEndpoints
         catch (Exception error) when (error is NpgsqlException or TimeoutException) { return Unavailable(); }
     }
 
-    /// <summary>Creates a project-scoped local feature; this never talks to source providers.</summary>
+    /// <summary>Creates a feature and queues tracker sync in the same database commit when approved.</summary>
     private static async Task<IResult> Create(Guid projectId, FeatureRequest request,
         DevPrismDbContext db, IConfiguration configuration, TimeProvider time, CancellationToken ct)
     {
@@ -102,6 +105,7 @@ internal static partial class FeatureEndpoints
             if (feature is null) throw new InvalidOperationException();
             feature.CreatedBy = db.WorkspaceUserId;
             db.Features.Add(feature);
+            await FeatureTrackerSync.Queue(feature, db, time, ct);
             await db.SaveChangesAsync(ct);
             return Results.CreatedAtRoute("GetFeature", new { projectId, featureId = feature.Id }, ToSummary(feature));
         }

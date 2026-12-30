@@ -1,7 +1,8 @@
-// Spec: Documentation V2.0/01-workspace.md. Local lifecycle without changing delivery receipts or providers.
+// Spec: docs/workspace.md. Local lifecycle and approved tracker updates without changing delivery receipts.
 namespace DevPrism.Api.Features;
 
 using DevPrism.Api.Ai;
+using DevPrism.Api.Projects;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -43,6 +44,7 @@ internal static partial class FeatureEndpoints
             }
             // Archiving and restoring must not invalidate the version of the specification used in a tested plan.
             item.LifecycleRevision = (item.LifecycleRevision ?? 0) + 1;
+            if (input.Action is "done" or "reopen" or "restore") await FeatureTrackerSync.Queue(item, db, clock, ct);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
             return Results.Ok(ToSummary(item));

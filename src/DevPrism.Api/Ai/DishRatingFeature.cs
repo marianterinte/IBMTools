@@ -24,6 +24,8 @@ internal sealed partial class DotNetReactBootstrap
     }
     internal readonly record struct FeatureRun(Result Result, string? Diff = null);
     private static readonly string[] FeaturePaths = ["api/Program.cs", "web/src/main.jsx", "web/src/dishes.js"];
+    private static bool IsEditableFeaturePath(string path, bool managed, bool reactModules) => managed
+        ? (reactModules ? IsManagedFeaturePath(path) : ManagedFeaturePaths.Contains(path)) : FeaturePaths.Contains(path);
     // The same bounds apply before editing, before testing, and when rereading the candidate.
     internal const int FeatureFileLimit = 24_000;
 
@@ -143,13 +145,15 @@ internal sealed partial class DotNetReactBootstrap
     internal async Task<FeatureRun> ImplementFeature(Guid projectId, Guid version, ProjectChatEndpoints.RepoCodeSelection approved,
         OpenCodeModelProbe.PlanningProposal proposal, IbmProfiles.Profile profile, string model, OpenCodeModelProbe probe, CancellationToken ct,
         string? approvedBranch = null, Func<string, CancellationToken, Task>? progress = null, Result? failedCheck = null, string? checkProfile = null,
-        OpenCodeModelProbe.CanvasLayout? designContext = null, string[]? codeRules = null, string[]? decisions = null,
+        ProjectChatEndpoints.ReviewedPenpotContext? designContext = null, string[]? codeRules = null, string[]? decisions = null,
         CandidateEdit? candidate = null, Func<CandidateEdit, CancellationToken, Task>? saveCandidate = null, Guid? usageFeatureId = null,
-        ProjectRecord? managedProject = null, ProjectChatEndpoints.WizardRevision? revision = null)
+        ProjectRecord? managedProject = null, ProjectChatEndpoints.WizardRevision? revision = null, bool reactModules = false)
     {
         var managed = managedProject is not null;
-        var paths = managed ? ManagedFeaturePaths : FeaturePaths;
+        reactModules &= managed;
+        bool Editable(string path) => IsEditableFeaturePath(path, managed, reactModules);
         string git, directory;
+        ManagedDeliveryWorkspace.Target? managedTarget = null;
         GitHubRepoReader.Observation baseline;
         if (managedProject is not null)
         {
@@ -158,10 +162,11 @@ internal sealed partial class DotNetReactBootstrap
                 return new(new("Unavailable", "Authorize this project's repository in Prism and retry implementation on its runner workstation."));
             git = access.Target.Git;
             directory = access.Target.Directory;
+            managedTarget = access.Target;
             var main = await managedWorkspaces.FetchMain(access, null, ct);
             if (main is null) return new(new("BaseUnavailable", "The reviewed main branch could not be fetched."));
             if (main != approved.Commit) return new(new("MainMoved", MainMoved));
-            baseline = await ReadManagedCommit(managedProject, access.Target, main, ct);
+            baseline = await ReadManagedCommit(managedProject, access.Target, revision?.Head ?? main, ct);
             if (baseline.Status != "Ready") return new(new("UnsupportedBase", "Main no longer matches the supported starter build profile."));
         }
         else
@@ -190,11 +195,11 @@ internal sealed partial class DotNetReactBootstrap
         var editParent = revision?.Head ?? approved.Commit;
         if (revision is not null)
         {
-            // Reuse immutable files from main and source files from the exact previous tested commit, never the worktree or the current remote head.
             if (!GitHubRepoReader.ValidCommit(editParent) || (await Git(["merge-base", "--is-ancestor", approved.Commit, editParent])).Exit != 0
-                || !await HasAllowedFeatureChanges(approved.Commit, editParent, paths, (args, limit) => Git(args, limit)))
+                || !await HasAllowedFeatureChanges(approved.Commit, editParent, managed, reactModules, (args, limit) => Git(args, limit)))
                 return new(new("StaleBuild", "The previous tested commit is not available on the reviewed base."));
-            foreach (var path in paths)
+            // Managed commits already contain a verified snapshot of the prior tested implementation.
+            foreach (var path in managed ? [] : FeaturePaths)
             {
                 var blob = await Git(["cat-file", "blob", editParent + ":" + path], GitHubRepoReader.MaxFileBytes + 1, preserve: true);
                 if (blob.Exit != 0 || !FitsFeatureFile(blob.Output))
@@ -202,7 +207,7 @@ internal sealed partial class DotNetReactBootstrap
                 files[path] = blob.Output;
             }
         }
-        if (candidate?.Matches(editParent, managed) != true) candidate = null;
+        if (candidate?.Matches(editParent, managed, reactModules) != true) candidate = null;
         Dictionary<string, string>? edit = null;
         var branchName = approvedBranch ?? FeatureBranch(version, proposal.Title);
         if (!ValidPublishBranch(branchName)) return new(new("BranchFailed", "The saved feature branch name is invalid."));
@@ -212,10 +217,18 @@ internal sealed partial class DotNetReactBootstrap
             // A partial delivery resumes the existing code instead of asking the model for a different commit.
             var parent = await Git(["show", "-s", "--format=%P", existing.Output]);
             if (parent.Exit != 0 || parent.Output != editParent
-                || revision is not null && !await HasAllowedFeatureChanges(editParent, existing.Output, paths, (args, limit) => Git(args, limit)))
+                || !await HasAllowedFeatureChanges(editParent, existing.Output, managed, reactModules, (args, limit) => Git(args, limit)))
                 return new(new("StaleBuild", "The saved feature branch no longer matches the approved base."));
             edit = new(StringComparer.Ordinal);
-            foreach (var path in paths)
+            if (managedProject is not null)
+            {
+                var saved = await ReadManagedCommit(managedProject, managedTarget!, existing.Output, ct);
+                if (saved is not { Status: "Ready", Excerpts: { } excerpts })
+                    return new(new("StaleBuild", "The saved feature files could not be verified within the runner's file limit."));
+                foreach (var file in excerpts.Where(file => Editable(file.Path)))
+                    if (files.GetValueOrDefault(file.Path) != file.Text) edit[file.Path] = file.Text;
+            }
+            foreach (var path in managed ? [] : FeaturePaths)
             {
                 var blob = await Git(["cat-file", "blob", existing.Output + ":" + path], GitHubRepoReader.MaxFileBytes + 1, preserve: true);
                 var content = blob.Output;
@@ -233,31 +246,35 @@ internal sealed partial class DotNetReactBootstrap
             if (progress is not null) await progress(failedCheck is null ? "WritingCode" : "FixingChecks", ct);
             var failure = failedCheck is null ? null : new OpenCodeModelProbe.FeatureCheckFailure(failedCheck.FailedStage,
                 failedCheck.Message, failedCheck.Output, files.GetValueOrDefault("web/src/dishes.test.js") ?? "");
-            var editBase = paths.ToDictionary(path => path, path => candidate?.Files.GetValueOrDefault(path) ?? files[path]);
+            var editBase = files.Where(file => Editable(file.Key)).ToDictionary(StringComparer.Ordinal);
+            if (candidate is not null)
+                foreach (var (path, content) in candidate.Files) editBase[path] = content;
             var response = await probe.RequestFeatureEdits(profile, model, proposal,
                 editBase.Select(file => new GitHubRepoReader.Excerpt(file.Key, file.Value.ReplaceLineEndings("\n"))).ToArray(),
                 ct, failure, designContext, codeRules, decisions,
                 onRecovery: progress is null ? null : token => progress("RecoveringEdit", token),
                 attribution: new(projectId, failedCheck is not null ? "Fix checks" : revision is not null ? "Adjust implementation" : "Implementation",
-                    usageFeatureId, revision?.Id ?? version), managed: managed, revisionFeedback: revision?.Feedback);
+                     usageFeatureId, revision?.Id ?? version), managed: managed, revisionFeedback: revision?.Feedback, reactModules: reactModules);
             if (response.Files is null)
                 return failedCheck is null
                     ? new(new("NoImplementation", "Prism could not apply a code edit from the model. No files were published.",
                         Diagnostic: response.Diagnostic))
                     : new(failedCheck with { Message = "Prism could not apply the model's fix. The failing check shown is from the previous attempt.",
                         Diagnostic = response.Diagnostic });
-            if (response.Files.All(file => editBase[file.Key] == file.Value) && failedCheck is not null)
+            if (failedCheck is not null && response.Files.All(file => editBase.GetValueOrDefault(file.Key) == file.Value))
                 return new(failedCheck with { Message = "IBM did not change the saved candidate. The previous check still needs attention." });
             foreach (var (path, text) in response.Files) editBase[path] = text;
-            edit = editBase.Where(file => files[file.Key] != file.Value).ToDictionary();
+            edit = editBase.Where(file => files.GetValueOrDefault(file.Key) != file.Value).ToDictionary(StringComparer.Ordinal);
             if (edit.Count > 0 && saveCandidate is not null) await saveCandidate(new(editParent, edit), ct);
         }
-        if (edit.Count == 0 || edit.All(file => files[file.Key] == file.Value))
+        if (edit.Count == 0 || edit.All(file => files.GetValueOrDefault(file.Key) == file.Value))
             return failedCheck is null ? new(new("NoImplementation", "The model did not change any source files."))
                 : new(failedCheck with { Message = "IBM did not make a change. The failing check below is from the previous attempt." });
         foreach (var (path, text) in edit) files[path] = text;
         if (managed)
         {
+            if (!ManagedReactSources.Fits(files.Where(file => IsManagedFeaturePath(file.Key))))
+                return new(new("UnsupportedBase", "The edited React source exceeds the managed runner's file or source size limit."));
             var check = await VerifyManagedSource(files, ct, progress);
             if (check.Status != "Passed") return new(check);
             if (progress is not null) await progress("SavingCommit", ct);
@@ -290,7 +307,9 @@ internal sealed partial class DotNetReactBootstrap
 
     internal sealed record CandidateEdit(string Base, Dictionary<string, string> Files)
     {
-        internal bool Matches(string basis, bool managed = false) => Base == basis && Files is { Count: > 0 and <= 3 }
-            && Files.All(file => (managed ? ManagedFeaturePaths : FeaturePaths).Contains(file.Key) && file.Value is { Length: > 0 } && FitsFeatureFile(file.Value));
+        internal bool Matches(string basis, bool managed = false, bool reactModules = false) => Base == basis && Files is { Count: > 0 }
+            && Files.All(file => IsEditableFeaturePath(file.Key, managed, reactModules) && file.Value is { Length: > 0 }
+                && !file.Value.Any(ch => char.IsControl(ch) && ch is not ('\t' or '\r' or '\n')))
+            && ManagedReactSources.Fits(Files);
     }
 }

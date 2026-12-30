@@ -16,6 +16,7 @@ $source = Join-Path $scope 'source'
 $data = Join-Path $scope 'db'
 $pkg = Join-Path $scope 'package'
 $clone = Join-Path $scope 'catalog'
+$designClone = Join-Path $scope 'auto-parts'
 $fixtureProject = [guid]::NewGuid().ToString()
 $seed = [guid]::NewGuid().ToString()
 $manager = [guid]::NewGuid().ToString('N')
@@ -57,7 +58,7 @@ try {
     Replace-Text (Join-Path $api 'Program.cs') 'new TeamGitHub(services.GetRequiredService<IConfiguration>(), services.GetRequiredService<TimeProvider>())' 'new TeamGitHub(services.GetRequiredService<IConfiguration>(), services.GetRequiredService<TimeProvider>(), new HttpClient(new RepositoryEvidenceFixture()))'
     # Only the disposable adapter reads the local Git repo; the shipped reader still permits only HTTPS.
     $reader = Join-Path $api 'Mcp/GitHubRepoReader.cs'
-    Replace-Text $reader 'var remote = $"https://github.com/{target}.git";' 'var remote = target == "fixture/catalog" ? Environment.GetEnvironmentVariable("PRISM_CHAIN_REMOTE")! : throw new InvalidOperationException("Unexpected fixture repository.");'
+    Replace-Text $reader 'var remote = $"https://github.com/{target}.git";' 'var remote = target switch { "fixture/catalog" => Environment.GetEnvironmentVariable("PRISM_CHAIN_REMOTE")!, "fixture/auto-parts" => Environment.GetEnvironmentVariable("PRISM_DESIGN_REMOTE")!, _ => throw new InvalidOperationException("Unexpected fixture repository.") };'
     Replace-Text $reader '"-c", "http.followRedirects=false",' '"-c", "http.followRedirects=false", "-c", "protocol.file.allow=always",'
 
     $scaffold = Join-Path $root 'src/DevPrism.Api/Scaffold/DotNetReact'
@@ -74,6 +75,21 @@ try {
     git -C $clone remote add origin https://github.com/fixture/catalog.git
     Checked
     git -C $clone remote set-url --push origin DISABLED
+    Checked
+
+    New-Item -ItemType Directory -Path "$designClone/web", "$designClone/api", "$designClone/db/migrations" | Out-Null
+    Set-Content "$designClone/web/Home.jsx" 'export const Home = () => <main><h1>Piese auto</h1></main>;'
+    Set-Content "$designClone/web/theme.css" ':root { --auto-accent: #ee4400; }'
+    Set-Content "$designClone/api/Program.cs" 'app.MapGet("/api/parts", () => parts);'
+    Set-Content "$designClone/db/schema.sql" 'CREATE TABLE parts (part_number text NOT NULL);'
+    Set-Content "$designClone/db/migrations/parts.sql" "INSERT INTO parts VALUES ('synthetic-seed-row');"
+    git -C $designClone init -b main --quiet
+    Checked
+    git -C $designClone config uploadpack.allowFilter true
+    Checked
+    git -C $designClone add --all
+    Checked
+    git -C $designClone -c user.name=Fixture -c user.email=fixture@localhost -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm 'Auto parts design fixture'
     Checked
 
     $pwfile = Join-Path $scope 'db-password'
@@ -106,6 +122,7 @@ try {
     $env:AppPreview__StartOnStartup = 'false'
     $env:PRISM_CHAIN_STORAGE = $scope
     $env:PRISM_CHAIN_REMOTE = ([uri]($clone + [IO.Path]::DirectorySeparatorChar)).AbsoluteUri
+    $env:PRISM_DESIGN_REMOTE = ([uri]($designClone + [IO.Path]::DirectorySeparatorChar)).AbsoluteUri
     $env:PRISM_CHAIN_DISPOSABLE = '1'
     $env:PRISM_CHAIN_MANAGER = $manager
     $env:PRISM_CHAIN_PROJECT = $fixtureProject
@@ -135,7 +152,7 @@ try {
     $env:PRISM_E2E_PROJECT_ID = $seed
     $env:PRISM_E2E_MANAGER_PASSWORD = $manager
     $env:PRISM_E2E_DEVELOPER_PASSWORD = $developer
-    $tests = @('tools/e2e/core-features.test.mjs', 'tools/e2e/team-auth.test.mjs', 'tools/e2e/team-v3.test.mjs', 'tools/e2e/desktop-responsiveness.test.mjs')
+    $tests = @('tools/e2e/core-features.test.mjs', 'tools/e2e/team-auth.test.mjs', 'tools/e2e/team-v3.test.mjs', 'tools/e2e/desktop-responsiveness.test.mjs', 'tools/e2e/feature-design-context.test.mjs')
     if (!$RegressionOnly) { $tests += 'tools/e2e/cumulative-delivery.test.mjs' }
     node --test --test-concurrency=1 @tests
     Checked

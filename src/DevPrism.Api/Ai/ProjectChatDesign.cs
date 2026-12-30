@@ -52,7 +52,8 @@ internal static partial class ProjectChatEndpoints
     /// <summary>Refreshes the base of an existing brief or interrupted feature without copying its issue.</summary>
     private static Task<IResult> DraftFromBrief(Guid projectId, Guid featureId, HttpContext context,
         DevPrismDbContext db, IConfiguration configuration,
-        GitHubRepoReader reader, IbmProfiles profiles, GitHubAuthorization github, DotNetReactBootstrap runner, TimeProvider clock, CancellationToken ct) =>
+        GitHubRepoReader reader, IbmProfiles profiles, GitHubAuthorization github, DotNetReactBootstrap runner, PenpotLocalSession penpot,
+        TimeProvider clock, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
             BriefImplementationInput? input = null;
@@ -101,29 +102,37 @@ internal static partial class ProjectChatEndpoints
             ReviewedPenpotContext? designContext = null;
             if (input?.UsePenpot == true)
             {
-                if (target.BriefDesign is not { Provider: SourceSelection.Penpot, FrameId: { } frame, OperationId: { } operation, Direct: false } link
-                    || !TryBriefDesign(link.Provider, link.ScopeKey, out var source)
-                    || !PenpotCanvas.TryTarget(source.SourceUrl, out var destination) || destination is null)
-                    return Conflict("This feature has no frame created and confirmed through Penpot MCP. Use the specification alone.");
-                var observation = await PenpotCanvas.Observe(destination, operation, frame, null, ct);
-                if (observation is not { Status: "Confirmed", Layout: { } layout }) return PenpotDesignProblem(observation.Status);
-                if (!OpenCodeModelProbe.ValidCanvas(layout, credential.ApiKey)) return Invalid("design", "The frame contains unsupported or sensitive content.");
-                designContext = new(destination.FrameUrl(frame), layout, clock.GetUtcNow(), observation.Revision);
+                var visual = await ReadVisualSnapshot(feature, db, ct);
+                if (ImplementationPenpotFrame(visual, target, feature.DesignOperationId) is not { } selected
+                    || !SourceSelection.TryPenpotLink(selected.Url, out var file, out var page, out var team) || page is null)
+                    return Conflict("Attach a link to an exact Penpot board before preparing the design-based plan.");
+                if (input.PenpotUrl is not null && selected.Url != input.PenpotUrl)
+                    return Conflict("The attached Penpot frame changed. Reload the feature and review the current design.");
+                var active = await DiscoverProjectPenpot(projectId, db, penpot, ct);
+                if (active.Status != "Ready") return PenpotDesignProblem(active.Status);
+                if (!PenpotCanvas.TryTarget(active.Url, out var destination) || destination is null || destination.File != file
+                    || destination.Page != page || team is not null && team != destination.Team) return PenpotDesignProblem("DifferentTarget");
+                var observation = await PenpotCanvas.ReadDesign(destination, selected.Frame, selected.Marker, credential.ApiKey, ct);
+                if (observation is not { Status: "Confirmed", Design: { } design }) return PenpotDesignProblem(observation.Status);
+                if (!await db.Features.AnyAsync(item => item.ProjectId == projectId && item.Id == featureId && item.Version == feature.Version
+                    && item.DesignOperationId == feature.DesignOperationId && item.DoneAt == null && item.ArchivedAt == null, ct)) return VisualChanged();
+                designContext = new(destination.FrameUrl(selected.Frame), null, clock.GetUtcNow(), observation.Revision, design, feature.DesignOperationId);
             }
             var id = Guid.NewGuid();
             var next = target with { Repo = repo, Board = boardUrl, TrackerVersion = boardUrl.Length > 0 ? tracker!.Version : Guid.Empty, ProjectVersion = project.Version,
                 Base = basis, Model = credential.ModelId, Proposal = proposal, CanWriteBoard = github.Token?.CanWriteProjects == true,
                 TrackDuringExecution = false, BriefFeatureId = featureId, Branch = DotNetReactBootstrap.WizardFeatureBranch(id, proposal.Title),
-                PreviousRevision = row?.UpdatedAt, Files = null, PenpotContext = designContext, CheckProfile = checkProfile, Sources = currentSources,
+                PreviousRevision = row?.UpdatedAt, Files = managed is null ? null : main.Excerpts?.Where(file => DotNetReactBootstrap.IsManagedFeaturePath(file.Path))
+                    .Select(file => file.Path).ToArray(), PenpotContext = designContext, CheckProfile = checkProfile, Sources = currentSources,
                 CodeRulesRevision = project.CodeRulesRevision, CodeRules = ProjectCode.Guidance(project), ManagedWorkspace = managed?.Workspace,
-                Revision = null };
+                Revision = null, ReactModules = managed is not null };
             var draft = new FeatureDeliveryPlanRecord { ProjectId = projectId, Id = id, Snapshot = JsonSerializer.Serialize(next), State = "Draft", UpdatedAt = clock.GetUtcNow() };
             db.FeatureDeliveryPlans.Add(draft);
             await db.SaveChangesAsync(ct);
             return Results.Ok(SavedWizardDraft(draft, next));
         });
 
-    internal sealed record BriefImplementationInput(bool UsePenpot, string? CheckProfile = null);
+    internal sealed record BriefImplementationInput(bool UsePenpot, string? CheckProfile = null, string? PenpotUrl = null);
 
     /// <summary>Persists a reviewed brief and reconciles one issue; it cannot queue a coding job.</summary>
     private static Task<IResult> PublishFeatureDesign(Guid projectId, Guid sessionId, Guid version, ExecutePlanInput input,
@@ -159,10 +168,13 @@ internal static partial class ProjectChatEndpoints
                 if (FeatureEndpoints.Validate(projectId, new(key, proposal.Title, proposal.Description, proposal.Kind), clock, out var feature) is { } invalid)
                     return invalid;
                 db.Features.Add(feature!);
+                feature!.CreatedBy = db.WorkspaceUserId;
+                await FeatureTrackerSync.Queue(feature, db, clock, ct);
+                var autoSync = db.FeatureTrackerSync.Local.Any(item => item.FeatureId == feature.Id);
                 var snapshot = new WizardSnapshot(turn.Text, design.Repository ?? "", "", design.TrackerVersion ?? Guid.Empty, design.Board ?? "",
                     plan.ProjectVersion!.Value, "", plan.Sources, false, proposal);
                 existing = new() { ProjectId = projectId, Id = version, FeatureId = feature!.Id, Snapshot = JsonSerializer.Serialize(snapshot),
-                    ApprovedPlan = JsonSerializer.Serialize(proposal), State = design.Provider == "Prism" ? "BriefSaved" : "BriefPending", UpdatedAt = clock.GetUtcNow() };
+                    ApprovedPlan = JsonSerializer.Serialize(proposal), State = autoSync || design.Provider == "Prism" ? "BriefSaved" : "BriefPending", UpdatedAt = clock.GetUtcNow() };
                 db.FeatureDeliveryPlans.Add(existing);
                 await db.SaveChangesAsync(ct);
                 await transaction.CommitAsync(ct);

@@ -29,7 +29,8 @@ internal static partial class ProjectChatEndpoints
                     && (attempt.ConfirmedLayout ?? attempt.Layout) is { } savedLayout && ValidCanvas(savedLayout)) layout = savedLayout;
             }
             return Results.Ok(new WizardDesign(link.FrameId is null ? "LinkOnly" : "FrameLinked",
-                link.FrameId is Guid frame ? design.SourceUrl + $"&board-id={frame:D}" : design.SourceUrl, null, Provider: design.Provider,
+                link.FrameId is Guid frame && !SourceSelection.TryPenpotBoard(design.SourceUrl, out _)
+                    ? $"{design.SourceUrl}&board-id={frame:D}" : design.SourceUrl, null, Provider: design.Provider,
                 Layout: layout, CanRecreate: row.State == "BriefSaved" && row.Publication is null && target.ManualBrief
                     && link.FrameId is not null && link.OperationId is not null));
         }

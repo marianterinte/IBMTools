@@ -62,13 +62,17 @@ internal static partial class ProjectTrackerEndpoints
             if (!await SourceSelectionEndpoints.OwnsProject(db, projectId, ct)) return Results.NotFound();
             if ((await LoadActive(projectId, db, ct))?.Version != version) return Stale();
             var revision = await db.Database.SqlQuery<string>($"""
-                SELECT md5(COALESCE(string_agg(concat_ws('|', "FeatureId"::text,
-                    "Publication" -> 'Result' ->> 'IssueUrl', "Publication" -> 'Result' ->> 'BoardUrl',
-                    "Publication" ->> 'BoardStatus'), ',' ORDER BY "FeatureId"), '')) AS "Value"
-                FROM feature_delivery_plans
-                WHERE "ProjectId" = {projectId} AND "FeatureId" IS NOT NULL
-                    AND "Snapshot" ->> 'TrackerVersion' = {version.ToString("D")}
-                    AND "Publication" -> 'Result' ->> 'IssueUrl' IS NOT NULL
+                SELECT md5(COALESCE(string_agg(checkpoint, ',' ORDER BY checkpoint), '')) AS "Value"
+                FROM (
+                    SELECT concat_ws('|', "FeatureId"::text, "Publication" -> 'Result' ->> 'IssueUrl',
+                        "Publication" -> 'Result' ->> 'BoardUrl', "Publication" ->> 'BoardStatus') AS checkpoint
+                    FROM feature_delivery_plans WHERE "ProjectId" = {projectId} AND "FeatureId" IS NOT NULL
+                        AND "Snapshot" ->> 'TrackerVersion' = {version.ToString("D")}
+                        AND "Publication" -> 'Result' ->> 'IssueUrl' IS NOT NULL
+                    UNION ALL
+                    SELECT "RequestId"::text FROM feature_tracker_sync
+                    WHERE "ProjectId" = {projectId} AND "TrackerVersion" = {version} AND "Outcome" = 'Synced'
+                ) receipts
                 """).SingleAsync(ct);
             return Results.Ok(new BoardCheckpoint(revision));
         }
@@ -84,7 +88,7 @@ internal static partial class ProjectTrackerEndpoints
             if (!await SourceSelectionEndpoints.OwnsProject(db, projectId, ct)) return Results.NotFound();
             var active = await LoadActive(projectId, db, ct);
             if (active is null) return Results.Ok(new Settings(null));
-            return Summary(active.Id, active.Version, active.Provider, active.ScopeKey) is { } selection
+            return Summary(active.Id, active.Version, active.Provider, active.ScopeKey, active.AutoSync) is { } selection
                 ? Results.Ok(new Settings(selection)) : Unavailable();
         }
         catch (Exception error) when (DatabaseError(error)) { return Unavailable(); }
@@ -99,7 +103,7 @@ internal static partial class ProjectTrackerEndpoints
         {
             if (!await SourceSelectionEndpoints.OwnsProject(db, projectId, ct)) return Results.NotFound();
             var current = await db.ProjectTrackers.SingleOrDefaultAsync(row => row.ProjectId == projectId, ct);
-            if (current?.Version != input.ExpectedVersion) return Stale();
+            if (current?.Version != input.ExpectedVersion || input.ExpectedAutoSync is { } expected && current?.AutoSync != expected) return Stale();
             if (input.SelectionId is not Guid selectionId)
             {
                 if (current is not null)
@@ -112,17 +116,21 @@ internal static partial class ProjectTrackerEndpoints
 
             var link = await SourceSelectionEndpoints.SavedSelections(db, projectId).AsNoTracking()
                 .SingleOrDefaultAsync(row => row.Id == selectionId, ct);
-            var version = current?.SelectionId == selectionId ? current.Version : Guid.NewGuid();
-            if (link is null || Summary(link.Id, version, link.Provider, link.ScopeKey) is not { } active)
+            var sameSelection = current?.SelectionId == selectionId;
+            var autoSync = input.AutoSync ?? (sameSelection && current!.AutoSync);
+            var version = sameSelection ? current!.Version : Guid.NewGuid();
+            if (link is null || (autoSync && link.Provider != SourceSelection.GitHub)
+                || Summary(link.Id, version, link.Provider, link.ScopeKey, autoSync) is not { } active)
                 return Results.ValidationProblem(new Dictionary<string, string[]>
                 {
-                    ["selectionId"] = ["Select a saved GitHub project or an Azure DevOps project link in this Prism project."],
+                    ["selectionId"] = ["Select a saved tracker. Automatic sync is currently supported only for GitHub Projects."],
                 });
-            if (current is null) db.ProjectTrackers.Add(new() { ProjectId = projectId, SelectionId = selectionId, Version = version });
-            else if (current.Version != version)
+            if (current is null) db.ProjectTrackers.Add(new() { ProjectId = projectId, SelectionId = selectionId, Version = version, AutoSync = autoSync });
+            else
             {
                 current.SelectionId = selectionId;
                 current.Version = version;
+                current.AutoSync = autoSync;
             }
             await db.SaveChangesAsync(ct);
             return Results.Ok(new Settings(active));
@@ -175,15 +183,15 @@ internal static partial class ProjectTrackerEndpoints
         from tracker in db.ProjectTrackers.AsNoTracking()
         join link in db.Connections.AsNoTracking() on new { tracker.ProjectId, Id = tracker.SelectionId } equals new { link.ProjectId, link.Id }
         where tracker.ProjectId == projectId
-        select new ActiveRow(link.Id, tracker.Version, link.Provider, link.ScopeKey)).SingleOrDefaultAsync(ct);
+         select new ActiveRow(link.Id, tracker.Version, link.Provider, link.ScopeKey, tracker.AutoSync)).SingleOrDefaultAsync(ct);
 
     /// <summary>Excludes Figma and individual Azure work items from the tracker choices.</summary>
-    private static Active? Summary(Guid id, Guid version, string provider, string scopeKey)
+    private static Active? Summary(Guid id, Guid version, string provider, string scopeKey, bool autoSync = false)
     {
         if (!SourceSelection.TryRead(provider, scopeKey, out var link)) return null;
         return provider switch
         {
-            SourceSelection.GitHub => new(id, version, provider, link.SourceUrl, true),
+            SourceSelection.GitHub => new(id, version, provider, link.SourceUrl, true, autoSync),
             SourceSelection.Boards when !scopeKey.Contains("/_workitems/", StringComparison.Ordinal) =>
                 new(id, version, provider, link.SourceUrl, false),
             _ => null,
@@ -195,11 +203,11 @@ internal static partial class ProjectTrackerEndpoints
     private static IResult Unavailable() => Results.Problem(statusCode: 503, title: "Project tracker data is unavailable");
     private static IResult Stale() => Results.Problem(statusCode: 409, title: "The active tracker changed. Reload the project tracker settings.");
 
-    internal sealed record Change(Guid? SelectionId, Guid? ExpectedVersion);
-    internal sealed record Active(Guid SelectionId, Guid Version, string Provider, string SourceUrl, bool BoardReadSupported);
+    internal sealed record Change(Guid? SelectionId, Guid? ExpectedVersion, bool? AutoSync = null, bool? ExpectedAutoSync = null);
+    internal sealed record Active(Guid SelectionId, Guid Version, string Provider, string SourceUrl, bool BoardReadSupported, bool AutoSync = false);
     internal sealed record Settings(Active? Active);
     internal sealed record BoardCheckpoint(string Revision);
     internal sealed record GitHubAccess(bool Connected, bool CanWrite);
     private sealed record DeliveredCard(Guid FeatureId, string IssueUrl);
-    internal sealed record ActiveRow(Guid Id, Guid Version, string Provider, string ScopeKey);
+    internal sealed record ActiveRow(Guid Id, Guid Version, string Provider, string ScopeKey, bool AutoSync);
 }

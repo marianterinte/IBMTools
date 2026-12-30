@@ -12,6 +12,8 @@ Deschide sursa separat pentru a păstra draftul. Poți salva propunerea înainte
 
 [Componenta de căutare](../web/src/ProjectBrain.tsx) așteaptă aproximativ 550 ms după tastare și începe de la 8 caractere. [Backendul](../src/DevPrism.Api/Features/ProjectBrain.cs) compară cu până la 300 de feature-uri recente și un set limitat de decizii aprobate; afișează cel mult cinci potriviri. Folosește asemănarea termenilor și indicii de negație pentru conflictele posibile. Căutarea citește datele disponibile local, inclusiv observațiile despre PR deja înregistrate.
 
+La **Generate specification with AI** și **Generate visual draft with IBM**, Prism adaugă și numele proiectului, un eșantion din registru și fragmente de cod de la un commit verificat. Această citire are loc la generare, cu acord; nu este o indexare continuă. Vezi [contextul folosit la generare](design.md#contextul-folosit-la-generare).
+
 ## Decizii și efect asupra review-ului
 
 În **Overview → Decision memory** propui o regulă și o justificare. Managerul aprobă revizia exactă. O schimbare păstrează textul anterior în istoric și necesită o nouă aprobare. Ask Prism și planificarea pot include deciziile aprobate în context; niciun model nu schimbă regula activă.

@@ -7,4 +7,5 @@ public sealed class ProjectTrackerRecord
     public Guid ProjectId { get; init; }
     public Guid SelectionId { get; set; }
     public Guid Version { get; set; }
+    public bool AutoSync { get; set; }
 }

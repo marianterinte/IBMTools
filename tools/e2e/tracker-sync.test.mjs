@@ -15,8 +15,8 @@ async function request(page, path, method = 'GET', body) {
   }, { path, method, body })
 }
 
-test('GitHub sharing and import keep stable issue and feature identities', {
-  skip: process.env.PRISM_MANAGED_DISPOSABLE !== '1' || !process.env.PRISM_MANAGED_STORAGE, timeout: 75_000,
+test('GitHub sync creates one issue, retries a lost add receipt, and updates existing cards', {
+  skip: process.env.PRISM_MANAGED_DISPOSABLE !== '1' || !process.env.PRISM_MANAGED_STORAGE, timeout: 105_000,
 }, async () => {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
@@ -41,6 +41,13 @@ test('GitHub sharing and import keep stable issue and feature identities', {
     assert.equal(project.status, 201, project.data?.title)
     const api = `/api/v1/projects/${project.data.id}`
     const features = `/projects/${project.data.id}/features`
+    await page.goto(`${features}?view=tracker`)
+    await page.getByRole('checkbox', { name: 'Automatically sync Prism features to GitHub Projects' }).check()
+    await page.getByRole('button', { name: 'Save tracker' }).click()
+    await page.getByText('Active tracker saved.', { exact: true }).waitFor()
+    const tracker = (await request(page, `${api}/tracker`)).data.active
+    assert.equal(tracker.autoSync, true)
+    const board = `${api}/tracker/${tracker.version}/board`
     const approvals = []
     await page.route(url => url.pathname.startsWith(`${api}/features/`) && url.pathname.endsWith('/brief-publication'), async route => {
       if (route.request().method() === 'POST') approvals.push(route.request().postDataJSON())
@@ -57,62 +64,40 @@ test('GitHub sharing and import keep stable issue and feature identities', {
     await save.getByRole('button', { name: 'Save feature', exact: true }).click()
     await page.waitForURL(/\/features\/[a-f0-9-]{36}$/)
     const featureId = new URL(page.url()).pathname.split('/').at(-1)
-    const share = `${api}/features/${featureId}/brief-publication`
-    const review = page.getByRole('dialog', { name: 'Review GitHub publication', exact: true })
-    await review.getByRole('heading', { name: 'Created in Prism', exact: true }).waitFor()
-    await review.getByRole('button', { name: 'Close', exact: true }).click()
-    await review.waitFor({ state: 'hidden' })
-    assert.deepEqual(approvals, [])
-    assert.equal((await request(page, `${api}/features/${featureId}`)).data.name, 'Created in Prism')
-    const { data: { approval } } = await request(page, share)
-    assert.equal(approval?.operation, 'CreateAndLink')
-    assert.equal((await request(page, share, 'POST', { approved: true, review: { ...approval, title: 'Changed' } })).status, 409)
-    approvals.length = 0
-    await page.getByRole('button', { name: 'Review GitHub publication', exact: true }).click()
-    await review.getByRole('heading', { name: 'Created in Prism', exact: true }).waitFor()
-    const publication = page.waitForResponse(response => new URL(response.url()).pathname === share && response.request().method() === 'POST')
-    await review.getByRole('button', { name: 'Publish to GitHub', exact: true }).click()
-    const published = await publication
-    const result = await published.json()
-    assert.equal(published.status(), 200, result.title)
-    assert.equal(result.state, 'BriefPublished', result.publication?.message)
-    assert.equal(approvals.length, 1)
-    assert.equal(approvals[0].approved, true)
-    assert.equal(approvals[0].review.operation, 'CreateAndLink')
-    await review.waitFor({ state: 'hidden' })
-    await page.getByText('Added to board', { exact: true }).waitFor()
-    const issue = result.publication.issueUrl
-    assert.ok(issue)
-    assert.equal(result.publication.pullRequest, null)
-    const verified = (await request(page, share)).data.approval
-    assert.equal(verified.operation, 'VerifyAndLink')
-    assert.equal(verified.issueUrl, issue)
-    const item = (await request(page, `${api}/features/${featureId}`)).data
-    const done = await request(page, `${api}/features/${featureId}/lifecycle`, 'POST', {
-      action: 'done', confirmed: true, version: item.version, lifecycleRevision: item.lifecycleRevision ?? 0,
+    const feature = `${api}/features/${featureId}`
+    const syncPanel = page.getByRole('region', { name: 'Tracker sync' })
+    await syncPanel.getByText('GitHub Projects confirmed Todo.', { exact: false }).waitFor({ timeout: 35_000 }).catch(async error => {
+      throw new Error(`Tracker sync did not confirm: ${JSON.stringify((await request(page, `${feature}/tracker-sync`)).data)}`, { cause: error })
     })
-    assert.equal(done.status, 200)
-    assert.equal((await request(page, share, 'POST', { approved: true, review: verified })).status, 409)
-    const updatedReview = (await request(page, share)).data.approval
-    assert.equal(updatedReview.column, 'Done')
-    const repeatedShare = await request(page, share, 'POST', { approved: true, review: updatedReview })
-    assert.equal(repeatedShare.status, 200)
-    assert.equal(repeatedShare.data.publication.issueUrl, issue)
+    assert.deepEqual(approvals, [])
+    const issue = await syncPanel.getByRole('link', { name: 'Open GitHub issue' }).getAttribute('href')
+    assert.match(issue, /\/issues\/1$/)
+    for (const [action, column] of [['Mark done', 'Done'], ['Reopen', 'Todo'], ['Mark done', 'Done']]) {
+      await page.getByRole('button', { name: `${action}: Created in Prism` }).click()
+      await page.getByRole('dialog').getByRole('button', { name: action, exact: true }).click()
+      await syncPanel.getByText(`GitHub Projects confirmed ${column}.`, { exact: false }).waitFor()
+      assert.equal((await request(page, `${feature}/tracker-sync`)).data.issueUrl, issue)
+    }
 
-    const tracker = (await request(page, `${api}/tracker`)).data.active
-    const board = `${api}/tracker/${tracker.version}/board`
     assert.equal((await request(page, `${api}/tracker/${randomUUID()}/board/import`, 'POST')).status, 409)
     const imported = await request(page, `${board}/import`, 'POST')
     assert.equal(imported.status, 200, imported.data?.title)
-    assert.deepEqual(imported.data, { imported: 1, linked: 1, skipped: 0, truncated: false })
+    assert.deepEqual(imported.data, { imported: 1, linked: 0, skipped: 0, truncated: false })
     assert.deepEqual((await request(page, `${board}/import`, 'POST')).data, { imported: 0, linked: 0, skipped: 0, truncated: false })
     const items = (await request(page, `${board}/read`, 'POST')).data.board.items
     assert.equal(items.find(card => card.id === '1001').linkedFeatureId, featureId)
-    assert.equal(items.find(card => card.id === '1001').status, 'Todo', 'Local Done must not overwrite the existing GitHub status')
+    assert.equal(items.find(card => card.id === '1001').status, 'Done')
     assert.equal((await request(page, `${api}/features`)).data.items.some(feature => feature.name === 'Pull request only' || feature.name === 'Draft card only'), false)
     const external = items.find(card => card.id === '1002')
     assert.ok(external.linkedFeatureId)
     assert.equal((await request(page, `${api}/features/${external.linkedFeatureId}`)).data.name, 'Created in GitHub')
     assert.equal((await request(page, `${api}/features/${external.linkedFeatureId}/delivery/board/read`, 'POST')).data.column, 'In Review')
+    await page.goto(`${features}/${external.linkedFeatureId}`)
+    await page.getByRole('button', { name: 'Mark done: Created in GitHub' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Mark done', exact: true }).click()
+    await syncPanel.getByText('GitHub Projects confirmed Done.', { exact: false }).waitFor()
+    const final = (await request(page, `${board}/read`, 'POST')).data.board.items
+    assert.equal(final.find(card => card.id === '1002').status, 'Done')
+    assert.deepEqual(final.filter(card => card.kind === 'Issue').map(card => card.url).sort(), [issue, external.url].sort())
   } finally { await browser.close() }
 })

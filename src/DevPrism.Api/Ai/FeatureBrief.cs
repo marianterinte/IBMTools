@@ -18,7 +18,7 @@ internal static partial class ProjectChatEndpoints
     {
         project.MapPost("/feature-briefs", SaveFeatureBrief).AllowProjectMember().Produces<WizardAccepted>(201).Produces<WizardAccepted>()
             .ProducesValidationProblem().Produces(403).Produces(404).ProducesProblem(409).ProducesProblem(503);
-        project.MapPost("/feature-briefs/generate", GenerateDesignDraft).Produces<DesignDraftResult>()
+        project.MapPost("/feature-briefs/generate", GenerateDesignDraft).Produces<FeatureDesignDraft>()
             .ProducesValidationProblem().Produces(404).ProducesProblem(409).ProducesProblem(429).ProducesProblem(502).ProducesProblem(503).ProducesProblem(504);
         project.MapPost("/feature-briefs/penpot/destination", DiscoverPenpotDestination).WorkstationOnly().Produces<PenpotCanvas.Destination>()
             .Produces(403).Produces(404).ProducesProblem(503);
@@ -116,6 +116,7 @@ internal static partial class ProjectChatEndpoints
             ManualBrief: true, BriefDesign: link, DesignPreview: preview);
         feature!.CreatedBy = db.WorkspaceUserId;
         db.Features.Add(feature);
+        await FeatureTrackerSync.Queue(feature, db, clock, ct);
         db.FeatureDeliveryPlans.Add(new() { Id = input.RequestId, ProjectId = projectId, FeatureId = feature!.Id,
             Snapshot = JsonSerializer.Serialize(snapshot), ApprovedPlan = approved, State = "BriefSaved", UpdatedAt = DatabaseTime(clock) });
         if (designReceipt is not null && designSnapshot?.PenpotAttempt is { } attempt)
@@ -183,6 +184,9 @@ internal static partial class ProjectChatEndpoints
             return new("Choose the repository that should receive the issue in Delivery settings.", Blocker: "RepositorySettings");
         if (tracker is null || !TryWizardBoard(tracker, out var board))
             return new("Choose an active GitHub Projects board for this brief.", Blocker: "TrackerSettings");
+        var sync = await db.FeatureTrackerSync.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == feature.ProjectId && item.FeatureId == feature.Id, ct);
+        if (tracker.AutoSync || sync?.LeaseUntil > clock.GetUtcNow())
+            return new("Use Tracker sync to share this feature with the active board.");
         if (snapshot is not null && (snapshot.Repo.Length > 0 && !string.Equals(snapshot.Repo, repo, StringComparison.OrdinalIgnoreCase)
             || snapshot.Board.Length > 0 && snapshot.Board != board.Url))
             return new("An earlier attempt targeted a different repository or board. Restore that destination before checking the publication.");
@@ -198,11 +202,13 @@ internal static partial class ProjectChatEndpoints
         if ((await ProjectEndpoints.BoardGrant(feature.ProjectId, board, db, github, ct))?.CanWriteProjects != true)
             return new("Authorize GitHub Projects writing to add the issue to the selected board.", Blocker: "BoardAuthorization");
         var previous = row?.Publication is { } saved ? JsonSerializer.Deserialize<WizardPublication>(saved) : null;
-        var issue = previous?.Result.IssueUrl;
+        var issue = previous?.Result.IssueUrl ?? sync?.IssueUrl;
+        if (sync is { IssueAttempted: true, IssueUrl: null } && !string.Equals(sync.Repository, repo, StringComparison.OrdinalIgnoreCase))
+            return new("An earlier issue attempt belongs to a different repository. Restore that destination to verify it.");
         if (issue is null && row is not null && !row.State.StartsWith("Brief", StringComparison.Ordinal)
             && row.State != "ReadyToPublish")
             return new("Publish or verify delivery first so Prism can reuse the existing issue.");
-        var operation = issue is not null ? "VerifyAndLink" : previous is { IssueAttempted: true } || previous?.Result.Status is "BriefWriteStarted" or "IssueUnconfirmed"
+        var operation = issue is not null ? "VerifyAndLink" : sync?.IssueAttempted == true || previous is { IssueAttempted: true } || previous?.Result.Status is "BriefWriteStarted" or "IssueUnconfirmed"
             ? "ReconcileAndLink" : "CreateAndLink";
         var proposal = BoardProposal(feature, row);
         var shareBody = DotNetReactBootstrap.FeatureIssueBody(proposal, feature.Id, null, null, includeAssumptions: true);
@@ -326,7 +332,7 @@ internal static partial class ProjectChatEndpoints
             ? row : null;
     }
 
-    private static PlanningProposal BoardProposal(FeatureRecord feature, FeatureDeliveryPlanRecord? row) => row is null
+    internal static PlanningProposal BoardProposal(FeatureRecord feature, FeatureDeliveryPlanRecord? row) => row is null
         ? new(feature.Kind, feature.Name, string.IsNullOrWhiteSpace(feature.Description) ? feature.Name : feature.Description.ReplaceLineEndings("\n"), [], [], [])
         : WizardView(row).Proposal;
 

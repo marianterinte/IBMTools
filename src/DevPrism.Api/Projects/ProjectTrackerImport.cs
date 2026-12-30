@@ -28,7 +28,7 @@ internal static partial class ProjectTrackerEndpoints
                 return Results.NotFound();
             if (!await db.ProjectMemberships.AnyAsync(member => member.ProjectId == projectId
                 && member.UserId == db.WorkspaceUserId && member.CanManageProject, ct)) return Results.NotFound();
-            var locked = await db.ProjectTrackers.FromSql($"SELECT project_id, selection_id, version FROM project_trackers WHERE project_id = {projectId} FOR SHARE")
+            var locked = await db.ProjectTrackers.FromSql($"SELECT * FROM project_trackers WHERE project_id = {projectId} FOR SHARE")
                 .AsNoTracking().ToArrayAsync(ct);
             if (locked is not [var tracker] || tracker.Version != version || tracker.SelectionId != active.Id) return Stale();
 
@@ -93,6 +93,8 @@ internal static partial class ProjectTrackerEndpoints
             SELECT "FeatureId" AS "FeatureId", "Publication" -> 'Result' ->> 'IssueUrl' AS "IssueUrl"
             FROM feature_delivery_plans WHERE "ProjectId" = {projectId} AND "FeatureId" IS NOT NULL
                 AND ("Publication" -> 'Result' ->> 'IssueUrl') = ANY({urls})
+            UNION
+            SELECT "FeatureId", "IssueUrl" FROM feature_tracker_sync WHERE "ProjectId" = {projectId} AND "IssueUrl" = ANY({urls})
             """).ToArrayAsync(ct);
 
     internal sealed record BoardImport(int Imported, int Linked, int Skipped, bool Truncated);

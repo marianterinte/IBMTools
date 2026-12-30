@@ -8,7 +8,7 @@ using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using static DevPrism.Api.Ai.OpenCodeModelProbe;
 
-internal static class PenpotCanvas
+internal static partial class PenpotCanvas
 {
     private static readonly Uri Endpoint = new("http://localhost:4401/mcp");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -20,7 +20,7 @@ internal static class PenpotCanvas
         if (!SourceSelection.TryParse(SourceSelection.Penpot, url, out var source)
             || !SourceSelection.TryPenpotLink(source.SourceUrl, out var file, out var page, out var team)
             || page is not Guid pageId || team is not Guid teamId) return false;
-        target = new(file, pageId, teamId, source.SourceUrl);
+        target = new(file, pageId, teamId, PageUrl(file, pageId, teamId));
         return true;
     }
 
@@ -46,20 +46,23 @@ internal static class PenpotCanvas
                 if (team is null || token != penpot.Token) return new("TeamUnverified");
             }
 
-            var url = $"{SourceSelection.PenpotOrigin}/?screen=workspace&file-id={file:D}&page-id={page:D}&team-id={team:D}";
+            var url = PageUrl(file, page, team.Value);
             return new("Ready", url, Label(workspace.FileName, "Penpot file"), Label(workspace.PageName, "Connected page"));
         }
         catch (JsonException) { return new("UnverifiedResponse"); }
     }
+
+    private static string PageUrl(Guid file, Guid page, Guid team) =>
+        $"{SourceSelection.PenpotOrigin}/?screen=workspace&file-id={file:D}&page-id={page:D}&team-id={team:D}";
 
     private static string Label(string? value, string fallback) => value is { Length: > 0 and <= 250 } && !value.Any(char.IsControl)
         ? value : fallback;
 
     /// <summary>Checks the exact approved file and page inside the tool call before touching the canvas.</summary>
     internal static async Task<Observation> Observe(Target target, Guid operation, Guid? frameId, CanvasLayout? create,
-        CancellationToken ct)
+        CancellationToken ct, string? title = null)
     {
-        var args = JsonSerializer.Serialize(new { target.File, target.Page, target.Team, operation, frameId, layout = create }, Json);
+        var args = JsonSerializer.Serialize(new { target.File, target.Page, target.Team, operation, frameId, layout = create, title }, Json);
         var (status, text) = await Call("const input = " + args + ";\n" + CanvasProgram,
             create is null ? TimeSpan.FromSeconds(20) : TimeSpan.FromSeconds(120), ct);
         if (text is null) return new(status);
@@ -75,7 +78,7 @@ internal static class PenpotCanvas
     }
 
     /// <summary>Leaves session selection to Penpot's sole-session rule, including at dispatch time.</summary>
-    private static async Task<(string Status, string? Text)> Call(string code, TimeSpan timeout, CancellationToken ct)
+    private static async Task<(string Status, string? Text)> Call(string code, TimeSpan timeout, CancellationToken ct, int maxResultChars = 30_000)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(timeout);
@@ -93,10 +96,10 @@ internal static class PenpotCanvas
             {
                 ["code"] = code,
             }, cancellationToken: deadline.Token);
-            if (result.IsError == true || result.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text is not { Length: > 0 and <= 30_000 } text)
+            if (result.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text is not { Length: > 0 } text || text.Length > maxResultChars)
                 return ("PluginRejected", null);
             // The official adapter returns plugin failures as text blocks, even on HTTP 200.
-            if (text.StartsWith("Tool execution failed:", StringComparison.Ordinal))
+            if (result.IsError == true || text.StartsWith("Tool execution failed:", StringComparison.Ordinal))
             {
                 if (text.Contains("No Penpot sessions are connected", StringComparison.Ordinal)) return ("PluginNotConnected", null);
                 if (text.Contains("Multiple Penpot sessions are connected", StringComparison.Ordinal)) return ("MultipleSessions", null);
@@ -138,7 +141,7 @@ internal static class PenpotCanvas
         if (!board && input.layout) {
           const edge = page.root.children.reduce((right, shape) => Math.max(right, shape.x + shape.width), 0);
           board = penpot.createBoard();
-          board.name = marker;
+          board.name = input.title || marker;
           board.setPluginData('prism-operation', input.operation);
           board.resize(input.layout.width, input.layout.height);
           board.x = edge + 80;

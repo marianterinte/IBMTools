@@ -31,12 +31,14 @@ internal static partial class ProjectChatEndpoints
             var snapshot = await ReadVisualSnapshot(item, db, ct);
             var attempt = snapshot?.VisualAttempt;
             var confirmed = attempt?.FeatureId == featureId && attempt.Result is not null ? attempt : null;
-            var deliverySnapshot = confirmed is null ? await db.FeatureDeliveryPlans.AsNoTracking()
-                .SingleOrDefaultAsync(row => row.ProjectId == projectId && row.FeatureId == featureId, ct) : null;
-            var preview = deliverySnapshot is null ? null : ReadWizardSnapshot(deliverySnapshot).DesignPreview;
+            var deliveryRow = await db.FeatureDeliveryPlans.AsNoTracking()
+                .SingleOrDefaultAsync(row => row.ProjectId == projectId && row.FeatureId == featureId, ct);
+            var deliverySnapshot = deliveryRow is null ? null : ReadWizardSnapshot(deliveryRow);
+            var preview = deliverySnapshot?.DesignPreview;
             var reference = snapshot?.BriefFeatureId == featureId && snapshot.BriefDesign is { } link
                 && TryBriefDesign(link.Provider, link.ScopeKey, out var selection) ? new VisualFrame(selection.Provider, selection.SourceUrl) : null;
-            return Results.Ok(new FeatureVisual(item.Version, item.LifecycleRevision ?? 0, item.DesignOperationId, confirmed?.Result, confirmed?.Layout ?? preview, reference));
+            return Results.Ok(new FeatureVisual(item.Version, item.LifecycleRevision ?? 0, item.DesignOperationId, confirmed?.Result,
+                confirmed?.Layout ?? preview, reference, ImplementationPenpotFrame(snapshot, deliverySnapshot, item.DesignOperationId)?.Url));
         });
 
     /// <summary>Attaches one local reference to the current feature revision without calling either design provider.</summary>
@@ -75,7 +77,8 @@ internal static partial class ProjectChatEndpoints
 
     /// <summary>Uses the saved description and criteria as context; optional notes affect only the mockup.</summary>
     private static Task<IResult> GenerateFeatureVisual(Guid projectId, Guid featureId, VisualDraftInput input, DevPrismDbContext db,
-        IConfiguration config, IbmProfiles profiles, OpenCodeModelProbe model, CancellationToken ct) => InProject(projectId, db, config, ct, async () =>
+        IConfiguration config, IbmProfiles profiles, OpenCodeModelProbe model, GitHubRepoReader repos,
+        DotNetReactBootstrap runner, GitHubAuthorization github, CancellationToken ct) => InProject(projectId, db, config, ct, async () =>
         {
             if (!input.AllowIbm || input.Provider is not (SourceSelection.Penpot or SourceSelection.Figma))
                 return Invalid("design", "Choose a design provider and approve sending this feature specification to IBM.");
@@ -92,9 +95,12 @@ internal static partial class ProjectChatEndpoints
             if (notes.Length > 1000 || notes.Any(ch => char.IsControl(ch) && ch is not ('\n' or '\t'))
                 || new[] { item.Name, item.Description, notes }.Concat(proposal?.AcceptanceCriteria ?? []).Any(value => Sensitive(value, credential.ApiKey)))
                 return Invalid("notes", "Use up to 1,000 characters of design notes and remove any credentials from the feature or notes.");
-            var prompt = JsonSerializer.Serialize(new { title = item.Name, description = proposal?.Description ?? item.Description,
-                criteria = proposal?.AcceptanceCriteria ?? [], notes });
             if (Sensitive(proposal?.Description ?? "", credential.ApiKey)) return Invalid("design", "Remove credentials from the feature description.");
+            var request = new { title = item.Name, description = proposal?.Description ?? item.Description, criteria = proposal?.AcceptanceCriteria ?? [], notes };
+            var context = await ReadFeatureDesignContext(projectId, $"{request.title}\n{request.description}\n{notes}", db, repos, runner, github, credential.ApiKey, ct, featureId);
+            if (context is null || await VisualFeature(projectId, featureId, db, ct) is not { } latest
+                || !MatchesVisualRevision(latest, input.Version, input.LifecycleRevision, input.PreviousOperation)) return VisualChanged();
+            var prompt = JsonSerializer.Serialize(new { request, context }, DesignPromptJson);
             var result = await model.GenerateFeatureDesign(credential, prompt, visual: true, ct,
                 new(projectId, "Visual design", Feature: featureId, Actor: db.WorkspaceUserId));
             return result is { State: TestState.Succeeded, Layout: { } layout } ? Results.Ok(layout) : DesignDraftProblem(result, true);
@@ -161,7 +167,7 @@ internal static partial class ProjectChatEndpoints
                 if (receipt is not null)
                 {
                     if (receipt.State is not ("VisualWriteStarted" or "VisualConfirmed") || ReadWizardSnapshot(receipt).VisualAttempt is not { } saved
-                        || JsonSerializer.Serialize(saved with { Result = null }) != JsonSerializer.Serialize(attempt))
+                         || JsonSerializer.Serialize(saved with { Result = null, CanvasOperation = null }) != JsonSerializer.Serialize(attempt))
                         return Conflict("This operation belongs to a different visual review.");
                     if (saved.Result is { } result) return Results.Ok(result);
                 }
@@ -197,7 +203,8 @@ internal static partial class ProjectChatEndpoints
                 VisualFrame frame;
                 if (penpotTarget is not null)
                 {
-                    var result = await PenpotCanvas.Observe(penpotTarget, input.Operation, null, replay ? null : input.Layout, CancellationToken.None);
+                    var result = await PenpotCanvas.Observe(penpotTarget, input.Operation, null, replay ? null : input.Layout, CancellationToken.None,
+                        Sensitive(item.Name, credential?.ApiKey) ? null : item.Name);
                     if (result is { Status: "Confirmed", FrameId: { } created } && !replay)
                         result = await PenpotCanvas.Observe(penpotTarget, input.Operation, created, null, CancellationToken.None);
                     if (result is not { Status: "Confirmed", FrameId: { } id }) return VisualProviderProblem(result.Status);
@@ -217,7 +224,7 @@ internal static partial class ProjectChatEndpoints
                     && row.DesignOperationId == input.PreviousOperation).ExecuteUpdateAsync(update =>
                         update.SetProperty(row => row.DesignOperationId, input.Operation), token);
                 if (attached != 1) return Conflict("The frame was created, but the feature changed. Review the current feature before attaching a new design.");
-                receipt!.Snapshot = JsonSerializer.Serialize(ReadWizardSnapshot(receipt) with { VisualAttempt = attempt with { Result = frame } });
+                receipt!.Snapshot = JsonSerializer.Serialize(ReadWizardSnapshot(receipt) with { VisualAttempt = attempt with { Result = frame, CanvasOperation = input.Operation } });
                 await SaveWizardStage(db, receipt, "VisualConfirmed", clock, token);
                 await transaction.CommitAsync(token);
                 return Results.Ok(frame);
@@ -249,7 +256,11 @@ internal static partial class ProjectChatEndpoints
         if (item.DesignOperationId is not Guid operation) return null;
         var receipt = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == item.ProjectId && row.Id == operation
             && (row.State == "VisualConfirmed" || row.State == "VisualReference"), ct);
-        return receipt is null ? null : ReadWizardSnapshot(receipt);
+        if (receipt is null) return null;
+        var snapshot = ReadWizardSnapshot(receipt);
+        // Old confirmed operations stored the marker in the receipt ID, not in the visual attempt.
+        return receipt.State == "VisualConfirmed" && snapshot.VisualAttempt is { CanvasOperation: null } attempt
+            ? snapshot with { VisualAttempt = attempt with { CanvasOperation = receipt.Id } } : snapshot;
     }
 
     private static bool MatchesVisualRevision(FeatureRecord item, long version, long lifecycle, Guid? previous) =>
@@ -277,8 +288,9 @@ internal static partial class ProjectChatEndpoints
     internal sealed record VisualCreateInput(Guid Operation, bool Approved, string? Provider, string? Url, string? PageId, CanvasLayout? Layout,
         long Version, long LifecycleRevision, Guid? PreviousOperation);
     internal sealed record VisualFrame(string Provider, string Url);
-    internal sealed record FeatureVisual(long Version, long LifecycleRevision, Guid? Operation, VisualFrame? Frame, CanvasLayout? Layout, VisualFrame? Reference = null);
+    internal sealed record FeatureVisual(long Version, long LifecycleRevision, Guid? Operation, VisualFrame? Frame, CanvasLayout? Layout, VisualFrame? Reference = null,
+        string? ImplementationPenpotUrl = null);
     internal sealed record VisualReferenceInput(long Version, long LifecycleRevision, Guid? PreviousOperation, Guid? SelectionId, string? Provider, string? Url);
     internal sealed record FeatureVisualAttempt(Guid FeatureId, Guid Actor, string Provider, string Url, string? PageId, CanvasLayout Layout,
-        long Version, long LifecycleRevision, Guid? PreviousOperation, VisualFrame? Result = null);
+        long Version, long LifecycleRevision, Guid? PreviousOperation, VisualFrame? Result = null, Guid? CanvasOperation = null);
 }

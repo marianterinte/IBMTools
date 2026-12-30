@@ -23,6 +23,7 @@ internal sealed partial record SourceSelection(string Provider, string ScopeKey,
         {
             var penpotPath = $"/?screen=workspace&file-id={fileId:D}" + (pageId is Guid page ? $"&page-id={page:D}" : "")
                 + (teamId is Guid team ? $"&team-id={team:D}" : "");
+            if (pageId is not null && TryPenpotBoard(input, out var board)) penpotPath += $"&board-id={board:D}";
             selection = new(Penpot, Prefix + penpotPath, PenpotOrigin + penpotPath);
             return true;
         }
@@ -90,6 +91,16 @@ internal sealed partial record SourceSelection(string Provider, string ScopeKey,
         if (parameters.TryGetValue("team-id", out var teams) && teams.Count == 1
             && Guid.TryParseExact(teams[0], "D", out var team) && team != Guid.Empty) teamId = team;
         return true;
+    }
+
+    internal static bool TryPenpotBoard(string? input, out Guid board)
+    {
+        board = default;
+        if (!TryPenpotLink(input, out _, out var page, out _) || page is null) return false;
+        var uri = new Uri(input!.Trim());
+        var query = uri.Fragment.StartsWith("#/", StringComparison.Ordinal) ? uri.Fragment.Split('?', 2).ElementAtOrDefault(1) : uri.Query;
+        return QueryHelpers.ParseQuery(query).TryGetValue("board-id", out var boards) && boards.Count == 1
+            && Guid.TryParseExact(boards[0], "D", out board) && board != Guid.Empty;
     }
 
     private static string? BoardsPath(Uri uri)

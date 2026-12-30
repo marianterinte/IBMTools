@@ -25,6 +25,8 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
         internal string? IssueTitle { get; set; }
         internal string? IssueBody { get; set; }
         internal string? BoardStatus { get; set; }
+        internal string ExternalStatus { get; set; } = "In Review";
+        internal bool LostAddResponse { get; set; }
         internal bool IssueOnBoard { get; set; }
         internal string? PullTitle { get; set; }
         internal string? PullBranch { get; set; }
@@ -48,6 +50,12 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
             if (!form.Contains("client_id=managed-fixture-client", StringComparison.Ordinal)
                 || !form.Contains("code=fixture-consent", StringComparison.Ordinal)) return Response(HttpStatusCode.Forbidden);
             return Response(HttpStatusCode.OK, new { access_token = Lease, token_type = "bearer", scope = "repo,project" });
+        }
+        if (url.Host == "api.githubcopilot.com" && url.AbsolutePath == "/mcp/x/projects" && request.Headers.Authorization?.Parameter == Lease)
+        {
+            if (request.Content is null) return Response(HttpStatusCode.MethodNotAllowed);
+            using var message = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            lock (Gate) return Mcp(message.RootElement);
         }
         if (url.Host != "api.github.com" || request.Headers.Authorization?.Parameter != Lease)
             return Response(HttpStatusCode.Forbidden);
@@ -88,13 +96,79 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
             if (repo.IssueOnBoard && repo.IssueTitle is { } title)
                 cards.Add(new("1001", title, repo.BoardStatus, "Issue", $"https://github.com/{repo.FullName}/issues/1", false));
             if (repo.Slug is "managed-resume" or "managed-adjustment")
-                cards.Add(new("1002", "Created in GitHub", "In Review", "Issue", $"https://github.com/{repo.FullName}/issues/3", false));
+                cards.Add(new("1002", "Created in GitHub", repo.ExternalStatus, "Issue", $"https://github.com/{repo.FullName}/issues/3", false));
             if (repo.Slug == "managed-resume")
             {
                 cards.Add(new("1003", "Pull request only", "In Review", "PullRequest", $"https://github.com/{repo.FullName}/pull/2", false));
                 cards.Add(new("1004", "Draft card only", "Todo", "DraftIssue", null, false));
             }
             return new("Connected", new(repo.Board!, project.Url, ["Todo", "In Review", "Done"], cards, false));
+        }
+    }
+
+    private static HttpResponseMessage Mcp(JsonElement input)
+    {
+        if (!input.TryGetProperty("id", out var id)) return new(HttpStatusCode.Accepted);
+        HttpResponseMessage Reply(object result) => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new { jsonrpc = "2.0", id, result }), System.Text.Encoding.UTF8, "application/json"),
+        };
+        object Tool(string name, string parameters) => new
+        {
+            name, inputSchema = new { type = "object", properties = parameters.Split(' ').ToDictionary(key => key, _ => new { }) },
+        };
+        const string common = "method owner owner_type project_number ";
+        object Content(object data) => new { content = new[] { new { type = "text", text = JsonSerializer.Serialize(data) } } };
+        switch (input.GetProperty("method").GetString())
+        {
+            case "initialize":
+                return Reply(new { protocolVersion = "2025-11-25", capabilities = new { tools = new { } }, serverInfo = new { name = "fixture", version = "1" } });
+            case "tools/list":
+                return Reply(new { tools = new[] { Tool("projects_get", common + "item_id fields"), Tool("projects_list", common + "perPage after"),
+                    Tool("projects_write", common + "item_id item_type item_owner item_repo issue_number updated_field") } });
+            case "tools/call": break;
+            default: return Response(HttpStatusCode.BadRequest);
+        }
+        var call = input.GetProperty("params");
+        var args = call.GetProperty("arguments");
+        var number = args.GetProperty("project_number").GetInt32();
+        if (args.GetProperty("owner").GetString() != Owner || args.GetProperty("owner_type").GetString() != "user"
+            || Repositories.Values.SingleOrDefault(repo => repo.Number == number && repo.Board is not null) is not { } repo)
+            return Response(HttpStatusCode.NotFound);
+        object Item(long itemId) => new
+        {
+            id = itemId, content_type = "Issue", content = new { title = itemId == 1001 ? repo.IssueTitle : "Created in GitHub",
+                html_url = $"https://github.com/{repo.FullName}/issues/{(itemId == 1001 ? 1 : 3)}" },
+            fields = new[] { new { id = 101, value = itemId == 1001 ? repo.BoardStatus : repo.ExternalStatus } },
+        };
+        bool Known(long itemId) => itemId == 1001 && repo.IssueOnBoard || itemId == 1002 && repo.Slug is "managed-resume" or "managed-adjustment";
+        switch ((call.GetProperty("name").GetString(), args.GetProperty("method").GetString()))
+        {
+            case ("projects_get", "get_project"):
+                return Reply(Content(new { number, owner = new { login = Owner }, title = repo.Board }));
+            case ("projects_list", "list_project_fields"):
+                return Reply(Content(new { fields = new[] { new { id = 101, name = "Status", data_type = "single_select",
+                    options = new[] { new { id = "todo", name = "Todo" }, new { id = "done", name = "Done" } } } }, pageInfo = new { hasNextPage = false } }));
+            case ("projects_write", "add_project_item") when args.GetProperty("item_type").GetString() == "issue"
+                && args.GetProperty("item_owner").GetString() == Owner && args.GetProperty("item_repo").GetString() == repo.Slug
+                && args.GetProperty("issue_number").GetInt32() == 1 && repo.IssueTitle is not null:
+                repo.IssueOnBoard = true;
+                if (repo.Slug == "managed-resume" && !repo.LostAddResponse)
+                {
+                    repo.LostAddResponse = true;
+                    return Response(HttpStatusCode.BadGateway);
+                }
+                return Reply(Content(new { item_id = 1001 }));
+            case ("projects_get", "get_project_item") when args.GetProperty("item_id").GetInt64() is var itemId && Known(itemId):
+                return Reply(Content(Item(itemId)));
+            case ("projects_write", "update_project_item") when args.GetProperty("item_id").GetInt64() is var idToUpdate && Known(idToUpdate):
+                var field = args.GetProperty("updated_field");
+                var value = field.GetProperty("value").GetString();
+                if (field.GetProperty("name").GetString() != "Status" || value is not ("Todo" or "Done")) return Response(HttpStatusCode.BadRequest);
+                if (idToUpdate == 1001) repo.BoardStatus = value; else repo.ExternalStatus = value;
+                return Reply(Content(new { method = "update_project_item", item = Item(idToUpdate) }));
+            default:
+                return Response(HttpStatusCode.BadRequest);
         }
     }
 

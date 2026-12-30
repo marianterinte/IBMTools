@@ -136,7 +136,7 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
         var revision = target.Revision;
         var editBase = revision?.Head ?? target.Base;
         var candidate = job.Candidate is null ? null : JsonSerializer.Deserialize<DotNetReactBootstrap.CandidateEdit>(job.Candidate);
-        if (candidate?.Matches(editBase, managed is not null) != true) candidate = null;
+        if (candidate?.Matches(editBase, managed is not null, target.ReactModules) != true) candidate = null;
         var priorRun = job.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(job.Evidence)?.Run;
         var failedCheck = candidate is not null && priorRun is { Status: "ChecksFailed" } ? priorRun : null;
         var approvedDecisions = target.Sources.Where(source => source.Kind == "approved-decision").ToArray();
@@ -154,9 +154,10 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
         // Implementation and recovery can read the pinned repo; only the separately approved publication can write to GitHub.
         var result = await runner.ImplementFeature(job.ProjectId, job.Id, new(target.Repo, target.Base), proposal, profile, target.Model, model, ct,
             approvedBranch: revision?.LocalBranch ?? WizardBranch(job.Id, target), progress: (stage, token) => SaveWizardStage(db, job, stage, clock, token),
-            failedCheck: failedCheck, checkProfile: target.CheckProfile, designContext: target.PenpotContext?.Layout,
+            failedCheck: failedCheck, checkProfile: target.CheckProfile, designContext: target.PenpotContext,
             codeRules: target.CodeRules, decisions: decisions.Select(decision => $"{decision.Key} (revision {decision.Revision}): {decision.Statement}").ToArray(),
-            candidate: candidate, saveCandidate: SaveCandidate, usageFeatureId: job.FeatureId, managedProject: managed, revision: revision);
+            candidate: candidate, saveCandidate: SaveCandidate, usageFeatureId: job.FeatureId, managedProject: managed, revision: revision,
+            reactModules: target.ReactModules);
         if (result.Result is not { Status: "Passed", Commit: { } head }) return new(result.Result);
         var diff = await runner.ReadFeatureDiff(job.ProjectId, target.Repo, target.Base, head, ct, managed);
         if (diff is null) return new(result.Result with { Status = "DiffUnavailable", Message = "The verified diff could not be loaded for approval." });

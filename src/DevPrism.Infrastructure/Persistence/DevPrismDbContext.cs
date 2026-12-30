@@ -30,6 +30,7 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
 
     /// <summary>Returns observed tracker item links, always constrained by callers to a project.</summary>
     public DbSet<FeatureBoardLinkRecord> FeatureBoardLinks => Set<FeatureBoardLinkRecord>();
+    public DbSet<FeatureTrackerSyncRecord> FeatureTrackerSync => Set<FeatureTrackerSyncRecord>();
 
     /// <summary>Returns durable sessions and their turns; API callers must check project ownership.</summary>
     public DbSet<ProjectChatSessionRecord> ChatSessions => Set<ProjectChatSessionRecord>();
@@ -106,6 +107,7 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         tracker.Property(row => row.ProjectId).HasColumnName("project_id").ValueGeneratedNever();
         tracker.Property(row => row.SelectionId).HasColumnName("selection_id");
         tracker.Property(row => row.Version).HasColumnName("version").IsConcurrencyToken();
+        tracker.Property(row => row.AutoSync).HasColumnName("auto_sync").IsConcurrencyToken();
         tracker.HasOne<ConnectionRecord>().WithMany()
             .HasForeignKey(row => new { row.ProjectId, row.SelectionId })
             .HasPrincipalKey(row => new { row.ProjectId, row.Id }).OnDelete(DeleteBehavior.Restrict)
@@ -114,6 +116,11 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         ConfigureSyncRuns(modelBuilder);
         ConfigureFeatures(modelBuilder);
         ConfigureFeatureBoardLinks(modelBuilder);
+        var trackerSync = modelBuilder.Entity<FeatureTrackerSyncRecord>();
+        trackerSync.ToTable("feature_tracker_sync").HasKey(row => new { row.ProjectId, row.FeatureId });
+        trackerSync.HasIndex(row => row.NextAttemptAt);
+        trackerSync.HasOne<FeatureRecord>().WithMany().HasForeignKey(row => new { row.ProjectId, row.FeatureId })
+            .HasPrincipalKey(row => new { row.ProjectId, row.Id }).OnDelete(DeleteBehavior.Cascade);
         ConfigureDecisions(modelBuilder);
         ConfigureChat(modelBuilder);
         ConfigureFeatureDelivery(modelBuilder);

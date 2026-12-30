@@ -34,7 +34,7 @@ internal static class FeatureBoardLinkEndpoints
             if (proofs.Read(projectId, input.CardProof) is not { } card)
                 return Conflict("The card observation is no longer current. Refresh the active board before linking.");
             // Lock just the active row until commit so another tab cannot switch the tracker during this write.
-            var active = await db.ProjectTrackers.FromSql($"SELECT project_id, selection_id, version FROM project_trackers WHERE project_id = {projectId} FOR SHARE")
+            var active = await db.ProjectTrackers.FromSql($"SELECT * FROM project_trackers WHERE project_id = {projectId} FOR SHARE")
                 .AsNoTracking().ToArrayAsync(ct);
             if (active is not [var selection] || selection.Version != card.Version || selection.SelectionId != card.SelectionId)
                 return Conflict("The active tracker changed. Refresh the board before linking.");

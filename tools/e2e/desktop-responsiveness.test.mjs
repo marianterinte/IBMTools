@@ -311,6 +311,8 @@ test('GitHub board keeps the last snapshot read-only during rate limiting and ba
     assert.equal(reads, 2)
     await page.clock.fastForward(2_000)
     await page.getByText('Last confirmed at', { exact: false }).waitFor()
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(button =>
+      button.textContent.trim() === 'Import issues into Prism' && !button.disabled))
     assert.equal(reads, 3)
     assert.equal(await importIssues.isEnabled(), true)
   }, async (path, request) => {
@@ -566,12 +568,18 @@ test('New feature previews Penpot design in the wizard and saves it without a ca
   ] }
   let saved
   let canvasWrites = 0
+  let destinationChecks = 0
   const publicationRequests = []
   await withPage(async page => {
     await page.goto(`${origin}${projectPath}/features/new`)
     await page.getByLabel('Describe the feature').fill('Make an accessible room reservation form.')
     await page.getByRole('button', { name: 'Next', exact: true }).click()
     await page.getByLabel('Design option').selectOption('penpot-ai')
+    assert.equal(await page.getByRole('link', { name: 'Open Penpot', exact: true }).getAttribute('href'), 'http://127.0.0.1:9001/')
+    await page.getByText('No Penpot editor tab is connected to MCP yet.').waitFor()
+    await page.getByRole('button', { name: 'Check Penpot destination' }).click()
+    await page.getByText('Check finished.', { exact: false }).waitFor()
+    assert.equal(destinationChecks, 2)
     const brief = page.getByRole('region', { name: 'Feature brief' })
     const specAction = brief.getByRole('button', { name: 'Generate specification with AI' })
     assert.equal(await specAction.evaluate(button => Boolean(button.closest('.panel-heading'))), true)
@@ -598,7 +606,10 @@ test('New feature previews Penpot design in the wizard and saves it without a ca
     assert.equal(canvasWrites, 0)
   }, async (path, request) => {
     if (path === api) return { json: { ...project, integrations: [{ provider: 'Penpot', state: 'Created', url: 'http://127.0.0.1:9001/' }] } }
-    if (path === `${api}/feature-briefs/penpot/destination`) return { json: { status: 'PluginNotConnected' } }
+    if (path === `${api}/feature-briefs/penpot/destination`) {
+      destinationChecks++
+      return { json: { status: 'PluginNotConnected' } }
+    }
     if (path === `${api}/feature-briefs/generate`) return { json: { layout } }
     if (path === `${api}/feature-briefs/penpot` && request.method() === 'POST') canvasWrites++
     if (path === `${api}/feature-briefs`) {
@@ -611,6 +622,55 @@ test('New feature previews Penpot design in the wizard and saves it without a ca
       publicationRequests.push(request.method())
       return { json: { approval: { repository: 'example/rooms', board: boardUrl, operation: 'CreateAndLink',
         expiresAt: new Date(Date.now() + 60_000).toISOString(), title: 'Room reservation form', body: 'Reviewed room reservation form.', column: 'Todo' } } }
+    }
+  })
+})
+
+test('New feature exposes a grounded specification without a visual design', async () => {
+  const idea = 'Fa-mi o lista cu produse pe homepage.'
+  const specification = { title: 'Lista de piese auto', description: 'Adaugă catalogul de piese după hero.', criteria: ['Afișează produsele existente.'] }
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/features/new`)
+    await page.getByLabel('Describe the feature').fill(idea)
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByRole('button', { name: 'Generate specification with AI' }).click()
+    await page.getByText('Project context used for this draft').click()
+    await page.getByRole('link', { name: 'schema · db/schema.sql' }).waitFor()
+    await page.getByRole('button', { name: 'Use suggested specification' }).click()
+    await page.getByRole('button', { name: 'Save specification', exact: true }).click()
+    await page.getByRole('heading', { name: specification.title }).waitFor()
+    assert.equal(await page.getByText('Design reference selected.').count(), 0)
+  }, async (path, request) => {
+    if (path !== `${api}/feature-briefs/generate`) return
+    assert.equal(request.postDataJSON().idea, idea)
+    return { json: { specification, context: { registry: 'Sampled', repository: 'Ready', schema: 'SampledFromCode', commit: 'a'.repeat(40),
+      limited: true, sources: [{ label: 'schema · db/schema.sql', url: 'https://github.com/example/rooms/blob/a/db/schema.sql' }] } } }
+  })
+})
+
+test('Implementation reviews the exact Penpot board and its applied tokens by default', async () => {
+  const url = 'http://127.0.0.1:9001/?screen=workspace&file-id=11111111-1111-4111-8111-111111111111&page-id=22222222-2222-4222-8222-222222222222&board-id=33333333-3333-4333-8333-333333333333'
+  const requests = []
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/features/new?brief=${featureId}`)
+    const toggle = page.getByRole('switch', { name: 'Use the reviewed Penpot design in code' })
+    assert.equal(await toggle.isChecked(), true)
+    assert.equal(await page.getByRole('link', { name: 'Open frame in Penpot' }).getAttribute('href'), url)
+    await page.getByRole('button', { name: 'Review plan' }).click()
+    await page.getByText('Applied Penpot tokens').click()
+    await page.getByText('color.brand.accent', { exact: true }).waitFor()
+    await page.getByText('Penpot reference CSS').click()
+    await page.getByText('.card { border-radius: 8px; }', { exact: true }).waitFor()
+    assert.deepEqual(requests, [{ usePenpot: true, penpotUrl: url }])
+  }, async (path, request) => {
+    if (path === `${api}/feature-plans/availability`) return { json: { enabled: true, runner: 'Ready' } }
+    if (path === `${featureApi}/visual-design`) return { json: { implementationPenpotUrl: url } }
+    if (path === `${featureApi}/implementation-plan`) {
+      requests.push(request.postDataJSON())
+      return { json: { kind: 'proposal', planId: featureId, base: delivery.base, repository: delivery.repository, proposal: delivery.proposal,
+        designContext: { url, revision: 12, observedAt: new Date().toISOString(), design: { width: 800, height: 500,
+          layers: [{ type: 'board', name: 'Homepage' }], appliedTokens: [{ layer: 0, property: 'fill', name: 'color.brand.accent', value: '#ee4400' }],
+          css: '.card { border-radius: 8px; }', limited: false } } } }
     }
   })
 })

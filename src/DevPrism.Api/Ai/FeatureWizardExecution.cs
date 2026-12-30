@@ -65,6 +65,14 @@ internal static partial class ProjectChatEndpoints
             if (target.BriefFeatureId is { } briefId)
             {
                 if (!await FeatureWorkIsOpen(projectId, briefId, db, ct)) return ClosedFeature();
+                if (target.PenpotContext is { Design: not null } design)
+                {
+                    var locked = await db.Database.SqlQuery<Guid>($"""
+                        SELECT id FROM features WHERE project_id = {projectId} AND id = {briefId}
+                            AND design_operation_id IS NOT DISTINCT FROM {design.VisualOperation} AND done_at IS NULL AND archived_at IS NULL FOR UPDATE
+                        """).ToArrayAsync(ct);
+                    if (locked.Length != 1) return Conflict("The attached Penpot design changed. Return to the brief and review a fresh snapshot.");
+                }
                 var brief = await db.FeatureDeliveryPlans.SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == briefId, ct);
                 if (target is { ExistingRecordVersion: { } version, PreviousRevision: null })
                 {
@@ -103,6 +111,7 @@ internal static partial class ProjectChatEndpoints
             if (FeatureEndpoints.Validate(projectId, new(key, input.Proposal.Title, input.Proposal.Description, input.Proposal.Kind), clock, out var feature) is { } error) return error;
             feature!.CreatedBy = db.WorkspaceUserId;
             db.Features.Add(feature);
+            await FeatureTrackerSync.Queue(feature, db, clock, ct);
             row.FeatureId = feature!.Id;
             row.ApprovedPlan = approved;
             row.State = "Queued";

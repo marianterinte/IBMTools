@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 
-const origin = 'https://localhost:5082'
+const origin = process.env.PRISM_MANAGED_ORIGIN ?? 'https://localhost:5082'
 const scope = process.env.PRISM_MANAGED_STORAGE
 const enabled = process.env.PRISM_MANAGED_DISPOSABLE === '1' && Boolean(scope)
 
@@ -101,6 +101,10 @@ test('adjust a managed delivery locally, recover from failed feedback, then upda
     assert.equal(original.canRequestRevision, true)
     assert.equal((await revise(originalHead, 'Make the confirmation visually prominent.', false)).status, 400)
     assert.equal((await revise(base, 'Make the confirmation visually prominent.')).status, 409)
+    await checkQueue(originalHead, 'Fixture: reject a non-source file.')
+    const rejected = await waitForDelivery(page, path, 'Blocked')
+    assert.equal(rejected.evidence.run.diagnostic.code, 'UnsupportedFile')
+    assert.equal(remoteRefs(), 'refs/heads/main')
     await checkQueue(originalHead, 'Fixture: fail the adjusted React build.')
     const failed = await waitForDelivery(page, path, 'Blocked')
     assert.equal(failed.evidence.run.status, 'ChecksFailed')
@@ -135,6 +139,8 @@ test('adjust a managed delivery locally, recover from failed feedback, then upda
     const revisedHead = revised.evidence.run.commit
     assert.equal(git(store, 'show', '-s', '--format=%P', revisedHead), localHead)
     assert.match(revised.evidence.diff, /<footer><strong>Catalog preview is ready\.<\/strong><\/footer>/)
+    assert.match(git(store, 'show', `${revisedHead}:web/src/components/CatalogWelcome.jsx`), /<CatalogFooter \/>/)
+    assert.match(git(store, 'show', `${revisedHead}:web/src/components/CatalogFooter.jsx`), /<footer>/)
     assert.equal(revised.revisionPendingPublication, true)
     assert.equal(revised.publication.pullRequest.number, pull.number)
     assert.equal(revised.publication.pullRequest.head, localHead)

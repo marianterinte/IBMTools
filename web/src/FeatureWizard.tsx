@@ -17,7 +17,10 @@ import './FeatureDelivery.css'
 
 type Draft = { kind: string; message: string; planId?: string; repository?: string; base?: string; board?: string; branch?: string; proposal?: FeatureProposal;
   expiresAt?: string; files?: string[]; sources?: { id: string; featureId: string; label: string; revision: number }[]; designId?: string; checkProfile?: string;
-  designContext?: { url: string; observedAt: string; layout: PenpotLayout; revision?: number | null }; codeRulesRevision?: number | null }
+  designContext?: { url: string; observedAt: string; layout?: PenpotLayout; revision?: number | null; design?: {
+    width: number; height: number; layers: { name: string; type: string }[]; css: string; limited: boolean;
+    appliedTokens: { layer: number; property: string; name: string; value: string }[]
+  } }; codeRulesRevision?: number | null; reactModules?: boolean }
 type Setup = { repositoryStatus: string; repositoryBranch?: string; repositoryMessage?: string; commit?: string; boardStatus: string; hasBoardWriteGrant: boolean; columns: string[]; observedAt: string }
 const DesignStep = lazy(() => import('./FeatureDesigner').then(module => ({ default: module.FeatureWizardDesign })))
 type WizardFields = { request: string; answer: string; stage?: 'describe' | 'design' | 'review'; design?: WizardDesign; designSaveId?: string;
@@ -40,7 +43,7 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
 }) {
   const account = useWorkspaceSession()
   const tracker = useTrackerSettings(projectId)
-  const reviewGitHub = canManage && account?.account.canManageWorkstation && tracker.data?.active?.provider === 'GitHubProjects'
+  const reviewGitHub = canManage && account?.account.canManageWorkstation && tracker.data?.active?.provider === 'GitHubProjects' && !tracker.data.active.autoSync
   const id = useId()
   const cache = useQueryClient()
   const navigate = useNavigate()
@@ -65,7 +68,7 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
   const runnerDiagnostic = available.data?.runnerDiagnostic
   const [local, setLocal] = useState(Boolean(boardCard))
   const [now, setNow] = useState(Date.now)
-  const [usePenpot, setUsePenpot] = useState(false)
+  const [usePenpot, setUsePenpot] = useState(true)
   const api = `/api/v1/projects/${projectId}/feature-plans`
   const podman = useMutation({
     mutationFn: () => featureDeliveryRequest(`${api}/runner/podman/start`, { method: 'POST' }, true),
@@ -85,10 +88,14 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
   } })
   const savedBrief = useQuery({ queryKey: ['project', projectId, 'brief-implementation-options', briefId], enabled: Boolean(briefId), retry: false,
     queryFn: ({ signal }) => featureDeliveryRequest<{ hasPenpotFrame?: boolean }>(`/api/v1${home}/${encodeURIComponent(briefId!)}/delivery`, { signal }) })
+  const savedVisual = useQuery({ queryKey: ['project', projectId, 'brief-implementation-visual', briefId], enabled: Boolean(briefId && account?.account.canManageWorkstation), retry: false,
+    queryFn: ({ signal }) => featureDeliveryRequest<{ implementationPenpotUrl?: string }>(`/api/v1${home}/${encodeURIComponent(briefId!)}/visual-design`, { signal }) })
+  const penpotUrl = savedVisual.data?.implementationPenpotUrl
+  const hasPenpot = Boolean(account?.account.canManageWorkstation && (penpotUrl || savedBrief.data?.hasPenpotFrame))
   const draft = useMutation({
     mutationFn: ({ answer, requestId }: { answer?: string; requestId: string }) => briefId
       ? featureDeliveryRequest<Draft>(`/api/v1${home}/${encodeURIComponent(briefId)}/implementation-plan`,
-           deliveryPost({ usePenpot }))
+           deliveryPost({ usePenpot: hasPenpot && usePenpot, penpotUrl: hasPenpot && usePenpot ? penpotUrl : undefined }))
        : featureDeliveryRequest<Draft>(api, deliveryPost({ request, answer, requestId, allowIbm: true })),
     onSuccess: response => {
       setup.reset()
@@ -105,8 +112,10 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
     },
   })
   const saveDesign = useMutation({
-    mutationFn: ({ requestId }: { requestId: string; implement: boolean }) =>
-      featureDeliveryRequest<{ featureId: string }>(`/api/v1/projects/${projectId}/feature-briefs`, deliveryPost({ ...design, requestId })),
+    mutationFn: ({ requestId }: { requestId: string; implement: boolean }) => {
+      const { confirmedFrameUrl: _confirmedFrameUrl, ...brief } = design ?? {}
+      return featureDeliveryRequest<{ featureId: string }>(`/api/v1/projects/${projectId}/feature-briefs`, deliveryPost({ ...brief, requestId }))
+    },
     onSuccess: ({ featureId }, { implement }) => {
       clearSavedFields()
       try { sessionStorage.removeItem(`${storageKey}.penpot`) } catch { /* Optional browser storage. */ }
@@ -114,7 +123,7 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
       void navigate(implement ? `${home}/new?brief=${featureId}` : `${home}/${featureId}${reviewGitHub ? '' : '?tab=design'}`, { replace: true,
         state: { featureListSearch: listSearch, fromDesignWizard: implement,
           reviewBriefPublication: !implement && reviewGitHub,
-          designSaved: design?.designOperationId ? 'penpot' : design?.designPreview ? 'preview' : 'link' } })
+           designSaved: design?.designOperationId ? 'penpot' : design?.designPreview ? 'preview' : design?.designSelectionId || design?.designUrl ? 'link' : 'brief' } })
     },
   })
   const pending = draft.isPending || execute.isPending || saveDesign.isPending
@@ -128,7 +137,7 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
   const baseChanged = Boolean(reviewing && setup.data?.commit && reviewing.target.base !== setup.data.commit)
   const repositoryAuth = new URLSearchParams(location.search).get('repositoryAuth')
   const canSubmit = enabled && !pending && !boardCard && !podman.isPending && !available.isFetching && (reviewing ? runnerReady && !expired && !baseChanged && !setup.isPending
-    : Boolean(briefId || (request.trim() && (!question || answer.trim()))))
+    : Boolean(briefId ? !savedVisual.isFetching && !savedBrief.isFetching : request.trim() && (!question || answer.trim())))
 
   useEffect(() => {
     if (boardCard) return
@@ -295,15 +304,18 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
                    {!available.isFetching && !draft.isPending ? <p role="status">{enabled
                      ? 'Setup is ready. Select Review plan to prepare the plan for this saved feature.'
                      : 'Your feature is saved. Resolve the delivery setup above to prepare a plan.'}</p> : null}
-                 {enabled && savedBrief.data?.hasPenpotFrame && account?.account.canManageWorkstation ? <div className="wizard-field">
-                   <ToggleSwitch checked={usePenpot} disabled={pending} onChange={setUsePenpot}>Use the reviewed Penpot design in code</ToggleSwitch>
-                  {usePenpot ? <small>Keep the attached frame’s page as the only Penpot tab connected to MCP. Prism reads the frame for your review; starting implementation sends that snapshot to IBM.</small> : null}
+                  {enabled && hasPenpot ? <div className="wizard-field">
+                    <ToggleSwitch checked={usePenpot} disabled={pending} onChange={setUsePenpot}>Use the reviewed Penpot design in code</ToggleSwitch>
+                   {penpotUrl ? <a href={penpotUrl} target="_blank" rel="noreferrer">Open frame in Penpot</a> : null}
+                   {usePenpot ? <small>Keep this page as the only Penpot tab connected to MCP. Prism reads the frame, CSS and applied tokens for your review. Starting implementation sends that snapshot to IBM.</small> : null}
                 </div> : null}
               </> : <>
                {reviewStep ? <>
                  {design ? <><h3>{design.title}</h3><p className="record-text">{design.description}</p>
                    {design.criteria.length ? <ul>{design.criteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul> : null}
-                   {design.designPreview ? <PenpotLayoutPreview layout={design.designPreview} label="Selected design preview" /> : <p className="secondary">Design reference selected.</p>}</>
+                    {design.confirmedFrameUrl ? <p><a href={design.confirmedFrameUrl} target="_blank" rel="noreferrer">Open frame in Penpot</a></p>
+                      : design.designPreview ? <PenpotLayoutPreview layout={design.designPreview} label="Selected design preview" />
+                        : design.designUrl || design.designSelectionId ? <p className="secondary">Design reference selected.</p> : null}</>
                    : <p className="record-text">{request}</p>}
                </> : <div className="wizard-field"><label htmlFor={`${id}-request`}>Describe the feature</label>
                  <textarea id={`${id}-request`} required maxLength={2200} rows={6} placeholder="Describe the expected behavior and what should stay unchanged…" value={request} disabled={pending}
@@ -334,13 +346,12 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
                   <div><dt>Project board</dt><dd>{reviewing.target.board || 'Not configured · optional for code delivery'}</dd></div>
                  {reviewing.target.checkProfile ? <div><dt>Verification</dt><dd>{deliveryCheckProfiles[reviewing.target.checkProfile]}</dd></div> : null}
                  {reviewing.target.designId ? <div><dt>Design</dt><dd>Attached · not used in the AI plan</dd></div> : null}
-                 {reviewing.target.designContext ? <div><dt>Design input</dt><dd><a href={reviewing.target.designContext.url} target="_blank" rel="noreferrer">Open Penpot frame</a>
-                   {' · '}{reviewing.target.designContext.layout.layers.length} supported layers{reviewing.target.designContext.revision != null ? ` · revision ${reviewing.target.designContext.revision}` : ''} read {new Date(reviewing.target.designContext.observedAt).toLocaleString()}. This snapshot will be sent to IBM.
-                   <PenpotLayoutPreview layout={reviewing.target.designContext.layout} label="Penpot snapshot used for implementation" />
+                  {reviewing.target.designContext ? <div><dt>Design input</dt><dd><ReviewedPenpotDesign context={reviewing.target.designContext} />
                  </dd></div> : briefId ? <div><dt>Design input</dt><dd>Specification only</dd></div> : null}
               </dl>
                <p className="secondary">Implementation runs locally. Issue, branch, PR and board updates require later approval.</p>
                 {reviewing.target.codeRulesRevision != null ? <p className="secondary">Project Code rules · revision {reviewing.target.codeRulesRevision}. <Link to={`/projects/${projectId}/code`}>View rules</Link></p> : null}
+                {reviewing.target.reactModules ? <p className="secondary">React pages and components can use separate source files. Dependencies and build settings stay fixed.</p> : null}
                 {(reviewing.target.files?.length || reviewing.target.sources?.length) ? <details className="form-divider"><summary>Context used for this plan</summary>
                  <ul className="compact-list">{reviewing.target.files?.map(file => <li key={file}><code>{file}</code></li>)}
                    {reviewing.target.sources?.map(source => <li key={source.id}><Link to={`${home}/${source.featureId}`}>{source.label}</Link> · revision {source.revision}</li>)}</ul>
@@ -400,4 +411,20 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
           description={request.slice(0, 2000)} onDismiss={() => setLocal(false)} onCompleted={clearSavedFields} /> : null}
     </main>
   </div>
+}
+
+function ReviewedPenpotDesign({ context }: { context: NonNullable<Draft['designContext']> }) {
+  const { design, layout, revision, observedAt, url } = context
+  return <>
+    <a href={url} target="_blank" rel="noreferrer">Open Penpot frame</a>
+    {' · '}{(design ?? layout)?.layers.length} layers{revision != null ? ` · revision ${revision}` : ''} read {new Date(observedAt).toLocaleString()}. This snapshot will be sent to IBM.
+    {layout ? <PenpotLayoutPreview layout={layout} label="Penpot snapshot used for implementation" /> : null}
+    {design ? <>
+      <p>{design.width} × {design.height} · {design.appliedTokens.length || 'No'} applied tokens read.{design.limited ? ' Partial frame context.' : ''}</p>
+      {design.appliedTokens.length ? <details><summary>Applied Penpot tokens</summary><ul className="compact-list">
+        {design.appliedTokens.map((token, index) => <li key={index}><code>{token.name}</code> · {design.layers[token.layer]?.name || 'Layer'} · {token.property}: {token.value || 'unresolved'}</li>)}
+      </ul></details> : null}
+      {design.css ? <details><summary>Penpot reference CSS</summary><pre className="record-text">{design.css}</pre></details> : null}
+    </> : null}
+  </>
 }

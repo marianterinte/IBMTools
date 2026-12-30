@@ -12,7 +12,7 @@ internal static partial class ProjectCode
 {
     private static readonly Preset[] Presets =
     [
-        new("clean-code", "Clean code", "Prefer small, clearly named changes; reuse existing components and remove duplication introduced by this change."),
+        new("clean-code", "Clean code", "Prefer small, clearly named changes. Reuse existing components and extract distinct UI sections into focused components where the runner permits. Keep React entry points small and avoid duplication."),
         new("layered", "Layered architecture", "Follow the repository’s existing layer boundaries. Keep UI rendering, domain behavior and data access separate where the current scope allows."),
         new("compatibility", "Compatibility first", "Preserve existing public contracts and workflows. Call out compatibility risks and avoid unrelated changes."),
         new("review", "Regression-focused review", "Focus code review on correctness, edge cases, failure handling and missing regression coverage before style.")
@@ -92,7 +92,7 @@ internal static partial class ProjectCode
     }
 
     /// <summary>Reuses setup OAuth only for the exact, still-verified provisioned repository.</summary>
-    private static async Task<T> ReadRepository<T>(ProjectRecord project, string repo, GitHubAuthorization github,
+    internal static async Task<T> ReadRepository<T>(ProjectRecord project, string repo, GitHubAuthorization github,
         Func<string?, CancellationToken, Task<T>> read, Func<T, string> status, Func<T> authorizationRequired, CancellationToken ct)
     {
         if (!ProjectEndpoints.IsProvisionedRepository(project, repo)) return await read(null, ct);

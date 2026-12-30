@@ -8,7 +8,7 @@ using DevPrism.Api.Mcp;
 internal sealed partial class OpenCodeModelProbe
 {
     /// <summary>Rejects incomplete or out-of-scope edits and reports a safe, specific reason.</summary>
-    private static FeatureEdits ParseFeatureEdit(JsonElement root, GitHubRepoReader.Excerpt[] sources, string key, EditFormat format)
+    private static FeatureEdits ParseFeatureEdit(JsonElement root, GitHubRepoReader.Excerpt[] sources, string key, EditFormat format, bool reactModules)
     {
         const string narrow = "Retry with one specific change and describe what should stay unchanged.";
         if (!Property(root, "choices", out var choices) || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0)
@@ -37,6 +37,7 @@ internal sealed partial class OpenCodeModelProbe
             }
         }
         Dictionary<string, string>? edits;
+        Dictionary<string, string>? additions = null;
         try
         {
             using var json = JsonDocument.Parse(clean);
@@ -45,6 +46,7 @@ internal sealed partial class OpenCodeModelProbe
             if (format is EditFormat.Lines or EditFormat.CompactLines && json.RootElement.TryGetProperty("lineEdits", out _))
             {
                 var patch = JsonSerializer.Deserialize<LineEditBatch>(clean, PlanningJson);
+                additions = patch?.NewFiles;
                 if (patch?.LineEdits?.Any(edit => edit?.Path is { } path && !sources.Any(source => source.Path == path)) == true)
                     return UnsupportedEditFile(narrow);
                 if (patch?.LineEdits is not { Length: <= 12 } changes || ApplyLineEdits(changes, sources) is not { } applied)
@@ -54,6 +56,7 @@ internal sealed partial class OpenCodeModelProbe
             else if (format == EditFormat.Anchors && json.RootElement.TryGetProperty("edits", out _))
             {
                 var patch = JsonSerializer.Deserialize<TargetedEdits>(clean, PlanningJson);
+                additions = patch?.NewFiles;
                 if (patch?.Edits?.Any(edit => edit?.Path is { } path && !sources.Any(source => source.Path == path)) == true)
                     return UnsupportedEditFile(narrow);
                 if (patch?.Edits is not { Length: <= 12 } changes || ApplyTargeted(changes, sources) is not { } applied)
@@ -64,13 +67,20 @@ internal sealed partial class OpenCodeModelProbe
             else return new(null, new("InvalidEditJson", "IBM returned a different format than the numbered edit request.", narrow));
         }
         catch (JsonException) { return new(null, new("InvalidEditJson", "The assistant reply was not an edit object in the expected format.", narrow)); }
+        if (additions is { Count: > 0 })
+        {
+            if (!reactModules || edits is null) return UnsupportedEditFile(narrow);
+            foreach (var (path, text) in additions)
+                if (!ManagedReactSources.IsModule(path) || sources.Any(source => source.Path == path) || !edits.TryAdd(path, text))
+                    return UnsupportedEditFile(narrow);
+        }
         if (edits is null or { Count: 0 })
             return new(null, new("NoSupportedEdit", "The model returned no file changes for the approved scope.", narrow));
 
         var verified = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (path, text) in edits)
         {
-            if (!sources.Any(source => source.Path == path))
+            if (!sources.Any(source => source.Path == path) && !(reactModules && ManagedReactSources.IsModule(path)))
                 return UnsupportedEditFile(narrow);
             if (string.IsNullOrWhiteSpace(text) || text.Any(ch => char.IsControl(ch) && ch is not ('\r' or '\n' or '\t')))
                 return new(null, new("InvalidFileContent", $"The replacement for {path} was empty or contained unsupported control characters.", narrow));
@@ -79,6 +89,13 @@ internal sealed partial class OpenCodeModelProbe
             if (!DotNetReactBootstrap.FitsFeatureFile(normalized))
                 return new(null, new("FileTooLarge", $"The replacement for {path} exceeded {DotNetReactBootstrap.FeatureFileLimit:N0} characters or {GitHubRepoReader.MaxFileBytes:N0} UTF-8 bytes.", narrow));
             verified.Add(path, normalized);
+        }
+        if (reactModules)
+        {
+            var merged = sources.ToDictionary(source => source.Path, source => source.Text, StringComparer.Ordinal);
+            foreach (var (path, text) in verified) merged[path] = text;
+            if (!ManagedReactSources.Fits(merged))
+                return new(null, new("SourceBudgetExceeded", "The React change exceeds the managed runner's module or source size limit, or introduces paths that differ only by case.", narrow));
         }
         return new(verified);
     }
@@ -115,7 +132,7 @@ internal sealed partial class OpenCodeModelProbe
         return output;
     }
 
-    private sealed record TargetedEdits(TargetedEdit?[]? Edits);
+    private sealed record TargetedEdits(TargetedEdit?[]? Edits, Dictionary<string, string>? NewFiles = null);
     private sealed record TargetedEdit(string? Path, string? Before, string? After);
 
     /// <summary>Resolves inclusive line ranges against the same server-held file snapshot that was numbered for the model.</summary>
@@ -147,6 +164,6 @@ internal sealed partial class OpenCodeModelProbe
     }
 
     private enum EditFormat { Anchors, Lines, CompactLines, FullFiles }
-    private sealed record LineEditBatch(LineEdit?[]? LineEdits);
+    private sealed record LineEditBatch(LineEdit?[]? LineEdits, Dictionary<string, string>? NewFiles = null);
     private sealed record LineEdit(string? Path, int StartLine, int EndLine, string? Replacement);
 }
