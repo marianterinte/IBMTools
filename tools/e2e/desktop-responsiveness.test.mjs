@@ -294,6 +294,32 @@ test('an open board rechecks automatically after a temporary provider failure', 
   })
 })
 
+test('GitHub board keeps the last snapshot read-only during rate limiting and backs off for three minutes', async () => {
+  const boardPath = `${api}/tracker/v1/board/read`
+  let reads = 0
+  await withPage(async page => {
+    await page.clock.install()
+    await page.goto(`${origin}${projectPath}/features?view=board`)
+    const card = page.getByText('Fixture card', { exact: true })
+    const importIssues = page.getByRole('button', { name: 'Import issues into Prism', exact: true })
+    await card.waitFor()
+    await page.getByRole('button', { name: 'Refresh board', exact: true }).click()
+    await page.getByText('GitHub is rate limiting reads. Wait before refreshing.', { exact: true }).waitFor()
+    assert.equal(await card.isVisible(), true)
+    assert.equal(await importIssues.isDisabled(), true)
+    await page.clock.fastForward(179_000)
+    assert.equal(reads, 2)
+    await page.clock.fastForward(2_000)
+    await page.getByText('Last confirmed at', { exact: false }).waitFor()
+    assert.equal(reads, 3)
+    assert.equal(await importIssues.isEnabled(), true)
+  }, async (path, request) => {
+    if (path !== boardPath) return
+    assert.equal(request.method(), 'POST')
+    if (++reads === 2) return { status: 429, json: { status: 'RateLimited' } }
+  })
+})
+
 test('New project shows connection, creation and starter progress without claiming preview readiness', async () => {
   const connection = gate()
   const create = gate()
@@ -386,6 +412,63 @@ test('New feature shows progress for runner checks, GitHub checks, plan and appr
       assert.deepEqual(body.proposal.acceptanceCriteria, ['The second reservation is rejected.', 'The original reservation remains visible.'])
       return execute.result
     }
+  })
+})
+
+test('Feature wizard starts a stopped Podman machine in place and rechecks the runner', async () => {
+  const start = gate()
+  const recheck = gate()
+  const runnerStart = `${api}/feature-plans/runner/podman/start`
+  const wizard = `${projectPath}/features/new?brief=${featureId}`
+  const stopped = { message: 'The local Podman machine is stopped.', canStartPodman: true }
+  let starts = 0
+  await withPage(async page => {
+    await page.goto(`${origin}${wizard}`)
+    const panel = page.getByRole('region', { name: 'Delivery setup required' })
+    await panel.getByText(stopped.message).waitFor()
+    await panel.getByRole('button', { name: 'Start Podman', exact: true }).click()
+    await panel.getByRole('progressbar', { name: 'Starting Podman', exact: true }).waitFor()
+    await panel.getByRole('button', { name: 'Starting Podman…' }).locator('.prism-spinner').waitFor()
+    assert.equal(await panel.getByRole('button', { name: 'Check again' }).isDisabled(), true)
+    start.release({ status: 204 })
+    await panel.getByRole('progressbar', { name: 'Checking the runner after Podman startup' }).waitFor()
+    recheck.release({ json: { enabled: true, runner: 'Ready' } })
+    await page.getByRole('button', { name: 'Review plan', exact: true }).waitFor()
+    assert.equal(starts, 1)
+    assert.equal(page.url(), `${origin}${wizard}`)
+    await panel.waitFor({ state: 'hidden' })
+  }, async (path, request) => {
+    if (path === `${api}/feature-plans/availability`) {
+      return starts > 0 ? recheck.result : { json: { enabled: false, runner: 'Unavailable', blocker: 'RunnerUnavailable', runnerDiagnostic: stopped } }
+    }
+    if (path === runnerStart) {
+      assert.equal(request.method(), 'POST')
+      starts++
+      return start.result
+    }
+    assert.equal(path.startsWith(`${api}/app-preview`), false, 'The wizard must not depend on app preview')
+  })
+})
+
+test('Feature wizard shows a connection failure and animates a manual recheck in place', async () => {
+  const recheck = gate()
+  const running = { message: 'The Podman machine is running, but its rootless connection is not responding.', canStartPodman: false }
+  const stopped = { message: 'The local Podman machine is stopped.', canStartPodman: true }
+  let checked = false
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/features/new?brief=${featureId}`)
+    const panel = page.getByRole('region', { name: 'Delivery setup required' })
+    await panel.getByText(running.message).waitFor()
+    assert.equal(await panel.getByRole('button', { name: 'Start Podman', exact: true }).count(), 0)
+    await panel.getByRole('button', { name: 'Check again' }).click()
+    await panel.getByRole('progressbar', { name: 'Checking delivery setup' }).waitFor()
+    recheck.release({ json: { enabled: false, runner: 'Unavailable', blocker: 'RunnerUnavailable', runnerDiagnostic: stopped } })
+    await panel.getByRole('button', { name: 'Start Podman', exact: true }).waitFor()
+  }, async path => {
+    if (path !== `${api}/feature-plans/availability`) return
+    if (checked) return recheck.result
+    checked = true
+    return { json: { enabled: false, runner: 'Unavailable', blocker: 'RunnerUnavailable', runnerDiagnostic: running } }
   })
 })
 

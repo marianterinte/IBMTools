@@ -70,12 +70,15 @@ export class FeatureRequestError extends Error {
   }
 }
 
-export async function featureDeliveryRequest<T>(path: string, options?: RequestInit): Promise<T> {
+export function featureDeliveryRequest(path: string, options: RequestInit, noContent: true): Promise<void>
+export function featureDeliveryRequest<T>(path: string, options?: RequestInit): Promise<T>
+export async function featureDeliveryRequest<T>(path: string, options?: RequestInit, noContent = false): Promise<T | void> {
   const response = await fetch(path, { ...options, cache: 'no-store', redirect: 'error' })
   if (!response.ok) {
     const error = await response.json().catch(() => null) as { title?: string; errors?: Record<string, string[]>; code?: string } | null
     throw new FeatureRequestError((error?.errors ? Object.values(error.errors).flat()[0] : error?.title) ?? 'Prism could not complete the request. Try again.', error?.code)
   }
+  if (noContent && response.status === 204) return
   return response.json()
 }
 
@@ -87,6 +90,7 @@ export function deliveryPost(body: object): RequestInit {
 export function useFeatureWizard(projectId: string, enabled = true) {
   return useQuery({ queryKey: ['project', projectId, 'feature-wizard'], retry: false, enabled,
     queryFn: ({ signal }) => featureDeliveryRequest<{ enabled: boolean; reason?: string; blocker?: string; runner?: string;
+      runnerDiagnostic?: { message: string; canStartPodman: boolean };
       prerequisites?: { repositoryConfigured: boolean; model: string; runner: string; boardConfigured: boolean } }>(`/api/v1/projects/${projectId}/feature-plans/availability`, { signal }) })
 }
 

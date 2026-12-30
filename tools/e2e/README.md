@@ -2,7 +2,7 @@
 
 Contractul curent este în [Documentație V1 — Delivery](../../docs/livrare.md#new-feature-salvezi-și-pregătești-implementarea). Pentru wizard, `test:core-features` verifică salvarea fără AI, restaurarea draftului, permisiunile Developer și handoff-ul către **Review & evidence** când lipsește runnerul. `test:desktop` verifică pașii **Describe → Design → Review plan**, salvarea selecției, pregătirea explicită a planului pentru același brief, editarea criteriilor la un plan nou și așteptarea confirmării `202` înainte de **Delivery**. Vezi [ghidul de verificare](../../docs/verificare.md#preview-ajustare-și-board-github) pentru diferența dintre rulările pe fixture și probele live.
 
-Pentru fluxul wizard → publicare confirmată → import Kanban, rulează `pwsh -NoProfile -File tools/e2e/run-business-rules.ps1 -TrackerOnly`. Folosește Chrome, PostgreSQL 17 nativ (opțional `-PostgresBin`), porturile `5082` și `55448` și GitHub simulat. Verifică faptul că deschiderea sau închiderea review-ului nu trimite publicarea și că un import repetat nu dublează feature-urile.
+Pentru fluxul wizard → publicare confirmată → import Kanban, rulează `pwsh -NoProfile -File tools/e2e/run-business-rules.ps1 -TrackerOnly`. Folosește Chrome, PostgreSQL 17 nativ (opțional `-PostgresBin`), porturile `5082` și `55448` și GitHub simulat. Verifică faptul că deschiderea sau închiderea review-ului nu trimite publicarea, că schimbarea stării locale cere un review nou și că importul ignoră PR-urile și drafturile, fără să dubleze feature-urile.
 
 ## Setup de proiect .NET + React
 
@@ -21,7 +21,7 @@ Testul [business-rules](business-rules.test.mjs) parcurge în Chrome previzualiz
 
 `npm ci` and `npm run test:core-features` in this directory run the Chrome suite for **Design feature** and **New feature**.
 
-For desktop interaction regressions, build `web/dist` (`npm run build` in `web`), then run `npm run test:desktop` in this directory. This suite serves the compiled frontend and simulated API responses inside Chrome through Playwright. It needs Chrome and installed npm dependencies; it does not need a running Prism server, accounts, PostgreSQL or remote providers. Delayed responses verify pending states in New project and New feature, the spinner while Podman starts (including reduced motion), and independent green BA/FE results only after the corresponding check passes. After the MCP settings extraction, all 14 tests passed, including demo-tab navigation to the Figma MCP settings and display of fixed example masks only. This does not exercise live OAuth.
+For desktop interaction regressions, build `web/dist` (`npm run build` in `web`), then run `npm run test:desktop` in this directory. This suite serves the compiled frontend and simulated API responses inside Chrome through Playwright. It needs Chrome and installed npm dependencies. Delayed responses verify pending states in New project and New feature, progress while Podman starts, and independent BA/FE results. The suite also verifies provider badge expiry, automatic board recovery, and the three-minute retry interval after GitHub rate limiting.
 
 `npm run test:team-v3` uses the same disposable instance and `PRISM_CORE_*` variables. It covers Project Brain, a proposal saved as Developer, independent review and the two reporting roles. It creates fixture records and a reviewer account, and makes no provider writes. The authentication suite (`npm test`) also accepts `PRISM_E2E_DISPOSABLE=1` to target port `5082` instead of `5081`; provide that instance's `PRISM_E2E_*` values.
 

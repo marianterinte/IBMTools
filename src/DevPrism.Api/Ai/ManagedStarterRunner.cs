@@ -36,9 +36,13 @@ internal sealed partial class DotNetReactBootstrap
     private (string Podman, string NodeImage)? RunnerTools(bool managed)
     {
         var node = managed ? configuration["AppPreview:NodeImage"] : configuration["Bootstrap:NodeImage"];
+        return FeaturePodmanPath(managed) is { } podman && ValidImageId(node) ? (podman, node!) : null;
+    }
+
+    internal string? FeaturePodmanPath(bool managed)
+    {
         var podman = managed ? configuration["AppPreview:PodmanPath"] : configuration["Bootstrap:PodmanPath"];
-        return podman is not null && Path.IsPathFullyQualified(podman) && File.Exists(podman) && ValidImageId(node)
-            ? (podman, node!) : null;
+        return podman is not null && Path.IsPathFullyQualified(podman) && File.Exists(podman) ? podman : null;
     }
 
     /// <summary>Uses the same immutable inputs for bootstrap, feature checks, and the published preview.</summary>

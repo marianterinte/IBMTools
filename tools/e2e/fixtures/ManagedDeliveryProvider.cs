@@ -87,8 +87,13 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
             var cards = new List<GitHubProjectsRemote.Card>();
             if (repo.IssueOnBoard && repo.IssueTitle is { } title)
                 cards.Add(new("1001", title, repo.BoardStatus, "Issue", $"https://github.com/{repo.FullName}/issues/1", false));
-            if (repo.Slug == "managed-resume")
+            if (repo.Slug is "managed-resume" or "managed-adjustment")
                 cards.Add(new("1002", "Created in GitHub", "In Review", "Issue", $"https://github.com/{repo.FullName}/issues/3", false));
+            if (repo.Slug == "managed-resume")
+            {
+                cards.Add(new("1003", "Pull request only", "In Review", "PullRequest", $"https://github.com/{repo.FullName}/pull/2", false));
+                cards.Add(new("1004", "Draft card only", "Todo", "DraftIssue", null, false));
+            }
             return new("Connected", new(repo.Board!, project.Url, ["Todo", "In Review", "Done"], cards, false));
         }
     }
@@ -115,6 +120,9 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
 
         if (path is ["issues", "1"] && method == HttpMethod.Get && repo.IssueTitle is not null)
             return Response(HttpStatusCode.OK, Issue());
+        if (path is ["issues", "3"] && method == HttpMethod.Get && repo.Slug == "managed-adjustment")
+            return Response(HttpStatusCode.OK, new { number = 3, node_id = $"fixture-existing-issue-{repo.Number}",
+                title = "Created in GitHub", state = "open", html_url = $"https://github.com/{repo.FullName}/issues/3" });
 
         object Pull()
         {

@@ -117,11 +117,18 @@ test('adjust a managed delivery locally, recover from failed feedback, then upda
     assert.equal(git(store, 'show', '-s', '--format=%P', localHead), originalHead)
     assert.equal((await publish(originalHead)).status, 409)
     assert.equal(remoteRefs(), 'refs/heads/main')
+    const tracker = (await request(page, `${api}/tracker`)).data.active
+    const board = await request(page, `${api}/tracker/${tracker.version}/board/read`, 'POST')
+    assert.equal(board.status, 200)
+    const existing = board.data.board.items.find(card => card.id === '1002')
+    assert.ok(existing?.linkProof)
+    assert.equal((await request(page, `${api}/board-links`, 'POST', { cardProof: existing.linkProof, featureId })).status, 200)
     const firstPublication = await publish(localHead)
     assert.equal(firstPublication.status, 200, firstPublication.data?.title)
     assert.equal(firstPublication.data.state, 'Published', JSON.stringify(firstPublication.data.publication))
     const pull = firstPublication.data.publication.pullRequest
     assert.equal(pull.head, localHead)
+    assert.equal(firstPublication.data.publication.issueUrl, existing.url)
 
     await checkQueue(localHead, 'Move the prominent confirmation into a footer.')
     const revised = await waitForDelivery(page, path, 'ReadyToPublish')

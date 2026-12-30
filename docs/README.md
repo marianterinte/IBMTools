@@ -26,6 +26,8 @@ Prism este workspace-ul web local în care echipa păstrează un feature, decizi
 | Componente, persistență și contracte HTTP | [Arhitectură și API](arhitectura-si-api.md) · [Decizii tehnice](decizii.md) |
 | Repetiție și dovezi locale, simulate sau live | [Verificare](verificare.md) |
 
+Pentru exemple complete, începe cu [o cerere adusă din GitHub](workspace.md#caz-de-lucru-o-cerere-a-intrat-mai-întâi-în-github), [extinderea catalogului DishRating](livrare.md#caz-existent-extinderea-catalogului-dishrating) sau [review-ul unei rezervări de sală](review-si-echipa.md#alegerea-dovezii-pentru-fiecare-criteriu).
+
 ## Limite actuale
 
 - **Boardul și registrul sunt distincte.** GitHub Projects oferă Kanban, asociere, import explicit și publicare confirmată. Nu există sincronizare automată în ambele sensuri. Azure DevOps permite verificarea unui work item salvat, nu listare de board, import sau publicare.

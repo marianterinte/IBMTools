@@ -87,17 +87,29 @@ test('GitHub sharing and import keep stable issue and feature identities', {
     const verified = (await request(page, share)).data.approval
     assert.equal(verified.operation, 'VerifyAndLink')
     assert.equal(verified.issueUrl, issue)
-    const repeatedShare = await request(page, share, 'POST', { approved: true, review: verified })
+    const item = (await request(page, `${api}/features/${featureId}`)).data
+    const done = await request(page, `${api}/features/${featureId}/lifecycle`, 'POST', {
+      action: 'done', confirmed: true, version: item.version, lifecycleRevision: item.lifecycleRevision ?? 0,
+    })
+    assert.equal(done.status, 200)
+    assert.equal((await request(page, share, 'POST', { approved: true, review: verified })).status, 409)
+    const updatedReview = (await request(page, share)).data.approval
+    assert.equal(updatedReview.column, 'Done')
+    const repeatedShare = await request(page, share, 'POST', { approved: true, review: updatedReview })
+    assert.equal(repeatedShare.status, 200)
     assert.equal(repeatedShare.data.publication.issueUrl, issue)
 
     const tracker = (await request(page, `${api}/tracker`)).data.active
     const board = `${api}/tracker/${tracker.version}/board`
+    assert.equal((await request(page, `${api}/tracker/${randomUUID()}/board/import`, 'POST')).status, 409)
     const imported = await request(page, `${board}/import`, 'POST')
     assert.equal(imported.status, 200, imported.data?.title)
     assert.deepEqual(imported.data, { imported: 1, linked: 1, skipped: 0, truncated: false })
     assert.deepEqual((await request(page, `${board}/import`, 'POST')).data, { imported: 0, linked: 0, skipped: 0, truncated: false })
     const items = (await request(page, `${board}/read`, 'POST')).data.board.items
     assert.equal(items.find(card => card.id === '1001').linkedFeatureId, featureId)
+    assert.equal(items.find(card => card.id === '1001').status, 'Todo', 'Local Done must not overwrite the existing GitHub status')
+    assert.equal((await request(page, `${api}/features`)).data.items.some(feature => feature.name === 'Pull request only' || feature.name === 'Draft card only'), false)
     const external = items.find(card => card.id === '1002')
     assert.ok(external.linkedFeatureId)
     assert.equal((await request(page, `${api}/features/${external.linkedFeatureId}`)).data.name, 'Created in GitHub')

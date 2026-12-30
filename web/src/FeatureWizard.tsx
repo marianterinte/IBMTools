@@ -58,10 +58,19 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
   const phase = briefId || savedDraft ? 'review' : stage ?? 'describe'
   const reviewStep = phase === 'review'
   const available = useFeatureWizard(projectId, reviewStep && canManage && !boardCard)
+  const { refetch: recheckDelivery } = available
+  const runnerStatus = available.data?.runner
+  const provision = available.data?.blocker
+  const runnerBlocked = runnerStatus === 'Unavailable'
+  const runnerDiagnostic = available.data?.runnerDiagnostic
   const [local, setLocal] = useState(Boolean(boardCard))
   const [now, setNow] = useState(Date.now)
   const [usePenpot, setUsePenpot] = useState(false)
   const api = `/api/v1/projects/${projectId}/feature-plans`
+  const podman = useMutation({
+    mutationFn: () => featureDeliveryRequest(`${api}/runner/podman/start`, { method: 'POST' }, true),
+    onSettled: () => recheckDelivery({ cancelRefetch: false }),
+  })
   const home = `/projects/${projectId}/features`
   const listSearch = typeof location.state?.featureListSearch === 'string' ? location.state.featureListSearch : ''
   const backLink = briefId ? `${home}/${encodeURIComponent(briefId)}` : { pathname: home, search: listSearch }
@@ -113,13 +122,12 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
   const question = savedDraft?.kind === 'question' ? savedDraft.message : undefined
   const showDesignPath = !briefId || fromDesignWizard
   const step = showDesignPath ? (phase === 'describe' ? 0 : phase === 'design' ? 1 : 2) : reviewing ? 1 : 0
-  const enabled = canManage && available.data?.enabled === true && !available.isError
-  const provision = available.data?.blocker
+  const enabled = canManage && available.data?.enabled === true && !available.isError && !runnerBlocked
   const expired = Boolean(savedDraft?.expiresAt && Date.parse(savedDraft.expiresAt) <= now)
-  const runnerReady = available.data?.runner === 'Ready'
+  const runnerReady = runnerStatus === 'Ready'
   const baseChanged = Boolean(reviewing && setup.data?.commit && reviewing.target.base !== setup.data.commit)
   const repositoryAuth = new URLSearchParams(location.search).get('repositoryAuth')
-  const canSubmit = enabled && !pending && !boardCard && (reviewing ? runnerReady && !expired && !baseChanged && !setup.isPending
+  const canSubmit = enabled && !pending && !boardCard && !podman.isPending && !available.isFetching && (reviewing ? runnerReady && !expired && !baseChanged && !setup.isPending
     : Boolean(briefId || (request.trim() && (!question || answer.trim()))))
 
   useEffect(() => {
@@ -136,6 +144,11 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
   useEffect(() => {
     heading.current?.focus()
   }, [step])
+
+  function checkDeliveryAgain() {
+    podman.reset()
+    void recheckDelivery()
+  }
 
   /** Removes the temporary form after the server confirms its save. */
   function clearSavedFields() {
@@ -212,13 +225,21 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
             </li>)}
         </ol> : null}
       </div>
-       {reviewStep && canManage && !boardCard && available.isFetching ? <div className="wizard-width"><FeatureActivity title="Checking delivery setup"
-         detail="Prism is checking the repository, AI profile and local Podman runner for this project." /></div> : null}
-       {reviewStep && canManage && !boardCard && (available.error || available.data?.enabled === false) ? <div className="wizard-width wizard-setup-summary">
+       {reviewStep && canManage && !boardCard && (available.isFetching || available.error || available.data?.enabled === false || runnerBlocked || podman.isPending) ? <div className="wizard-width wizard-setup-summary">
         <section className="wizard-card" aria-labelledby={`${id}-setup`}>
           <h2 id={`${id}-setup`}>Delivery setup required</h2>
-           <p className="notice" role="status">{available.error ? 'Prism could not verify delivery setup.' : available.data?.reason ?? 'The local coding runner is not configured for this project.'}</p>
-          <div className="button-row">
+           {available.isFetching ? <FeatureActivity title={podman.isPending ? 'Checking the runner after Podman startup' : 'Checking delivery setup'}
+             detail="Prism is checking the repository, AI profile and local Podman runner for this project." />
+             : podman.isPending ? <FeatureActivity title="Starting Podman" detail="Prism will check the runner again once startup finishes." />
+               : <p className="notice" role="status">{available.error ? 'Prism could not verify delivery setup.'
+                 : available.data?.reason ?? runnerDiagnostic?.message ?? 'The local coding runner is unavailable.'}</p>}
+           {runnerBlocked && runnerDiagnostic && provision !== 'RunnerUnavailable' ? <p className="notice">{runnerDiagnostic.message}</p> : null}
+           {podman.error ? <p className="notice error" role="alert">{podman.error.message}</p> : null}
+           <div className="button-row">
+             {((runnerBlocked && runnerDiagnostic?.canStartPodman && !available.isError) || podman.isPending) ? <button type="button" className="button button-primary"
+               disabled={podman.isPending || available.isFetching || pending} onClick={() => podman.mutate()}>
+               {podman.isPending ? <><Spinner small /> Starting Podman…</> : <><Icon name="play" /> Start Podman</>}
+             </button> : null}
             {provision === 'DeliverySettings' ? <Link className="button button-primary" to={`/projects/${projectId}/delivery`}>Delivery settings</Link> : null}
             {provision === 'TrackerSettings' ? <Link className="button button-primary" to={`${home}?view=tracker`}>Tracker settings</Link> : null}
              {provision === 'AiSettings' ? <Link className="button button-primary" to={`/projects/${projectId}/connections?settings=1&tab=ai`}>AI settings</Link> : null}
@@ -226,7 +247,8 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
              {provision === 'RepositoryAuthorization' ? <button className="button button-primary" type="button" disabled={authorize.isPending}
                onClick={() => authorize.mutate()}>Authorize GitHub repository access</button> : null}
              {provision === 'RunnerProfile' || provision === 'DeliverySetup' ? <Link className={`button ${provision === 'RunnerProfile' ? 'button-primary' : 'button-secondary'}`} to={briefId ? `${home}/${briefId}?tab=team-review` : `${home}?view=prism`}>{briefId ? 'Open Team review' : 'Open Prism features'}</Link> : null}
-            <button type="button" className="button button-secondary" disabled={available.isFetching} onClick={() => void available.refetch()}>Check again</button>
+             <button type="button" className="button button-secondary" disabled={available.isFetching || podman.isPending}
+               onClick={checkDeliveryAgain}>Check again</button>
           </div>
         </section>
       </div> : null}
@@ -269,7 +291,6 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
                </fieldset>
                 {expired ? <p className="notice" role="status">This plan expired. Go back and review a fresh plan; your request is still here.</p> : null}
                 {baseChanged ? <p className="notice" role="status">GitHub main changed. Go back to review a fresh plan on the new commit.</p> : null}
-                {!runnerReady && !available.isFetching ? <p className="notice" role="status">{available.data?.runner === 'NotConfigured' ? 'The local coding runner is not configured for this repository.' : 'Start the local Podman runner before implementation.'} <button className="button button-secondary" type="button" onClick={() => void available.refetch()}>Check runner again</button></p> : null}
                </> : briefId ? <>
                    {!available.isFetching && !draft.isPending ? <p role="status">{enabled
                      ? 'Setup is ready. Select Review plan to prepare the plan for this saved feature.'

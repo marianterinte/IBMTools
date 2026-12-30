@@ -17,6 +17,7 @@ internal sealed partial class DishRatingPreview(IConfiguration config, IHostAppl
     private const string FeatureLabel = "devprism.preview-feature";
     private const string MachineName = "podman-machine-default";
     private const string ConnectionUnavailable = "The rootless Podman connection is unavailable. Check podman-machine-default in Podman Desktop, then check status again.";
+    private static readonly SemaphoreSlim MachineStart = new(1);
     private static readonly HttpClient Readiness = new(new SocketsHttpHandler
     {
         UseProxy = false, UseCookies = false, AllowAutoRedirect = false,
@@ -469,44 +470,76 @@ internal sealed partial class DishRatingPreview(IConfiguration config, IHostAppl
     }
 
     /// <summary>Queries only the selected Podman connection and never falls back to rootful.</summary>
-    private static async Task<bool> IsRootlessConnectionReady(Profile profile, CancellationToken ct)
+    private static Task<bool> IsRootlessConnectionReady(Profile profile, CancellationToken ct) => IsRootlessConnectionReady(profile.Podman, ct);
+
+    private static async Task<bool> IsRootlessConnectionReady(string podman, CancellationToken ct)
     {
         using var probe = CancellationTokenSource.CreateLinkedTokenSource(ct);
         probe.CancelAfter(TimeSpan.FromSeconds(4));
         try
         {
-            return await Run(profile, ["info", "--format", "{{.Host.Security.Rootless}}"], probe.Token) is { Exit: 0, Output: "true" };
+            return await Run(podman, ["info", "--format", "{{.Host.Security.Rootless}}"], probe.Token) is { Exit: 0, Output: "true" };
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
     }
 
     /// <summary>Inspects the existing Windows machine with the local CLI, independently of its remote socket.</summary>
-    private static async Task<string?> InspectMachineState(Profile profile, CancellationToken ct)
+    private static Task<string?> InspectMachineState(Profile profile, CancellationToken ct) => InspectMachineState(profile.Podman, ct);
+
+    private static async Task<string?> InspectMachineState(string podman, CancellationToken ct)
     {
         if (!OperatingSystem.IsWindows()) return null;
-        var result = await Run(profile, ["machine", "inspect", "--format", "{{.State}}", MachineName], ct, machineCommand: true);
+        var result = await Run(podman, ["machine", "inspect", "--format", "{{.State}}", MachineName], ct, machineCommand: true);
         return result.Exit == 0 ? result.Output : null;
     }
 
-    /// <summary>Starts only the pre-existing named VM; it never initializes, reconfigures, or stops a machine.</summary>
-    private static async Task StartPodman(Profile profile, CancellationToken ct)
+    internal static async Task<string?> ReadRunnerMachine(string podman, CancellationToken ct)
     {
-        if (await IsRootlessConnectionReady(profile, ct)) return;
-        var state = await InspectMachineState(profile, ct);
-        if (state == "stopped")
-        {
-            var result = await Run(profile, ["machine", "start", "--no-info", MachineName], ct, machineCommand: true);
-            if (result.Exit != 0 && await InspectMachineState(profile, ct) is not ("running" or "starting"))
-                throw new PreviewFailure("Podman did not start. Retry here or start the existing machine in Podman Desktop.");
-        }
-        else if (state is not ("running" or "starting")) throw new PreviewFailure(ConnectionUnavailable);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(6));
+        try { return await InspectMachineState(podman, deadline.Token); }
+        catch (Exception error) when (IsOperationFailure(error) && !ct.IsCancellationRequested) { return null; }
+    }
 
-        for (var attempt = 0; attempt < 12; attempt++)
+    internal static async Task<string?> StartRunnerMachine(string podman, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(90));
+        try
         {
-            if (await IsRootlessConnectionReady(profile, ct)) return;
-            await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            await StartPodman(podman, deadline.Token);
+            return null;
         }
-        throw new PreviewFailure("Podman was started, but its rootless connection is not ready. Check the podman-machine-default connection in Podman Desktop.");
+        catch (Exception error) when (IsOperationFailure(error) && !ct.IsCancellationRequested)
+        { return Explain(error, "Prism could not confirm Podman startup. Check the local machine and try again."); }
+    }
+
+    /// <summary>Starts only the pre-existing named VM; it never initializes, reconfigures, or stops a machine.</summary>
+    private static Task StartPodman(Profile profile, CancellationToken ct) => StartPodman(profile.Podman, ct);
+
+    private static async Task StartPodman(string podman, CancellationToken ct)
+    {
+        await MachineStart.WaitAsync(ct);
+        try
+        {
+            if (await IsRootlessConnectionReady(podman, ct)) return;
+            var state = await InspectMachineState(podman, ct);
+            if (state == "stopped")
+            {
+                var result = await Run(podman, ["machine", "start", "--no-info", MachineName], ct, machineCommand: true);
+                if (result.Exit != 0 && await InspectMachineState(podman, ct) is not ("running" or "starting"))
+                    throw new PreviewFailure("Podman did not start. Retry here or start the existing machine in Podman Desktop.");
+            }
+            else if (state is not ("running" or "starting")) throw new PreviewFailure(ConnectionUnavailable);
+
+            for (var attempt = 0; attempt < 12; attempt++)
+            {
+                if (await IsRootlessConnectionReady(podman, ct)) return;
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            }
+            throw new PreviewFailure("The Podman machine is running, but its rootless connection is not ready. Check podman-machine-default in Podman Desktop.");
+        }
+        finally { MachineStart.Release(); }
     }
 
     /// <summary>Resolves the owned pod by exact name and label, never adopting an unrelated workload.</summary>
@@ -629,9 +662,11 @@ internal sealed partial class DishRatingPreview(IConfiguration config, IHostAppl
     }
 
     /// <summary>Invokes Podman without a host shell, using bounded output and a minimal environment.</summary>
-    private static async Task<(int Exit, string Output)> Run(Profile profile, string[] args, CancellationToken ct, bool machineCommand = false)
+    private static Task<(int Exit, string Output)> Run(Profile profile, string[] args, CancellationToken ct) => Run(profile.Podman, args, ct);
+
+    private static async Task<(int Exit, string Output)> Run(string podman, string[] args, CancellationToken ct, bool machineCommand = false)
     {
-        var start = new ProcessStartInfo(profile.Podman) { UseShellExecute = false, CreateNoWindow = true,
+        var start = new ProcessStartInfo(podman) { UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
         start.Environment.Clear();
         foreach (var name in new[] { "PATH", "SystemRoot", "WINDIR", "PROGRAMDATA", "USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "XDG_RUNTIME_DIR" })

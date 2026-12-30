@@ -7,7 +7,8 @@ using static OpenCodeModelProbe;
 internal static partial class ProjectChatEndpoints
 {
     internal sealed record WizardCapability(bool Enabled, string? Blocker = null, string? Reason = null, string? Runner = null,
-        WizardPrerequisites? Prerequisites = null);
+        WizardPrerequisites? Prerequisites = null, WizardRunnerDiagnostic? RunnerDiagnostic = null);
+    internal sealed record WizardRunnerDiagnostic(string Message, bool CanStartPodman = false);
     internal sealed record WizardPrerequisites(bool RepositoryConfigured, string Model, string Runner, bool BoardConfigured);
     internal sealed record WizardSetup(string RepositoryStatus, string? Commit, string BoardStatus, bool HasBoardWriteGrant,
         string[] Columns, DateTimeOffset ObservedAt, string? RepositoryBranch = null, string? RepositoryMessage = null);

@@ -19,6 +19,8 @@ internal static partial class ProjectChatEndpoints
         MapFeatureBriefs(project);
         MapFeatureVisuals(project);
         project.MapGet("/feature-plans/availability", WizardAvailability).Produces<WizardCapability>().Produces(404).ProducesProblem(503);
+        project.MapPost("/feature-plans/runner/podman/start", StartWizardPodman).Produces(204)
+            .ProducesProblem(403).Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapPost("/feature-plans/check", CheckWizardSetup).Produces<WizardSetup>().Produces(404).ProducesProblem(409).ProducesProblem(503);
         project.MapPost("/feature-plans", DraftWizardPlan).Produces<WizardDraft>().ProducesValidationProblem().Produces(404)
             .ProducesProblem(409).ProducesProblem(422).ProducesProblem(429).ProducesProblem(502).ProducesProblem(503).ProducesProblem(504);
@@ -54,8 +56,9 @@ internal static partial class ProjectChatEndpoints
         var repo = GitHubRepoRef.Parse(project.GitHubRepository);
         var repoConfigured = project is { BackendStack: ".NET", FrontendStack: "React" } && repo is not null;
         var managed = ProjectEndpoints.ManagedSource(project);
-        var configured = repoConfigured && (managed is null ? runner.IsFeatureConfigured(projectId, repo!) : runner.CanRunManaged(project));
-        var runnerStatus = !configured ? "NotConfigured" : await runner.IsFeatureRunnerReady(ct, managed is not null) ? "Ready" : "Unavailable";
+        var configured = repoConfigured && HasWizardRunner(project, repo!, runner);
+        var diagnostic = configured ? await DiagnoseWizardRunner(runner, managed is not null, ct) : null;
+        var runnerStatus = !configured ? "NotConfigured" : diagnostic is null ? "Ready" : "Unavailable";
         var aiStatus = profiles.Find(IbmProfiles.CodingAgents)?.PrepareTest(out _) ?? TestState.KeyRequired;
         var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
         var boardConfigured = tracker is not null && TryWizardBoard(tracker, out _);
@@ -67,12 +70,53 @@ internal static partial class ProjectChatEndpoints
             managed is not null ? "This project's runner workspace is on the PC that finished setup."
                 : "This project has no local coding runner. Complete delivery setup for a Prism-created repository or use Team review.", runnerStatus, checks));
         if (managed is not null && workspace.GrantFor(managed.Repository) is null)
-            return Results.Ok(new WizardCapability(false, "RepositoryAuthorization", RepositoryReadMessage("RepositoryAuthorization", true), runnerStatus, checks));
-        if (managed is not null && runnerStatus != "Ready")
-            return Results.Ok(new WizardCapability(false, "RunnerUnavailable", "Start rootless Podman and check the local runner images, then check again.", runnerStatus, checks));
+            return Results.Ok(new WizardCapability(false, "RepositoryAuthorization", RepositoryReadMessage("RepositoryAuthorization", true), runnerStatus, checks, diagnostic));
+        if (diagnostic is not null)
+            return Results.Ok(new WizardCapability(false, "RunnerUnavailable", diagnostic.Message, runnerStatus, checks, diagnostic));
         if (aiStatus != TestState.Ready) return Results.Ok(new WizardCapability(false, "AiSettings",
             "Select OpenCode and save its key and model in AI settings.", runnerStatus, checks));
         return Results.Ok(new WizardCapability(true, Runner: runnerStatus, Prerequisites: checks));
+    });
+
+    private static bool HasWizardRunner(ProjectRecord project, string repo, DotNetReactBootstrap runner) =>
+        ProjectEndpoints.ManagedSource(project) is null ? runner.IsFeatureConfigured(project.Id, repo) : runner.CanRunManaged(project);
+
+    private static async Task<WizardRunnerDiagnostic?> DiagnoseWizardRunner(DotNetReactBootstrap runner, bool managed, CancellationToken ct)
+    {
+        var check = await runner.ProbeFeatureRunner(ct, managed, quickConnectionCheck: true);
+        switch (check)
+        {
+            case DotNetReactBootstrap.RunnerCheck.Ready: return null;
+            case DotNetReactBootstrap.RunnerCheck.ToolsUnavailable:
+                return new("The local runner profile is incomplete. Check the Podman executable and the pinned React image in the workstation configuration.");
+            case DotNetReactBootstrap.RunnerCheck.DotNetUnavailable:
+                return new("Rootless Podman is reachable, but the .NET runner image did not pass the local checks.");
+            case DotNetReactBootstrap.RunnerCheck.ReactUnavailable:
+                return new("Rootless Podman is reachable, but the React runner image did not pass the local checks.");
+        }
+
+        var machine = runner.FeaturePodmanPath(managed) is { } podman ? await DishRatingPreview.ReadRunnerMachine(podman, ct) : null;
+        return machine switch
+        {
+            "stopped" => new("The local Podman machine is stopped. Start it here to enable the coding runner.", CanStartPodman: true),
+            "starting" => new("The Podman machine is starting. Check again once the rootless connection is ready."),
+            "running" => new("The Podman machine is running, but its rootless connection is not responding. Check podman-machine-default in Podman Desktop."),
+            _ => new("Prism could not determine the Podman machine state or reach its rootless connection. Check podman-machine-default in Podman Desktop, then try again."),
+        };
+    }
+
+    /// <summary>Starts only the existing runner machine using the server-owned profile for this project.</summary>
+    private static Task<IResult> StartWizardPodman(Guid projectId, DevPrismDbContext db, IConfiguration configuration,
+        DotNetReactBootstrap runner, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
+    {
+        var project = await db.Projects.AsNoTracking().SingleOrDefaultAsync(row => row.Id == projectId, ct);
+        if (project is null) return Results.NotFound();
+        if (project is not { BackendStack: ".NET", FrontendStack: "React" } || GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo
+            || !HasWizardRunner(project, repo, runner) || runner.FeaturePodmanPath(ProjectEndpoints.ManagedSource(project) is not null) is not { } podman)
+            return Conflict("This project does not have a configured local coding runner.");
+
+        var error = await DishRatingPreview.StartRunnerMachine(podman, ct);
+        return error is null ? Results.NoContent() : Results.Problem(statusCode: 503, title: error);
     });
 
     /// <summary>Checks the exact repository and tracker without calling IBM, Figma or writing to GitHub.</summary>

@@ -71,17 +71,29 @@ internal sealed partial class DotNetReactBootstrap
     internal const string StartRunner = "Check that rootless Podman can start both pinned delivery images with the required isolation and process limits.";
 
     /// <summary>Checks the local runner before a job spends model tokens or creates a tracking task.</summary>
-    internal async Task<bool> IsFeatureRunnerReady(CancellationToken ct, bool managed = false)
+    internal async Task<bool> IsFeatureRunnerReady(CancellationToken ct, bool managed = false) =>
+        await ProbeFeatureRunner(ct, managed) == RunnerCheck.Ready;
+
+    internal enum RunnerCheck { Ready, ToolsUnavailable, ConnectionUnavailable, DotNetUnavailable, ReactUnavailable }
+
+    internal async Task<RunnerCheck> ProbeFeatureRunner(CancellationToken ct, bool managed, bool quickConnectionCheck = false)
     {
-        if (RunnerTools(managed) is not { } tools) return false;
+        if (RunnerTools(managed) is not { } tools) return RunnerCheck.ToolsUnavailable;
         var (podman, nodeImage) = tools;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(24));
+        var failure = RunnerCheck.ConnectionUnavailable;
         try
         {
-            if (await Invoke(podman, ["info", "--format", "{{.Host.Security.Rootless}}"], null, deadline.Token) is not { Exit: 0, Output: "true" }) return false;
-            foreach (var image in new[] { DotNetImage, nodeImage })
+            using (var connection = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token))
             {
+                if (quickConnectionCheck) connection.CancelAfter(TimeSpan.FromSeconds(6));
+                if (await Invoke(podman, ["info", "--format", "{{.Host.Security.Rootless}}"], null, connection.Token)
+                    is not { Exit: 0, Output: "true" }) return failure;
+            }
+            foreach (var (image, imageFailure) in new[] { (DotNetImage, RunnerCheck.DotNetUnavailable), (nodeImage, RunnerCheck.ReactUnavailable) })
+            {
+                failure = imageFailure;
                 // Debian's dash does not implement ulimit -u. Verify the inherited soft and hard Linux limits directly.
                 const string probe = """
                     test -w /work && test -w /tmp &&
@@ -90,11 +102,11 @@ internal sealed partial class DotNetReactBootstrap
                     """;
                 var ping = await Invoke(podman, ["run", "--rm", "--pull=never", .. RunnerIsolation, "--timeout=8", "--entrypoint=sh", image,
                     "-c", probe], null, deadline.Token);
-                if (ping is not { Exit: 0, Output: "Prism runner ready" }) return false;
+                if (ping is not { Exit: 0, Output: "Prism runner ready" }) return failure;
             }
-            return true;
+            return RunnerCheck.Ready;
         }
-        catch (Exception error) when (!ct.IsCancellationRequested && error is (OperationCanceledException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception)) { return false; }
+        catch (Exception error) when (!ct.IsCancellationRequested && error is (OperationCanceledException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception)) { return failure; }
     }
 
     internal const string MainMoved = "GitHub's main branch has advanced. Draft the request again to review a plan based on the current main.";
