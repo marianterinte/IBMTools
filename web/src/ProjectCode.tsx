@@ -69,6 +69,7 @@ function RepositoryBrowser({ api, projectId, settings, canManage, repository, au
   const [directory, setDirectory] = useState('')
   const [selected, setSelected] = useState<NonNullable<Repository['snapshot']['files']>[number]>()
   const [filter, setFilter] = useState('')
+  const [wrap, setWrap] = useState(true)
   const [folderTarget, setFolderTarget] = useState<FolderTarget>()
   const [managingBranches, setManagingBranches] = useState<{ repository: string; branches: string[]; defaultBranch?: string; truncated: boolean }>()
   const [created, setCreated] = useState<FolderCommit>()
@@ -166,14 +167,16 @@ function RepositoryBrowser({ api, projectId, settings, canManage, repository, au
           {!search && !available.length && !folders.length ? <p>No files are listed in this folder.</p> : null}
         </div>
         <div className="code-file-preview">
-          {selected ? <h3>{selected.path}</h3> : <p>Select a file to preview it.</p>}
+          {selected ? <div className="code-preview-heading"><h3>{selected.path}</h3>
+            {excerpt ? <ToggleSwitch checked={wrap} onChange={setWrap}>Wrap lines</ToggleSwitch> : null}
+          </div> : <p>Select a file to preview it.</p>}
           {selected?.previewable && file.isPending ? <p role="status">Reading file…</p> : null}
           {selected && !selected.previewable ? <p>Preview unavailable for this file. Open it in GitHub.</p> : null}
           {file.error ? <p className="notice error" role="alert">{file.error.message}</p> : null}
           {file.data?.snapshot.status && file.data.snapshot.status !== 'Ready' ? <p className="notice" role="status">
             {messages[file.data.snapshot.status] ?? `File unavailable (${file.data.snapshot.status}).`}</p> : null}
-          {excerpt ? <pre className="code-lines" tabIndex={0}><code>{excerpt.text.trim().length === 0 ? '(Empty file)' : excerpt.text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n').map((line, index) =>
-            <span key={index} data-line={index + 1}>{line || ' '}{'\n'}</span>)}</code></pre> : null}
+          {excerpt ? <pre className="code-lines" data-wrap={wrap} tabIndex={0}><code>{excerpt.text.length === 0 ? '(Empty file)' : excerpt.text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map((line, index) =>
+            <span key={index} data-line={index + 1}><span>{line || ' '}</span></span>)}</code></pre> : null}
         </div>
       </div>
     </> : null}

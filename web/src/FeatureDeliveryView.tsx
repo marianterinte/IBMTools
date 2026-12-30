@@ -7,6 +7,7 @@ import { Badge, BusyStatus, CreateDialog, Icon, Spinner } from './WorkspaceUi'
 import { FeatureCodeReview, type TestedChange } from './FeatureCodeReview'
 import { FeatureActivity } from './FeatureActivity'
 import { FeatureBranchPreview } from './FeatureBranchPreview'
+import { FeatureBriefPublication } from './FeatureBriefPublication'
 import { MergedFeaturePreview } from './AppPreview'
 import { useTrackerSettings } from './projectTrackerApi'
 import { useWorkspaceSession } from './workspaceSessionContext'
@@ -175,6 +176,8 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
          onClick={() => openIntegration(target)}>Review and merge <Icon name="arrow" /></button></div>
     </div> : null}
     <DeliveryArtifacts projectId={projectId} featureId={featureId} delivery={delivery} pullRead={pullRead} pullVerified={Boolean(remotePull)} />
+    {canManage && !active && selectedBoard && (delivery.publication?.issueUrl || delivery.state === 'ReadyToPublish') && !delivery.publication?.boardUrl
+      ? <FeatureBriefPublication projectId={projectId} featureId={featureId} delivery={delivery} /> : null}
     {checksPassed ? <p className="secondary">{delivery.checkProfile ? `${deliveryCheckProfiles[delivery.checkProfile]}. ` : ''}Other criteria may need manual verification.</p> : null}
     <DeliveryCriteriaCoverage delivery={delivery} head={remotePull?.head ?? evidence?.run.commit} />
     {evidence?.run.output ? <details><summary>Build and test output</summary><pre className="delivery-diff" tabIndex={0}>{evidence.run.output}</pre></details> : null}

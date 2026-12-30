@@ -5,6 +5,8 @@ import { useNavigate } from 'react-router'
 import { featureLinksKey, saveBoardLink } from './boardLinkApi'
 import { CreateDialog, Icon } from './WorkspaceUi'
 import { kindLabel, registryParams, type RegistryPage } from './featureRegistry'
+import { FeatureBoardStatus } from './FeatureSourceDetails'
+import { useTrackerSettings } from './projectTrackerApi'
 type LinkList = { items: { id: string; itemId: string; title: string; sourceUrl: string | null; observedAt: string }[]; truncated: boolean }
 
 /** Loads the scoped read model, not the external board. */
@@ -64,6 +66,7 @@ export function FeatureBoardLinks({ projectId, featureId, canManage }: { project
   const url = `/api/v1/projects/${projectId}/features/${featureId}/board-links`
   const key = featureLinksKey(projectId, featureId)
   const links = useQuery({ queryKey: key, queryFn: ({ signal }) => read<LinkList>(url, signal), retry: false })
+  const tracker = useTrackerSettings(projectId)
   const remove = useMutation({
     mutationFn: async (linkId: string) => {
       const response = await fetch(`${url}/${linkId}`, { method: 'DELETE', cache: 'no-store' })
@@ -76,6 +79,7 @@ export function FeatureBoardLinks({ projectId, featureId, canManage }: { project
     {links.isPending ? <p role="status">Loading local links…</p> : null}
     {links.error || remove.error ? <p className="notice error" role="alert">{(remove.error ?? links.error)?.message}</p> : null}
     {links.data?.items.length === 0 ? <p>No board cards linked.</p> : null}
+    {links.data?.items.length === 1 && tracker.data?.active?.provider === 'GitHubProjects' ? <FeatureBoardStatus projectId={projectId} featureId={featureId} /> : null}
     {links.data?.items.length ? <ul className="compact-list saved-source-links">
       {links.data.items.map((link) => <li key={link.id}>
         <strong className="record-text">{link.title}</strong>

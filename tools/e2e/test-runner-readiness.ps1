@@ -1,4 +1,5 @@
 #Requires -Version 7.4
+# Contract: docs/livrare.md. Verify the isolated runner probe used before accepting implementation.
 # Runs the production probe against the two already-installed runner images. No pulls, mounts, or provider requests.
 param([string]$NodeImage)
 $ErrorActionPreference = 'Stop'
@@ -19,13 +20,15 @@ if (!$NodeImage) {
 if (!$sdk -or !$probe -or $NodeImage -cnotmatch '\A[a-f0-9]{64}\z' -or $isolation -notcontains '--ulimit=nproc=256:256') {
     throw 'Expected the pinned .NET SDK, the configured Node image and the production isolation probe.'
 }
+$rootless = podman.exe --connection podman-machine-default info --format '{{.Host.Security.Rootless}}'
+if ($LASTEXITCODE -ne 0 -or $rootless -cne 'true') { throw 'The wizard requires a working rootless Podman connection.' }
 foreach ($image in $sdk, $NodeImage) {
-    $output = $probe | podman.exe --connection podman-machine-default run --rm --pull=never @isolation --timeout=8 --entrypoint=sh -i $image -s
+    $output = podman.exe --connection podman-machine-default run --rm --pull=never @isolation --timeout=8 --entrypoint=sh $image -c $probe
     if ($LASTEXITCODE -ne 0 -or $output -cne 'Prism runner ready') { throw 'Installed image failed the production probe.' }
     # An artificially lower limit can prevent crun from starting at all on a busy shared UID.
     $negative = $probe.Replace('$3 == 256 && $4 == 256', '$3 == 255 && $4 == 255')
     if ($negative -ceq $probe) { throw 'The negative control did not change the probe expectation.' }
-    $negative | podman.exe --connection podman-machine-default run --rm --pull=never @isolation --timeout=8 --entrypoint=sh -i $image -s
+    podman.exe --connection podman-machine-default run --rm --pull=never @isolation --timeout=8 --entrypoint=sh $image -c $negative
     if ($LASTEXITCODE -ne 1) { throw 'Probe did not reject the wrong process limit.' }
 }
 Write-Host 'Production readiness probe passed on .NET and Node and rejected the wrong process limit on each image.'

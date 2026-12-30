@@ -391,8 +391,12 @@ form { min-width: 0; }
 .code-file-preview { min-width: 0; }
 .code-file-preview h3 { overflow-wrap: anywhere; }
 .code-lines { padding: 12px; max-height: 65vh; overflow: auto; background: var(--surface-low); border: 1px solid var(--line); border-radius: 8px; }
-.code-lines span { display: inline-block; min-width: 100%; }
-.code-lines span::before { content: attr(data-line); display: inline-block; width: 4ch; margin-inline-end: 2ch; text-align: right; opacity: .65; user-select: none; }
+.code-lines code { display: block; min-inline-size: max-content; }
+.code-lines code > span { display: block; min-block-size: 1lh; }
+.code-lines code > span::before { content: attr(data-line); display: inline-block; width: 4ch; margin-inline-end: 2ch; text-align: right; opacity: .65; user-select: none; }
+.code-lines[data-wrap='true'] code { min-inline-size: 0; }
+.code-lines[data-wrap='true'] code > span { display: grid; grid-template-columns: 6ch minmax(0, 1fr); white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-preview-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
 @media (max-width: 760px) { .code-browser { grid-template-columns: minmax(0, 1fr); } }
 :root :is(.button.wizard-blue, .feature-designer .button, .feature-wizard .wizard-form .button, .feature-wizard .wizard-setup-summary .button, .new-project-dialog .create-dialog-actions .button, .feature-adjustment-dialog .create-dialog-actions .button) {
   min-height: 2.75rem; background: #2563bb; border-color: #79adff; color: #fff; box-shadow: none;

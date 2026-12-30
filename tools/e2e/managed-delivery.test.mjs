@@ -1,4 +1,4 @@
-// ADR-42. Real Chrome, PostgreSQL, Git and Podman; GitHub and IBM are synthetic.
+// Contract: docs/runner-gestionat.md and docs/livrare.md. Real Chrome, PostgreSQL, Git and Podman with synthetic providers.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
@@ -95,9 +95,9 @@ test('create and resume managed delivery and review the exact tested branch in i
     await page.getByRole('button', { name: 'New project', exact: true }).click()
     let dialog = page.getByRole('dialog')
     await dialog.getByLabel('Project name').fill('Managed Catalog')
-    await dialog.getByLabel('Backend', { exact: true }).selectOption('.NET')
-    await dialog.getByLabel('Frontend', { exact: true }).selectOption('React')
-    await dialog.getByRole('switch', { name: 'Initialize starter app' }).check()
+    assert.equal(await dialog.getByLabel('Backend', { exact: true }).inputValue(), '.NET')
+    assert.equal(await dialog.getByLabel('Frontend', { exact: true }).inputValue(), 'React')
+    assert.equal(await dialog.getByRole('switch', { name: 'Initialize starter app' }).isChecked(), true)
     await dialog.getByRole('button', { name: 'Continue to integrations' }).click()
     await dialog.getByRole('switch', { name: 'Create private GitHub repo and board', exact: true }).click()
     await dialog.getByRole('button', { name: 'Authorize GitHub setup', exact: true }).click()
@@ -213,6 +213,19 @@ test('create and resume managed delivery and review the exact tested branch in i
     assert.equal(git(remote, 'rev-parse', 'main'), baseline)
     t.diagnostic(`Local and linked PR previews served ${head.slice(0, 12)} on a separate port; wrong, moved and unlinked heads were refused.`)
 
+    const sharePath = `${api}/features/${feature}/brief-publication`
+    const shareReview = await request(page, sharePath)
+    assert.equal(shareReview.status, 200)
+    assert.equal(shareReview.data.approval?.operation, 'VerifyAndLink', shareReview.data.reason)
+    assert.equal(shareReview.data.approval.issueUrl, published.data.publication.issueUrl)
+    const shared = await request(page, sharePath, 'POST', { approved: true, review: shareReview.data.approval })
+    assert.equal(shared.status, 200, shared.data?.title)
+    assert.ok(shared.data.publication.boardUrl, shared.data.publication.message)
+    assert.equal(shared.data.publication.issueUrl, published.data.publication.issueUrl)
+    assert.equal(shared.data.publication.pullRequest.number, number)
+    assert.equal(shared.data.evidence.run.commit, head)
+    assert.equal(shared.data.state, 'Published')
+
     const earlier = await createFromApi(page, 'managed-resume')
     const old = `/projects/${earlier.id}`
     const oldApi = `/api/v1${old}`
@@ -227,6 +240,12 @@ test('create and resume managed delivery and review the exact tested branch in i
     await page.getByRole('button', { name: 'Save feature', exact: true }).click()
     await page.waitForURL(/\/features\/[a-f0-9-]{36}$/)
     const existing = new URL(page.url()).pathname
+    const boardReview = page.getByRole('dialog', { name: 'Review GitHub publication', exact: true })
+    await boardReview.getByRole('button', { name: 'Close', exact: true }).click()
+    await boardReview.waitFor({ state: 'hidden' })
+    const earlierBrief = (await request(page, `/api/v1${existing}/delivery`)).data
+    assert.equal(earlierBrief.state, 'BriefSaved')
+    assert.equal(earlierBrief.publication, null)
     await page.getByRole('link', { name: 'Implement feature', exact: true }).click()
     await page.getByRole('link', { name: 'Open delivery setup' }).click()
     await request(page, '/api/v1/mcp/github/disconnect', 'POST')
@@ -240,10 +259,37 @@ test('create and resume managed delivery and review the exact tested branch in i
     await verifiedRuntime(page, earlier.id, result.commit)
     await page.goto(existing)
     await page.getByRole('heading', { name: 'Existing catalog brief', exact: true }).waitFor()
+    await page.getByRole('link', { name: 'Implement feature', exact: true }).click()
+    await page.getByText('Setup is ready. Select Review plan to prepare the plan for this saved feature.').waitFor()
+    assert.equal((await request(page, `/api/v1${existing}/delivery`)).data.state, 'BriefSaved')
     const fresh = (await request(page, oldApi)).data
     const repeated = await request(page, `${oldApi}/setup/delivery`, 'POST', { approved: true, version: fresh.version, repository: earlier.gitHubRepository })
     assert.equal(repeated.data.commit, result.commit)
     assert.equal(git(join(scope, 'remotes', 'managed-resume.git'), 'rev-list', '--count', 'main'), '2')
+
+    const local = await request(page, `${oldApi}/features`, 'POST', { name: 'Review catalog copy', key: 'review-catalog-copy', description: 'Check the catalog card text.' })
+    assert.equal(local.status, 201)
+    const localShare = `${oldApi}/features/${local.data.id}/brief-publication`
+    const localReview = (await request(page, localShare)).data
+    assert.equal(localReview.approval?.operation, 'CreateAndLink', localReview.reason)
+    const localPublished = await request(page, localShare, 'POST', { approved: true, review: localReview.approval })
+    assert.equal(localPublished.status, 200, localPublished.data?.title)
+    assert.equal(localPublished.data.state, 'BriefPublished', localPublished.data.publication.message)
+    assert.ok(localPublished.data.publication.boardUrl)
+    assert.equal(localPublished.data.publication.pullRequest, null)
+    assert.equal((await request(page, localShare)).data.approval.operation, 'VerifyAndLink')
+    const tracker = (await request(page, `${oldApi}/tracker`)).data.active
+    const importPath = `${oldApi}/tracker/${tracker.version}/board/import`
+    const imported = await request(page, importPath, 'POST')
+    assert.equal(imported.status, 200, imported.data?.title)
+    assert.deepEqual(imported.data, { imported: 1, linked: 1, skipped: 0, truncated: false })
+    assert.deepEqual((await request(page, importPath, 'POST')).data, { imported: 0, linked: 0, skipped: 0, truncated: false })
+    const importedBoard = (await request(page, `${oldApi}/tracker/${tracker.version}/board/read`, 'POST')).data.board
+    assert.equal(importedBoard.items.find(card => card.id === '1001').linkedFeatureId, local.data.id)
+    const external = importedBoard.items.find(card => card.id === '1002')
+    assert.ok(external.linkedFeatureId)
+    assert.equal((await request(page, `${oldApi}/features/${external.linkedFeatureId}`)).data.name, 'Created in GitHub')
+    t.diagnostic('Published a plain Prism feature to its board and attached an existing delivery issue without changing its PR or tested commit.')
 
     const changed = await createFromApi(page, 'managed-changed')
     const changedRemote = join(scope, 'remotes', 'managed-changed.git')

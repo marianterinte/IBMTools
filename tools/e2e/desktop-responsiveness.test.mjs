@@ -1,3 +1,4 @@
+// Contract: docs/livrare.md and docs/workspace.md. Chrome serves the built UI with synthetic APIs.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
@@ -344,12 +345,14 @@ test('New feature shows progress for runner checks, GitHub checks, plan and appr
   const draft = gate()
   const execute = gate()
   const plan = `${api}/feature-plans`
+  const requestText = 'Reject overlapping reservations.'
   await withPage(async page => {
     await page.goto(`${origin}${projectPath}/features/new`)
-    await page.getByLabel('Describe the feature').fill('Reject overlapping reservations.')
+    await page.getByLabel('Describe the feature').fill(requestText)
     await page.getByRole('button', { name: 'Next', exact: true }).click()
     await page.getByRole('button', { name: 'Skip design', exact: true }).click()
     await page.getByRole('progressbar', { name: 'Checking delivery setup' }).waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Review plan', exact: true }).count(), 0)
     availability.release({ json: { enabled: true, runner: 'Ready' } })
     await page.getByText('GitHub access', { exact: true }).click()
     await page.getByRole('button', { name: 'Check GitHub access', exact: true }).click()
@@ -359,15 +362,30 @@ test('New feature shows progress for runner checks, GitHub checks, plan and appr
     await page.getByRole('progressbar', { name: 'Preparing your plan' }).waitFor()
     const proposal = { ...delivery.proposal, acceptanceCriteria: ['The second reservation is rejected.', 'The first reservation remains saved.'] }
     draft.release({ json: { kind: 'proposal', planId: featureId, base: delivery.base, repository: delivery.repository, proposal } })
+    await page.getByText('Not configured · optional for code delivery').waitFor()
+    await page.getByLabel('Criterion 2', { exact: true }).fill('The original reservation remains visible.')
     await page.getByRole('button', { name: 'Start implementation', exact: true }).click()
     await page.getByRole('progressbar', { name: 'Submitting approved plan' }).waitFor()
+    assert.equal(new URL(page.url()).pathname, `${projectPath}/features/new`)
     execute.release({ status: 202, json: { featureId } })
     await page.waitForURL(`**${featurePath}?tab=delivery`)
-  }, async path => {
+  }, async (path, request) => {
+    if (path === `${api}/tracker`) return { json: { active: null } }
     if (path === `${plan}/availability`) return availability.result
     if (path === `${plan}/check`) return check.result
-    if (path === plan) return draft.result
-    if (path === `${plan}/${featureId}/execute`) return execute.result
+    if (path === plan) {
+      const body = request.postDataJSON()
+      assert.equal(body.request, requestText)
+      assert.equal(body.allowIbm, true)
+      assert.ok(body.requestId)
+      return draft.result
+    }
+    if (path === `${plan}/${featureId}/execute`) {
+      const body = request.postDataJSON()
+      assert.equal(body.approved, true)
+      assert.deepEqual(body.proposal.acceptanceCriteria, ['The second reservation is rejected.', 'The original reservation remains visible.'])
+      return execute.result
+    }
   })
 })
 
@@ -446,6 +464,9 @@ test('New feature passes the request to optional design and restores it on retur
     assert.equal(await page.getByLabel('Figma frame').count(), 0)
     await page.getByRole('button', { name: 'Next', exact: true }).click()
     await page.getByLabel('Design option').selectOption('manual')
+    const steps = page.getByRole('list', { name: 'Delivery steps' })
+    assert.match(await steps.locator('[aria-current="step"]').innerText(), /Design/)
+    assert.equal(await page.getByRole('button', { name: 'Use specification only', exact: true }).count(), 0)
     assert.equal(await page.getByLabel('Specification', { exact: true }).inputValue(), request.slice(0, 2000))
     assert.equal(await page.getByLabel('Provider', { exact: true }).inputValue(), 'PenpotLocal')
     assert.deepEqual(await page.getByLabel('Provider', { exact: true }).locator('option').allTextContents(), ['Penpot'])
@@ -462,6 +483,7 @@ test('New feature previews Penpot design in the wizard and saves it without a ca
   ] }
   let saved
   let canvasWrites = 0
+  const publicationRequests = []
   await withPage(async page => {
     await page.goto(`${origin}${projectPath}/features/new`)
     await page.getByLabel('Describe the feature').fill('Make an accessible room reservation form.')
@@ -481,7 +503,13 @@ test('New feature previews Penpot design in the wizard and saves it without a ca
     await page.reload()
     await page.getByRole('img', { name: 'Selected design preview' }).waitFor()
     await page.getByRole('button', { name: 'Save feature', exact: true }).click()
-    await page.waitForURL(`**${featurePath}?tab=design`)
+    await page.waitForURL(`**${featurePath}`)
+    const review = page.getByRole('dialog', { name: 'Review GitHub publication' })
+    await review.getByText('Reviewed room reservation form.', { exact: true }).waitFor()
+    await review.getByRole('button', { name: 'Close', exact: true }).click()
+    await review.waitFor({ state: 'hidden' })
+    await page.getByRole('link', { name: 'Design', exact: true }).waitFor()
+    assert.deepEqual(publicationRequests, ['GET'])
     assert.deepEqual(saved.designPreview, layout)
     assert.equal(saved.title, 'Room reservation form')
     assert.equal(canvasWrites, 0)
@@ -489,11 +517,71 @@ test('New feature previews Penpot design in the wizard and saves it without a ca
     if (path === api) return { json: { ...project, integrations: [{ provider: 'Penpot', state: 'Created', url: 'http://127.0.0.1:9001/' }] } }
     if (path === `${api}/feature-briefs/penpot/destination`) return { json: { status: 'PluginNotConnected' } }
     if (path === `${api}/feature-briefs/generate`) return { json: { layout } }
-    if (path === `${api}/feature-briefs/penpot`) canvasWrites++
+    if (path === `${api}/feature-briefs/penpot` && request.method() === 'POST') canvasWrites++
     if (path === `${api}/feature-briefs`) {
       saved = request.postDataJSON()
       return { status: 201, json: { featureId } }
     }
+    if (path === `${featureApi}/delivery` && saved) return { json: { ...delivery, state: 'BriefSaved', manualBrief: true,
+      hasDesign: true, publication: null, proposal: { ...delivery.proposal, title: saved.title, description: saved.description } } }
+    if (path === `${featureApi}/brief-publication`) {
+      publicationRequests.push(request.method())
+      return { json: { approval: { repository: 'example/rooms', board: boardUrl, operation: 'CreateAndLink',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(), title: 'Room reservation form', body: 'Reviewed room reservation form.', column: 'Todo' } } }
+    }
+  })
+})
+
+test('New feature saves the selected design before preparing a plan for that same brief', async () => {
+  const savedBrief = gate()
+  const title = 'Accessible reservation form'
+  const description = 'Keep the labels visible on the reservation form.'
+  const proposal = { ...delivery.proposal, title, description, acceptanceCriteria: ['Labels are visible.'] }
+  const actions = []
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/features/new`)
+    await page.getByLabel('Describe the feature').fill(description)
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByLabel('Design option').selectOption('manual')
+    await page.getByLabel('Feature name', { exact: true }).fill(title)
+    await page.getByLabel('Specification', { exact: true }).fill(description)
+    await page.getByLabel('Acceptance criteria').fill(proposal.acceptanceCriteria[0])
+    await page.getByLabel('Design link', { exact: true }).fill('http://127.0.0.1:9001/?file-id=11111111-1111-4111-8111-111111111111&page-id=22222222-2222-4222-8222-222222222222')
+    await page.getByRole('button', { name: 'Save design', exact: true }).click()
+    await page.getByRole('heading', { name: 'Review feature', exact: true }).waitFor()
+    assert.deepEqual(actions, [])
+    await page.getByRole('button', { name: 'Save and prepare implementation', exact: true }).click()
+    await page.getByRole('button', { name: 'Saving…', exact: true }).waitFor()
+    savedBrief.release({ status: 201, json: { featureId } })
+    await page.waitForURL(`**/features/new?brief=${featureId}`)
+    await page.getByText('Setup is ready. Select Review plan to prepare the plan for this saved feature.').waitFor()
+    assert.deepEqual(actions, ['save'])
+    await page.getByRole('button', { name: 'Review plan', exact: true }).click()
+    await page.getByRole('heading', { name: 'Review your plan', exact: true }).waitFor()
+    const criterion = page.getByLabel('Criterion 1', { exact: true })
+    assert.equal(await criterion.inputValue(), 'Labels are visible.')
+    assert.equal(await criterion.getAttribute('readonly'), '')
+    await page.getByRole('button', { name: 'Start implementation', exact: true }).waitFor()
+    assert.deepEqual(actions, ['save', 'plan'])
+  }, async (path, request) => {
+    if (path === api) return { json: { ...project, integrations: [{ provider: 'Penpot', state: 'Created', url: 'http://127.0.0.1:9001/' }] } }
+    if (path === `${api}/feature-plans/availability`) return { json: { enabled: true, runner: 'Ready' } }
+    if (path === `${api}/feature-briefs`) {
+      actions.push('save')
+      const body = request.postDataJSON()
+      assert.equal(body.title, title)
+      assert.equal(body.description, description)
+      assert.deepEqual(body.criteria, proposal.acceptanceCriteria)
+      assert.equal(body.designProvider, 'PenpotLocal')
+      assert.ok(body.requestId)
+      return savedBrief.result
+    }
+    if (path === `${featureApi}/implementation-plan`) {
+      actions.push('plan')
+      assert.deepEqual(request.postDataJSON(), { usePenpot: false })
+      return { json: { kind: 'proposal', planId: featureId, base: delivery.base, repository: delivery.repository, proposal } }
+    }
+    if (path === `${api}/feature-plans` || path.endsWith('/execute') || path.endsWith('/brief-publication')) actions.push(path)
   })
 })
 
@@ -614,6 +702,49 @@ test('Code shows the verified repository and its default branch, and offers reco
       : { status: 'RepositoryAuthorization', items: [] } }
     if (path === `${api}/code/repository`) return { json: { repository, snapshot: { status: 'Ready', commit: delivery.base,
       files: [{ path: 'README.md', previewable: true, size: 32 }] } } }
+  })
+})
+
+test('Code preview renders each file line as a row and wraps long JSON lines by default', async () => {
+  const repository = 'example/rooms'
+  const text = '{\r\n  "data": "' + 'x'.repeat(260) + '"\r\n\r\n}\r\n'
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/code`)
+    await page.getByRole('button', { name: 'package-lock.json', exact: true }).click()
+    const preview = page.locator('.code-lines')
+    await preview.waitFor()
+    const lines = preview.locator('[data-line]')
+    assert.equal(await lines.count(), 4)
+    assert.ok((await lines.nth(3).boundingBox()).y > (await lines.first().boundingBox()).y)
+    assert.equal(await preview.evaluate(node => node.scrollWidth <= node.clientWidth), true)
+    await page.getByRole('switch', { name: 'Wrap lines' }).click()
+    assert.equal(await preview.evaluate(node => node.scrollWidth > node.clientWidth), true)
+  }, async (path, request) => {
+    if (path === api) return { json: { ...project, gitHubRepository: repository } }
+    if (path === `${api}/code/repository/branches`) return { json: { status: 'Ready', defaultBranch: 'main', items: ['main'] } }
+    if (path === `${api}/code/repository`) return { json: { repository, snapshot: { status: 'Ready', commit: delivery.base,
+      ...(new URL(request.url()).searchParams.has('path') ? { excerpts: [{ path: 'package-lock.json', text }] }
+        : { files: [{ path: 'package-lock.json', previewable: true, size: text.length }] }) } } }
+  })
+})
+
+test('GitHub Kanban imports issues only through the scoped action and refreshes their Prism links', async () => {
+  let imported = false
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/features?view=board`)
+    await page.getByRole('button', { name: 'Import issues into Prism' }).click()
+    await page.getByText('1 imported · 0 linked to existing features.').waitFor()
+    const linked = page.getByRole('link', { name: 'Open in Prism' })
+    await linked.waitFor()
+    assert.equal(await linked.getAttribute('href'), featurePath)
+  }, async (path, request) => {
+    if (path === `${api}/tracker/v1/board/import`) {
+      assert.equal(request.method(), 'POST')
+      imported = true
+      return { json: { imported: 1, linked: 0, skipped: 0, truncated: false } }
+    }
+    if (path === `${api}/tracker/v1/board/read` && imported) return { json: { status: 'Connected', board: { ...board,
+      items: board.items.map(item => ({ ...item, linkedFeatureId: featureId })) } } }
   })
 })
 

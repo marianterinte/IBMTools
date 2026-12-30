@@ -14,8 +14,8 @@ import { ContextCard, Icon, PageIntro, WorkspaceColumns } from './WorkspaceUi'
 import { TeamReview } from './TeamReview'
 
 /** Opens a persisted feature and distinguishes missing import support from an empty source. */
-export function FeatureDetail({ projectId, featureId, page, prismOnly, canManage, penpotSpaceUrl }: {
-  projectId: string; featureId: string; page: string; prismOnly: boolean; canManage: boolean; penpotSpaceUrl?: string
+export function FeatureDetail({ projectId, featureId, page, prismOnly, githubBoard, canManage, penpotSpaceUrl }: {
+  projectId: string; featureId: string; page: string; prismOnly: boolean; githubBoard: boolean; canManage: boolean; penpotSpaceUrl?: string
 }) {
   const feature = useFeatureRecord(projectId, featureId)
   const featureData = feature.error instanceof FeatureAccessError ? undefined : feature.data
@@ -25,7 +25,7 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, canManage
   const [params] = useSearchParams()
   const { state } = useLocation()
   const listSearch = typeof state?.featureListSearch === 'string' ? state.featureListSearch : undefined
-  const selectedTab = params.get('tab')
+  const selectedTab = params.get('publicationAuth') ? 'overview' : params.get('tab')
   const isBrief = delivery.data?.state.startsWith('Brief') ?? false
   const awaitingReconciliation = delivery.data?.manualBrief && ['BriefWriteStarted', 'IssueUnconfirmed'].includes(delivery.data.publication?.status ?? '')
   const deliveryTab = selectedTab === 'delivery'
@@ -92,7 +92,7 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, canManage
             {delivery.data?.hasDesign ? <FeatureDesign key={featureId} projectId={projectId} featureId={featureId} canManage={canWork} /> : null}
           </> : <>
              <FeatureOverview projectId={projectId} item={featureData} delivery={delivery.data}
-               canManage={canManage} canWork={canWork} canCreateIssue={prismOnly && delivery.isSuccess}
+                canManage={canManage} canWork={canWork} canCreateIssue={prismOnly && delivery.isSuccess} githubBoard={githubBoard && delivery.isSuccess}
                 openPublicationReview={state?.reviewBriefPublication === true}
                awaitingReconciliation={Boolean(awaitingReconciliation)} />
           </>}

@@ -5,6 +5,8 @@ import { useLocation, useNavigate } from 'react-router'
 import { CreateDialog } from './WorkspaceUi'
 import { saveBoardLink } from './boardLinkApi'
 import { type FeatureKind } from './featureRegistry'
+import { useTrackerSettings } from './projectTrackerApi'
+import { useWorkspaceSession } from './workspaceSessionContext'
 
 type Fields = { key: string; name: string; description: string; kind?: FeatureKind | null }
 type SavedFeature = Fields & { id: string }
@@ -18,6 +20,9 @@ export function FeatureCreateDialog({ projectId, draft, boardProof, description,
   const { state } = useLocation()
   const cache = useQueryClient()
   const page = `/projects/${projectId}/features`
+  const tracker = useTrackerSettings(projectId)
+  const account = useWorkspaceSession()
+  const share = !boardProof && tracker.data?.active?.provider === 'GitHubProjects' && account?.account.canManageWorkstation === true
   const create = useMutation({
     mutationFn: async (data: Fields): Promise<SavedFeature> => {
       if (boardProof) return { ...data, id: (await saveBoardLink(projectId, boardProof, { newFeature: data })).featureId }
@@ -34,7 +39,7 @@ export function FeatureCreateDialog({ projectId, draft, boardProof, description,
       void cache.invalidateQueries({ queryKey: ['project', projectId, 'features'] })
       onDismiss()
       onCompleted?.()
-      void navigate(`${page}/${feature.id}`, { state: { featureListSearch: state?.featureListSearch, savedLocalRecord: true } })
+      void navigate(`${page}/${feature.id}`, { state: { featureListSearch: state?.featureListSearch, savedLocalRecord: true, reviewBriefPublication: share } })
     },
   })
 
@@ -48,7 +53,8 @@ export function FeatureCreateDialog({ projectId, draft, boardProof, description,
 
   return <CreateDialog title={boardProof ? 'Create feature from card' : 'Save local feature'}
     description={boardProof
-      ? 'Review the local feature and link it to this card. Nothing is published to the tracker.' : 'Save a local record. This does not change the tracker or repository.'}
+      ? 'Review the local feature and link it to this card. Nothing is published to the tracker.' : share
+        ? 'Save in Prism, then review the issue and board before sharing with GitHub.' : 'Save a feature in Prism.'}
     submitLabel="Save feature" pendingLabel="Saving feature…" pending={create.isPending} error={create.error}
     onSubmit={submit} onDismiss={onDismiss}>
     <div className="form-field"><label htmlFor={`${id}-kind`}>Type</label><select id={`${id}-kind`} name="kind" defaultValue={draft?.kind ?? 'feature'}>

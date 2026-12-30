@@ -78,13 +78,16 @@ test('adjust a managed delivery locally, recover from failed feedback, then upda
     await ready.waitFor({ timeout: 200_000 })
     const base = git(remote, 'rev-parse', 'main')
     const remoteRefs = () => git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads')
-    const plan = await request(page, `${api}/feature-plans`, 'POST', {
-      allowIbm: true, request: 'Replace the starter paragraph with Catalog preview is ready. Keep the API health and heading unchanged.',
-    })
-    assert.equal(plan.status, 200, plan.data?.title)
-    const start = await request(page, `${api}/feature-plans/${plan.data.planId}/execute`, 'POST', { approved: true, proposal: plan.data.proposal })
-    assert.equal(start.status, 202, start.data?.title)
-    const path = `${api}/features/${start.data.featureId}/delivery`
+    await ready.click()
+    await page.getByLabel('Describe the feature').fill('Replace the starter paragraph with Catalog preview is ready. Keep the API health and heading unchanged.')
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByRole('button', { name: 'Skip design', exact: true }).click()
+    await page.getByRole('button', { name: 'Review plan', exact: true }).click()
+    await page.getByRole('heading', { name: 'Review your plan', exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Start implementation', exact: true }).click()
+    await page.waitForURL(/\/features\/[a-f0-9-]{36}\?tab=delivery$/)
+    const featureId = new URL(page.url()).pathname.split('/').at(-1)
+    const path = `${api}/features/${featureId}/delivery`
     const original = await waitForDelivery(page, path, 'ReadyToPublish')
     const originalHead = original.evidence.run.commit
     const revise = (head, feedback, approved = true) => request(page, `${path}/adjust`, 'POST', { approved, base, head, feedback })
@@ -92,7 +95,7 @@ test('adjust a managed delivery locally, recover from failed feedback, then upda
     const checkQueue = async (head, feedback) => {
       const response = await revise(head, feedback)
       assert.equal(response.status, 202, response.data?.title)
-      assert.equal(response.data.featureId, start.data.featureId)
+      assert.equal(response.data.featureId, featureId)
     }
 
     assert.equal(original.canRequestRevision, true)

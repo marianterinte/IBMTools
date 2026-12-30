@@ -125,9 +125,9 @@ test('new project: four linked designs, tested commits and cumulative previews',
     await page.getByRole('button', { name: 'New project', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await dialog.getByLabel('Project name').fill('Cumulative Catalog')
-    await dialog.getByLabel('Backend', { exact: true }).selectOption('.NET')
-    await dialog.getByLabel('Frontend', { exact: true }).selectOption('React')
-    await dialog.getByRole('switch', { name: 'Initialize starter app' }).check()
+    assert.equal(await dialog.getByLabel('Backend', { exact: true }).inputValue(), '.NET')
+    assert.equal(await dialog.getByLabel('Frontend', { exact: true }).inputValue(), 'React')
+    assert.equal(await dialog.getByRole('switch', { name: 'Initialize starter app' }).isChecked(), true)
     await dialog.getByRole('button', { name: 'Continue to integrations' }).click()
     // Supply the isolated runner's preapproved project ID through the normal idempotent create contract.
     await page.route('**/api/v1/projects', async route => {
@@ -170,12 +170,14 @@ test('new project: four linked designs, tested commits and cumulative previews',
         assert.equal(linked.status, 200, linked.data?.title)
       }
       await page.getByRole('link', { name: 'Implement feature', exact: true }).click()
+      await page.getByText('Setup is ready. Select Review plan to prepare the plan for this saved feature.').waitFor()
       const response = page.waitForResponse(res => res.url().endsWith(`${detail}/implementation-plan`) && res.request().method() === 'POST')
       await page.getByRole('button', { name: 'Review plan', exact: true }).click()
       const planResponse = await response
       const plan = await planResponse.json()
       assert.equal(planResponse.status(), 200, plan.title)
       assert.equal(plan.base, base)
+      assert.equal(await page.getByLabel('Criterion 1', { exact: true }).getAttribute('readonly'), '')
       await page.getByRole('button', { name: 'Start implementation', exact: true }).click()
       await page.waitForURL(`**/features/${featureId}?tab=delivery`)
       const deliveryPath = `${detail}/delivery`
@@ -195,7 +197,7 @@ test('new project: four linked designs, tested commits and cumulative previews',
       if (index === 2) nextHead = sha
       assert.equal((await request(page, `${deliveryPath}/publish`, 'POST', { approved: false, head: sha, base })).status, 400)
       await page.getByRole('button', { name: 'Review changes and publish' }).click()
-      const review = page.getByRole('dialog')
+      const review = page.getByRole('dialog', { name: 'Review tested changes', exact: true })
       await review.getByRole('button', { name: 'Push changes and open PR' }).waitFor()
       await review.getByRole('button', { name: 'Close code review' }).click()
       assert.equal((await request(page, deliveryPath)).data.publication, null)

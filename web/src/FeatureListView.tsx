@@ -8,8 +8,8 @@ import { kindLabel, registryParams, type Feature, type RegistryFilter, type Regi
 import { Badge, EmptyState, Icon, PageIntro } from './WorkspaceUi'
 
 /** Lists the PostgreSQL registry and provides explicitly confirmed work item actions. */
-export function FeatureListView({ projectId, page, canManage }: {
-  projectId: string; page: string; canManage: boolean
+export function FeatureListView({ projectId, page, canManage, connectedBoard }: {
+  projectId: string; page: string; canManage: boolean; connectedBoard: boolean
 }) {
   const [params, setParams] = useSearchParams()
   const search = params.get('search') ?? ''
@@ -43,11 +43,11 @@ export function FeatureListView({ projectId, page, canManage }: {
   const countLabel = count === 1 ? 'item on this page' : 'items on this page'
   return (
     <>
-      <PageIntro eyebrow="Project / Features" title="Features" description="Manage Prism work items independently of your remote tracker."
+      <PageIntro eyebrow="Project / Features" title="Features" description={connectedBoard ? 'Open a feature to share it with GitHub, or open Kanban to see current board status.' : 'Manage this project’s features and user stories.'}
         action={<div className="button-row"><FeatureEntryActions page={page} />
-        <Link className="button button-secondary" to={`${page}?view=board`}><Icon name="boards" /> Board</Link></div>} />
+        <Link className="button button-secondary" to={`${page}?view=board`}><Icon name="boards" /> {connectedBoard ? 'Board · Kanban' : 'Board'}</Link></div>} />
         <section className="panel" aria-labelledby="feature-list-title">
-          <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="feature-list-title">Prism features</h2><p>Features and user stories stored in this workspace’s PostgreSQL database, not in your browser.</p></div>
+          <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div><h2 id="feature-list-title">Prism features</h2><p>Work items, specifications and delivery evidence for this project.</p></div>
             {features.isSuccess ? <Badge tone="accent">{count} {countLabel}</Badge> : null}
           </div>
           <nav className="button-row" aria-label="Registry status">

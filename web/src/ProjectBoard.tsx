@@ -7,6 +7,7 @@ import { LinkExistingFeatureDialog } from './FeatureBoardLinks'
 import { Badge, CreateDialog, EmptyState, Icon } from './WorkspaceUi'
 import { trackerKey, useTrackerGitHubAccess, useTrackerSettings, type TrackerSettings } from './projectTrackerApi'
 import { useWorkspaceSession } from './workspaceSessionContext'
+import { featureDeliveryRequest } from './featureDeliveryApi'
 
 type Source = { id: string; provider: 'GitHubProjects' | 'AzureDevOpsBoards' | 'Figma'; sourceUrl: string }
 type Sources = { items: Source[]; truncated: boolean }
@@ -164,6 +165,14 @@ function ConnectedBoard({ projectId, version, canManage }: { projectId: string; 
   const [choice, setChoice] = useState<{ card: Card; statuses: string[] }>()
   const [statusSetup, setStatusSetup] = useState<{ title: string; current: string[]; missing: string[] }>()
   const boardKey = ['project', projectId, 'board', version] as const
+  const importIssues = useMutation({
+    mutationFn: () => featureDeliveryRequest<{ imported: number; linked: number; skipped: number; truncated: boolean }>(
+      `${api}/tracker/${version}/board/import`, { method: 'POST' }),
+    onSuccess: () => {
+      void cache.invalidateQueries({ queryKey: ['project', projectId, 'features'] })
+      void cache.invalidateQueries({ queryKey: boardKey, exact: true })
+    },
+  })
   const board = useQuery({ queryKey: boardKey, enabled: connected, gcTime: 0,
     queryFn: async ({ signal }) => {
       try {
@@ -234,7 +243,7 @@ function ConnectedBoard({ projectId, version, canManage }: { projectId: string; 
   </p>
   const canEdit = canManage && github.data?.canWrite === true
   const snapshot = accessInvalidated || board.error instanceof BoardReadInvalidated ? undefined : board.data?.board
-  const busy = move.isPending || setup.isPending
+  const busy = move.isPending || setup.isPending || importIssues.isPending
   const writesPaused = github.isError || board.isError
   const choiceChanged = Boolean(choice && snapshot && (
     snapshot.items.find(card => card.id === choice.card.id && !card.detailsUnavailable)?.status !== choice.card.status
@@ -263,7 +272,13 @@ function ConnectedBoard({ projectId, version, canManage }: { projectId: string; 
       </button>
       {board.isFetching ? <p className="secondary" role="status">{board.data ? 'Refreshing the GitHub board…' : 'Loading the active GitHub board…'}</p>
         : snapshot ? <p className="secondary">Last confirmed at {new Date(board.dataUpdatedAt).toLocaleTimeString()}.</p> : null}
+      {canManage && snapshot ? <button type="button" className="button button-secondary" disabled={busy || writesPaused}
+        onClick={() => importIssues.mutate()}>{importIssues.isPending ? 'Importing issues…' : 'Import issues into Prism'}</button> : null}
     </div>
+    {importIssues.data ? <p role="status">{importIssues.data.imported} imported · {importIssues.data.linked} linked to existing features.
+      {importIssues.data.skipped ? ` ${importIssues.data.skipped} skipped because a unique match could not be established.` : ''}
+      {importIssues.data.truncated ? ' Only the items returned by the bounded board read were checked.' : ''}</p> : null}
+    {importIssues.error ? <p className="notice error" role="alert">{importIssues.error.message}</p> : null}
     {board.isError ? <p role="alert" className="notice error">{board.error.message}</p> : null}
     {snapshot && writesPaused ? <p className="notice" role="status">Showing the last confirmed board. Prism will recheck automatically. Changes are paused until access and the current board are verified.</p> : null}
     {canManage && !canEdit && board.data ? <p className="notice">Status editing requires GitHub Projects write access.{' '}

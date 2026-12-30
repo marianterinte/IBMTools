@@ -25,6 +25,8 @@ internal static partial class ProjectTrackerEndpoints
             .Produces<GitHubProjectsRemote.Observation>(404).ProducesProblem(409).Produces<GitHubProjectsRemote.Observation>(429)
             .Produces<GitHubProjectsRemote.Observation>(500).ProducesProblem(501).Produces<GitHubProjectsRemote.Observation>(502)
             .ProducesProblem(503).Produces<GitHubProjectsRemote.Observation>(504);
+        tracker.MapPost("/{version:guid}/board/import", ImportGitHubIssues).Produces<BoardImport>()
+            .Produces(403).Produces(404).ProducesProblem(409).ProducesProblem(502).ProducesProblem(503);
         tracker.MapPut("/{version:guid}/board/items/{itemId:long}/status", MoveCard).Produces<GitHubBoardStatus.Result>()
             .ProducesValidationProblem().Produces(401).Produces(403).Produces(404).ProducesProblem(409)
             .Produces<GitHubBoardStatus.Result>(409).Produces<GitHubBoardStatus.Result>(429)
@@ -61,7 +63,8 @@ internal static partial class ProjectTrackerEndpoints
             if ((await LoadActive(projectId, db, ct))?.Version != version) return Stale();
             var revision = await db.Database.SqlQuery<string>($"""
                 SELECT md5(COALESCE(string_agg(concat_ws('|', "FeatureId"::text,
-                    "Publication" -> 'Result' ->> 'IssueUrl', "Publication" ->> 'BoardStatus'), ',' ORDER BY "FeatureId"), '')) AS "Value"
+                    "Publication" -> 'Result' ->> 'IssueUrl', "Publication" -> 'Result' ->> 'BoardUrl',
+                    "Publication" ->> 'BoardStatus'), ',' ORDER BY "FeatureId"), '')) AS "Value"
                 FROM feature_delivery_plans
                 WHERE "ProjectId" = {projectId} AND "FeatureId" IS NOT NULL
                     AND "Snapshot" ->> 'TrackerVersion' = {version.ToString("D")}
@@ -151,21 +154,15 @@ internal static partial class ProjectTrackerEndpoints
                 var linked = await db.FeatureBoardLinks.AsNoTracking().Where(row => row.ProjectId == projectId
                     && row.SelectionId == active.Id && items.Contains(row.ItemId)).ToDictionaryAsync(row => row.ItemId, row => row.FeatureId, ct);
                 var urls = board.Items.Where(item => !item.DetailsUnavailable && item.Url is not null).Select(item => item.Url!).Distinct().ToArray();
-                var delivered = await db.Database.SqlQuery<DeliveredCard>($"""
-                    SELECT "FeatureId" AS "FeatureId", "Publication" -> 'Result' ->> 'IssueUrl' AS "IssueUrl"
-                    FROM feature_delivery_plans
-                    WHERE "ProjectId" = {projectId} AND "FeatureId" IS NOT NULL
-                        AND "Snapshot" ->> 'Board' = {board.Url}
-                        AND ("Publication" -> 'Result' ->> 'IssueUrl') = ANY({urls})
-                    """).ToArrayAsync(ct);
+                var delivered = await DeliveryIssueLinks(projectId, urls, db, ct);
                 var byIssue = delivered.GroupBy(row => row.IssueUrl, StringComparer.OrdinalIgnoreCase)
                     .Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.First().FeatureId, StringComparer.OrdinalIgnoreCase);
                 var observed = time.GetUtcNow();
                 return board with
                 {
-                    Items = board.Items.Select(item => linked.TryGetValue(item.Id, out var id) ? item with { LinkedFeatureId = id }
-                        : !item.DetailsUnavailable && item.Url is { } url && byIssue.TryGetValue(url, out var deliveredId) ? item with { LinkedFeatureId = deliveredId }
-                        : item.DetailsUnavailable || item.Title.Contains('\0') ? item
+                    Items = board.Items.Select(item => item.DetailsUnavailable || item.Title.Contains('\0') ? item
+                        : linked.TryGetValue(item.Id, out var id) ? item with { LinkedFeatureId = id }
+                        : item.Url is { } url && byIssue.TryGetValue(url, out var deliveredId) ? item with { LinkedFeatureId = deliveredId }
                         : item with { LinkProof = proofs.Issue(projectId, active.Id, version, item, observed) }).ToArray(),
                 };
             });

@@ -1,4 +1,4 @@
-// Contract: Documentation V2.0/09-demo-echipa.md. Exercises the real packaged app and its seeded demo accounts.
+// Contract: docs/demo-echipa.md. Exercises the real packaged app and its seeded demo accounts.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'

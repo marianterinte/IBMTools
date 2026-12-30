@@ -1,7 +1,7 @@
 # Runs integration tests using a disposable source copy, PostgreSQL and synthetic providers.
 #Requires -Version 7.4
 [CmdletBinding()]
-param([switch]$ManagedDelivery)
+param([switch]$ManagedDelivery, [switch]$TrackerOnly, [string]$PostgresBin = 'C:/Program Files/PostgreSQL/17/bin')
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 Set-Location $root
@@ -26,21 +26,25 @@ $env:DOTNET_ROOT = Split-Path -Parent $dotnet
 $env:Path = "$(Split-Path -Parent $node);$env:DOTNET_ROOT;$env:Path"
 Remove-Item Env:NODE_TLS_REJECT_UNAUTHORIZED -ErrorAction SilentlyContinue
 $env:NODE_USE_SYSTEM_CA = '1'
-$mode = if ($ManagedDelivery) { 'managed-delivery' } else { 'business-rules' }
+$mode = if ($TrackerOnly) { 'tracker-sync' } elseif ($ManagedDelivery) { 'managed-delivery' } else { 'business-rules' }
 $scope = Join-Path $root ('.local/' + $mode + '-' + [guid]::NewGuid().ToString('N').Substring(0, 9))
 $source = Join-Path $scope 'source'
 $package = Join-Path $scope 'package'
-$podman = (Get-Command podman.exe -CommandType Application).Source
-$dbPort = 55440
+$podman = if (!$TrackerOnly) { (Get-Command podman.exe -CommandType Application).Source }
+$dbPort = if ($TrackerOnly) { 55448 } else { 55440 }
 $container = Split-Path -Leaf $scope
 $connection = @('--connection', 'podman-machine-default')
 $image = 'docker.io/library/postgres:17.9'
 $app = $null
 $started = $false
+$nativeDb = $false
+$data = Join-Path $scope 'postgres'
 try {
-    if (Get-NetTCPConnection -State Listen -LocalPort 5082,$dbPort -ErrorAction SilentlyContinue) { throw 'Ports 5082 and 55440 must be free.' }
-    if ((& $podman @connection info --format '{{.Host.Security.Rootless}}') -ne 'true') { throw 'Start the rootless Podman machine first.' }
-    & $podman @connection image exists $image; Checked
+    if (Get-NetTCPConnection -State Listen -LocalPort 5082,$dbPort -ErrorAction SilentlyContinue) { throw "Ports 5082 and $dbPort must be free." }
+    if (!$TrackerOnly) {
+        if ((& $podman @connection info --format '{{.Host.Security.Rootless}}') -ne 'true') { throw 'Start the rootless Podman machine first.' }
+        & $podman @connection image exists $image; Checked
+    }
     npm.cmd --prefix web run build; Checked
     New-Item -ItemType Directory -Force -Path $source | Out-Null
     robocopy (Join-Path $root 'src') (Join-Path $source 'src') /E /XD bin obj /NFL /NDL /NJH /NJS /NP
@@ -56,7 +60,7 @@ try {
     Copy-Item 'tools/e2e/fixtures/CumulativeModel.cs' $api
     Replace-Text (Join-Path $api 'Local/LocalWorkspace.cs') '5081' '5082'
     Replace-Text (Join-Path $api 'Program.cs') 'builder.Services.AddSingleton<IbmProfiles>();' 'builder.Services.AddSingleton(_ => CumulativeModel.Profile(Environment.GetEnvironmentVariable("PRISM_RULE_STORAGE")!));'
-    if ($ManagedDelivery) {
+    if ($ManagedDelivery -or $TrackerOnly) {
         Copy-Item 'tools/e2e/fixtures/ManagedDeliveryModel.cs','tools/e2e/fixtures/ManagedDeliveryProvider.cs' $api
         Replace-Text (Join-Path $api 'Program.cs') 'builder.Services.AddSingleton<OpenCodeModelProbe>();' 'builder.Services.AddSingleton(_ => new OpenCodeModelProbe(new ManagedDeliveryModel()));'
         Replace-Text (Join-Path $api 'Program.cs') 'builder.Services.AddSingleton<GitHubSessionStore>();' 'builder.Services.AddSingleton(_ => new GitHubSessionStore(Environment.GetEnvironmentVariable("PRISM_MANAGED_STORAGE")!));'
@@ -64,6 +68,9 @@ try {
             Replace-Text (Join-Path $api "Mcp/$file") 'new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false }' 'new ManagedDeliveryProvider()'
         }
         Replace-Text (Join-Path $api 'Mcp/GitHubAuthorization.cs') 'new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false }' 'new ManagedDeliveryProvider()'
+        $fixtureBoard = Join-Path $api 'Mcp/GitHubProjectsRemote.cs'
+        Replace-Text $fixtureBoard 'using var handler = new McpEndpointHandler(Endpoint);' 'return await Task.FromResult(ManagedDeliveryProvider.ReadBoard(token, project)); /*'
+        Replace-Text $fixtureBoard 'return await ReadWithClient(http, Endpoint, () => handler.Failure, project, logger, ct);' '*/'
         Replace-Text (Join-Path $api 'Ai/ManagedDeliveryWorkspace.cs') '$"https://github.com/{access.Target.Repository}.git"' 'ManagedDeliveryProvider.Remote(access.Target.Repository)'
         Replace-Text (Join-Path $api 'Mcp/GitHubRepoReader.cs') '$"https://github.com/{target}.git"' '(token is not null ? ManagedDeliveryProvider.Remote(target) : "file:///nonexistent-prism-fixture")'
         Replace-Text (Join-Path $api 'Mcp/GitHubRepoReader.cs') '"protocol.https.allow=always"' '"protocol.file.allow=always"'
@@ -83,13 +90,15 @@ try {
         $env:Bootstrap__GitPath = $env:PRISM_MANAGED_GIT
         $env:Bootstrap__ProjectId = ''
         $env:AppPreview__ProjectId = ''
-        $env:AppPreview__PodmanPath = $podman
-        $images = (Get-Content .local/starter.settings.json -Raw | ConvertFrom-Json).AppPreview
-        $env:AppPreview__DotNetImage = $images.DotNetImage
-        $env:AppPreview__NodeImage = $images.NodeImage
-        foreach ($id in $env:AppPreview__DotNetImage, $env:AppPreview__NodeImage) {
-            if ($id -cnotmatch '^[a-f0-9]{64}$') { throw 'The starter profile must supply the pinned API and React images.' }
-            & $podman @connection image exists $id; Checked
+        if (!$TrackerOnly) {
+            $env:AppPreview__PodmanPath = $podman
+            $images = (Get-Content .local/starter.settings.json -Raw | ConvertFrom-Json).AppPreview
+            $env:AppPreview__DotNetImage = $images.DotNetImage
+            $env:AppPreview__NodeImage = $images.NodeImage
+            foreach ($id in $env:AppPreview__DotNetImage, $env:AppPreview__NodeImage) {
+                if ($id -cnotmatch '^[a-f0-9]{64}$') { throw 'The starter profile must supply the pinned API and React images.' }
+                & $podman @connection image exists $id; Checked
+            }
         }
     } else {
         Copy-Item 'tools/e2e/fixtures/BusinessRuleModel.cs' $api
@@ -101,17 +110,34 @@ try {
     $env:PRISM_RULE_MANAGER = [guid]::NewGuid().ToString('N')
     $env:PRISM_RULE_DEVELOPER = [guid]::NewGuid().ToString('N')
     $password = [guid]::NewGuid().ToString('N')
-    & $podman @connection run -d --rm --pull=never --name $container -p "127.0.0.1:${dbPort}:5432" `
-        -e POSTGRES_USER=prism_fixture -e POSTGRES_DB=prism_rules -e "POSTGRES_PASSWORD=$password" $image | Out-Null
-    Checked
-    $started = $true
-    for ($i = 0; $i -lt 30; $i++) {
-        & $podman @connection exec $container pg_isready -U prism_fixture -d prism_rules -h 127.0.0.1 *> $null
-        if ($LASTEXITCODE -eq 0) { break }
-        Start-Sleep -Milliseconds 400
+    if ($TrackerOnly) {
+        $pwfile = Join-Path $scope 'db-password'
+        Set-Content -LiteralPath $pwfile -Value $password
+        try { & "$PostgresBin/initdb.exe" -D $data -A scram-sha-256 -U prism_fixture "--pwfile=$pwfile" --no-locale --encoding=UTF8 | Out-Null; Checked }
+        finally { Remove-Item -LiteralPath $pwfile }
+        $dbProcess = Start-Process "$PostgresBin/postgres.exe" -ArgumentList "-D `"$data`" -h 127.0.0.1 -p $dbPort" -PassThru `
+            -RedirectStandardOutput (Join-Path $scope 'db.stdout') -RedirectStandardError (Join-Path $scope 'db.stderr')
+        $nativeDb = $true
+        for ($i = 0; $i -lt 30; $i++) {
+            & "$PostgresBin/pg_isready.exe" -h 127.0.0.1 -p $dbPort -U prism_fixture -d postgres *> $null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Milliseconds 400
+        }
+        Checked
+    } else {
+        & $podman @connection run -d --rm --pull=never --name $container -p "127.0.0.1:${dbPort}:5432" `
+            -e POSTGRES_USER=prism_fixture -e POSTGRES_DB=prism_rules -e "POSTGRES_PASSWORD=$password" $image | Out-Null
+        Checked
+        $started = $true
+        for ($i = 0; $i -lt 30; $i++) {
+            & $podman @connection exec $container pg_isready -U prism_fixture -d prism_rules -h 127.0.0.1 *> $null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Milliseconds 400
+        }
+        Checked
     }
-    Checked
-    $env:ConnectionStrings__DevPrism = "Host=127.0.0.1;Port=$dbPort;Database=prism_rules;Username=prism_fixture;Password=$password"
+    $database = if ($TrackerOnly) { 'postgres' } else { 'prism_rules' }
+    $env:ConnectionStrings__DevPrism = "Host=127.0.0.1;Port=$dbPort;Database=$database;Username=prism_fixture;Password=$password"
     $env:Database__ApplyMigrationsOnStartup = 'false'
     $env:DOTNET_ENVIRONMENT = 'Production'
     $env:ASPNETCORE_ENVIRONMENT = 'Production'
@@ -140,7 +166,8 @@ try {
     $env:PRISM_CORE_DISPOSABLE = '1'
     $env:PRISM_CORE_MANAGER = $env:PRISM_RULE_MANAGER
     $env:PRISM_CORE_DEVELOPER = $env:PRISM_RULE_DEVELOPER
-    if ($ManagedDelivery) {
+    if ($TrackerOnly) { & $node --test tools/e2e/tracker-sync.test.mjs; Checked }
+    elseif ($ManagedDelivery) {
         & $node --test tools/e2e/managed-delivery.test.mjs; Checked
         & $node --test tools/e2e/managed-adjustment.test.mjs; Checked
     }
@@ -148,5 +175,6 @@ try {
 } finally {
     if ($app -and !$app.HasExited) { Stop-Process -Id $app.Id }
     if ($started) { & $podman @connection stop --time 5 $container | Out-Null }
+    if ($nativeDb -and !$dbProcess.HasExited) { & "$PostgresBin/pg_ctl.exe" -D $data -m fast -w stop | Out-Null }
     if (Test-Path -LiteralPath $scope) { Write-Host "Disposable test artifacts: $scope" }
 }

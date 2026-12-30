@@ -27,10 +27,17 @@ internal static partial class ProjectChatEndpoints
             var managed = await ReadManagedDeliveryProject(projectId, target, db, ct);
             if (target.ManagedWorkspace is not null && managed is null) return Conflict("The project's delivery workspace changed.");
             if (managed is not null && await runner.OpenManagedDelivery(managed, ct) is null) return MainReadProblem("RepositoryAuthorization");
+            var issue = current.Publication?.IssueUrl;
+            if (issue is null)
+            {
+                var linked = await LinkedGitHubIssues(projectId, featureId, db, ct);
+                if (linked.Length > 1) return Conflict("This feature has multiple linked issues. Resolve the issue link before verifying publication.");
+                issue = linked.SingleOrDefault();
+            }
             var branch = WizardBranch(row.Id, target);
             var result = await runner.Deliver(projectId, row.Id, new(current.Repository, current.Base), branch, head, null, null, ct,
                 current.Proposal, featureId, approvedBranch: branch, setFeatureTodo: false,
-                expectedIssue: current.Publication?.IssueUrl, publishCodeOnly: true, reconcileOnly: true, managed: managed, revision: target.Revision);
+                expectedIssue: issue, publishCodeOnly: true, reconcileOnly: true, managed: managed, revision: target.Revision);
             var confirmedCurrent = result is { Status: "Delivered", PullRequest: { } pull, IssueUrl: not null } && pull.Head == head;
             result = result with { BranchUrl = result.BranchUrl ?? current.Publication?.BranchUrl,
                 IssueUrl = result.IssueUrl ?? current.Publication?.IssueUrl, PullRequest = result.PullRequest ?? current.Publication?.PullRequest,
@@ -44,4 +51,10 @@ internal static partial class ProjectChatEndpoints
         }
         finally { pilot.Slot.Release(); }
     });
+
+    /// <summary>Returns up to two distinct issue links so ambiguous associations are never selected implicitly.</summary>
+    private static Task<string[]> LinkedGitHubIssues(Guid projectId, Guid featureId, DevPrismDbContext db, CancellationToken ct) =>
+        db.FeatureBoardLinks.AsNoTracking().Where(link => link.ProjectId == projectId && link.FeatureId == featureId
+            && link.SourceUrl != null && link.SourceUrl.StartsWith("https://github.com/") && link.SourceUrl.Contains("/issues/"))
+            .Select(link => link.SourceUrl!).Distinct().Take(2).ToArrayAsync(ct);
 }

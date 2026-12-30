@@ -111,19 +111,22 @@ internal static partial class ProjectChatEndpoints
         DotNetReactBootstrap runner, GitHubAuthorization github, ILoggerFactory logs, TimeProvider clock, CancellationToken ct) =>
         InProject(projectId, db, configuration, ct, async () =>
         {
-            var view = await ReadSavedDelivery(projectId, featureId, db, runner, ct);
-            if (view?.Publication?.IssueUrl is not { } issue) return Results.NotFound();
             var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
-            if (tracker is null || !TryWizardBoard(tracker, out var target)
-                || !string.Equals(target.Url, view.Board, StringComparison.OrdinalIgnoreCase))
-                return Conflict("This delivery is not linked to the active project board.");
+            if (tracker is null || !TryWizardBoard(tracker, out var target)) return Conflict("Select a GitHub board for this project.");
+            var view = await ReadSavedDelivery(projectId, featureId, db, runner, ct);
+            var linked = await db.FeatureBoardLinks.AsNoTracking().Where(row => row.ProjectId == projectId && row.FeatureId == featureId
+                && row.SelectionId == tracker.Id).Select(row => row.ItemId).Take(2).ToArrayAsync(ct);
+            if (linked.Length > 1) return Conflict("This feature has multiple linked cards on the active board. View their statuses in Kanban.");
+            var issue = string.Equals(target.Url, view?.Board, StringComparison.OrdinalIgnoreCase) ? view?.Publication?.IssueUrl : null;
+            if (issue is null && linked.Length == 0) return Results.NotFound();
             var read = await GitHubProjectsEndpoints.ObserveSelection(projectId, tracker.Id, github, db, logs, ct);
             if (read.Error is { } error) return error;
             if (tracker != await ProjectTrackerEndpoints.LoadActive(projectId, db, ct)) return Conflict("The active board changed during the read.");
             var observed = clock.GetUtcNow();
             if (read.Observation?.Board is not { } board)
                 return Results.Ok(new WizardBoardObservation(read.Observation?.Status ?? "Unavailable", target.Url, observed));
-            var card = board.Items.FirstOrDefault(item => !item.DetailsUnavailable && string.Equals(item.Url, issue, StringComparison.OrdinalIgnoreCase));
+            var card = board.Items.FirstOrDefault(item => !item.DetailsUnavailable && (linked.Length == 1
+                ? item.Id == linked[0] : string.Equals(item.Url, issue, StringComparison.OrdinalIgnoreCase)));
             var status = card is not null ? "ReadSucceeded"
                 : board.Truncated || board.Items.Any(item => item.DetailsUnavailable) ? "NotConfirmed" : "NotOnBoard";
             return Results.Ok(new WizardBoardObservation(status, target.Url, observed, card?.Status));

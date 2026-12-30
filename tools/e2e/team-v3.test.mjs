@@ -1,4 +1,4 @@
-// Documentation V3/08-implementare-si-repetitie.md — real local collaboration without provider writes.
+// Contract: docs/review-si-echipa.md. Real local collaboration without provider writes.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -53,8 +53,10 @@ test('Project Brain, two developers, review and scoped activity', { skip: !proje
     await author.getByLabel('Describe the feature').fill('Show the room schedule in a compact view.')
     await author.getByRole('button', { name: 'Next', exact: true }).click()
     await author.getByRole('button', { name: 'Skip design', exact: true }).click()
+    await author.getByRole('heading', { name: 'Review feature', exact: true }).waitFor()
+    assert.equal(await author.getByRole('button', { name: 'Review plan', exact: true }).count(), 0)
     await author.getByRole('button', { name: 'Save feature', exact: true }).click()
-    const dialog = author.getByRole('dialog')
+    const dialog = author.getByRole('dialog', { name: 'Save local feature', exact: true })
     await dialog.getByLabel('Name', { exact: true }).fill(title)
     await dialog.getByLabel('Key', { exact: true }).fill(`schedule-${suffix}`)
     await dialog.getByRole('button', { name: 'Save feature', exact: true }).click()

@@ -1,5 +1,9 @@
 # Core feature E2E tests
 
+Contractul curent este în [Documentație V1 — Delivery](../../docs/livrare.md#new-feature-salvezi-și-pregătești-implementarea). Pentru wizard, `test:core-features` verifică salvarea fără AI, restaurarea draftului, permisiunile Developer și handoff-ul către **Review & evidence** când lipsește runnerul. `test:desktop` verifică pașii **Describe → Design → Review plan**, salvarea selecției, pregătirea explicită a planului pentru același brief, editarea criteriilor la un plan nou și așteptarea confirmării `202` înainte de **Delivery**. Vezi [ghidul de verificare](../../docs/verificare.md#preview-ajustare-și-board-github) pentru diferența dintre rulările pe fixture și probele live.
+
+Pentru fluxul wizard → publicare confirmată → import Kanban, rulează `pwsh -NoProfile -File tools/e2e/run-business-rules.ps1 -TrackerOnly`. Folosește Chrome, PostgreSQL 17 nativ (opțional `-PostgresBin`), porturile `5082` și `55448` și GitHub simulat. Verifică faptul că deschiderea sau închiderea review-ului nu trimite publicarea și că un import repetat nu dublează feature-urile.
+
 ## Setup de proiect .NET + React
 
 Cu aceleași dependențe și porturi ca mai jos, rulează `pwsh -NoProfile -File tools/e2e/run-business-rules.ps1 -ManagedDelivery` din rădăcina repo-ului. Varianta aceasta folosește din profilul local numai ID-urile imaginilor offline .NET și React. Chrome, baza PostgreSQL, operațiile Git și build-urile Podman sunt reale; OAuth, GitHub API, remote-ul Git și răspunsurile IBM sunt fixture-uri. Nu folosește contul GitHub real.

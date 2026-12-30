@@ -10,6 +10,7 @@ import { ToggleSwitch } from './ToggleSwitch'
 import { useWorkspaceSession } from './workspaceSessionContext'
 import { PenpotLayoutPreview, PenpotPreviewControls, type PenpotLayout } from './PenpotLayoutPreview'
 import { ProjectBrain } from './ProjectBrain'
+import { useTrackerSettings } from './projectTrackerApi'
 
 type DesignMode = 'none' | 'existing' | 'manual' | 'penpot-ai'
 type DesignProvider = 'Figma' | 'PenpotLocal'
@@ -85,6 +86,8 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, wizard }: { projectId
   const providers = useDesignProviders(projectId)
   const connected = providers.filter(item => item.connected)
   const account = useWorkspaceSession()
+  const tracker = useTrackerSettings(projectId)
+  const shareToBoard = !revision && account?.account.canManageWorkstation && tracker.data?.active?.provider === 'GitHubProjects'
   const recoveryKey = wizard?.recoveryKey ?? `devprism.penpot.review.${account?.account.id ?? 'signed-out'}.${projectId}${revision ? `.${revision.featureId}.${revision.expectedRevision}` : ''}`
   const canGenerate = wizard?.canManage ?? true
   const canWriteCanvas = canGenerate && account?.account.canManageWorkstation === true
@@ -161,8 +164,9 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, wizard }: { projectId
       void cache.invalidateQueries({ queryKey: ['project', projectId, 'features'] })
       void cache.invalidateQueries({ queryKey: ['project', projectId, 'design-link', featureId] })
       const designSaved = body.designOperationId ? 'penpot' : body.designPreview ? 'preview' : body.designUrl || body.designSelectionId ? 'link' : 'brief'
-      void navigate(`${page}/${featureId}${designSaved !== 'brief' && !publish ? '?tab=design' : ''}`, { replace: true,
-        state: { designSaved, reviewBriefPublication: publish, featureListSearch: back.toString() || '?view=prism' } })
+       const reviewPublication = shareToBoard || publish
+       void navigate(`${page}/${featureId}${designSaved !== 'brief' && !reviewPublication ? '?tab=design' : ''}`, { replace: true,
+         state: { designSaved, reviewBriefPublication: reviewPublication, featureListSearch: back.toString() || '?view=prism' } })
     },
   })
 
@@ -393,7 +397,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, wizard }: { projectId
           </fieldset>
          </section> : null}
         {save.error ? <p className="notice error" role="alert">{save.error.message}</p> : null}
-         {!wizard ? <ToggleSwitch checked={publish} disabled={busy} onChange={setPublish}>Publish to GitHub board (review after saving)</ToggleSwitch> : null}
+         {!wizard && !shareToBoard ? <ToggleSwitch checked={publish} disabled={busy} onChange={setPublish}>Publish to GitHub board (review after saving)</ToggleSwitch> : null}
          <div className="button-row feature-design-actions">
             <button type="button" className="button button-secondary" disabled={busy} onClick={wizard?.onBack ?? closeDesigner}>{wizard ? 'Back' : 'Close'}</button>
             {wizard ? <button type="button" className="button button-secondary" disabled={busy} onClick={() => {

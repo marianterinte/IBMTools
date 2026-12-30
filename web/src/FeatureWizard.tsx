@@ -12,6 +12,7 @@ import { FeatureCreateDialog } from './FeatureCreateDialog'
 import { useWorkspaceSession } from './workspaceSessionContext'
 import { PenpotLayoutPreview, type PenpotLayout } from './PenpotLayoutPreview'
 import type { WizardDesign } from './FeatureDesigner'
+import { useTrackerSettings } from './projectTrackerApi'
 import './FeatureDelivery.css'
 
 type Draft = { kind: string; message: string; planId?: string; repository?: string; base?: string; board?: string; branch?: string; proposal?: FeatureProposal;
@@ -38,6 +39,8 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
   projectId: string; projectName: string; canManage?: boolean; penpotSpaceUrl?: string
 }) {
   const account = useWorkspaceSession()
+  const tracker = useTrackerSettings(projectId)
+  const reviewGitHub = canManage && account?.account.canManageWorkstation && tracker.data?.active?.provider === 'GitHubProjects'
   const id = useId()
   const cache = useQueryClient()
   const navigate = useNavigate()
@@ -99,8 +102,9 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
       clearSavedFields()
       try { sessionStorage.removeItem(`${storageKey}.penpot`) } catch { /* Optional browser storage. */ }
       void cache.invalidateQueries({ queryKey: ['project', projectId, 'features'] })
-      void navigate(implement ? `${home}/new?brief=${featureId}` : `${home}/${featureId}?tab=design`, { replace: true,
+      void navigate(implement ? `${home}/new?brief=${featureId}` : `${home}/${featureId}${reviewGitHub ? '' : '?tab=design'}`, { replace: true,
         state: { featureListSearch: listSearch, fromDesignWizard: implement,
+          reviewBriefPublication: !implement && reviewGitHub,
           designSaved: design?.designOperationId ? 'penpot' : design?.designPreview ? 'preview' : 'link' } })
     },
   })

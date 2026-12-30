@@ -18,7 +18,7 @@ export function FeatureWorkspace({ projectId, featureId, canManage, penpotSpaceU
   const tracker = useTrackerSettings(projectId)
   const [params] = useSearchParams()
   const view = params.get('view')
-  if (featureId) return <FeatureDetail key={`${projectId}:${featureId}`} projectId={projectId} featureId={featureId} page={page} canManage={canManage} prismOnly={tracker.isSuccess && !tracker.data.active} penpotSpaceUrl={penpotSpaceUrl} />
+  if (featureId) return <FeatureDetail key={`${projectId}:${featureId}`} projectId={projectId} featureId={featureId} page={page} canManage={canManage} prismOnly={tracker.isSuccess && !tracker.data.active} githubBoard={tracker.data?.active?.provider === 'GitHubProjects'} penpotSpaceUrl={penpotSpaceUrl} />
   if (view === 'review') return <TeamReviewQueue projectId={projectId} page={page} />
   if (view === 'pulls') return <OpenPullRequests key={projectId} projectId={projectId} page={page} />
   if (view === 'tracker' && canManage) return <>
@@ -26,7 +26,7 @@ export function FeatureWorkspace({ projectId, featureId, canManage, penpotSpaceU
     <Link className="button button-secondary" to={page}><Icon name="back" /> Features</Link>
     <ProjectTrackerSettings key={projectId} projectId={projectId} />
   </>
-  if (view !== 'board') return <FeatureListView key={projectId} projectId={projectId} page={page} canManage={canManage} />
+  if (view !== 'board') return <FeatureListView key={projectId} projectId={projectId} page={page} canManage={canManage} connectedBoard={tracker.data?.active?.boardReadSupported === true} />
   const source = tracker.data?.active
   return <>
     <PageIntro eyebrow="Project / Features" title="Board" description="See work and status from the active tracker. Open a linked feature for its details and decisions in Prism."

@@ -12,10 +12,10 @@ import { Badge, Icon } from './WorkspaceUi'
 import { TeamFeatureSummary } from './TeamReview'
 
 /** Presents the saved feature and keeps unresolved publication visible before implementation. */
-export function FeatureOverview({ projectId, item, delivery, canManage, canWork, canCreateIssue, openPublicationReview, awaitingReconciliation }: {
+export function FeatureOverview({ projectId, item, delivery, canManage, canWork, canCreateIssue, githubBoard, openPublicationReview, awaitingReconciliation }: {
   projectId: string; item: Feature; delivery?: Delivery | null
   canManage: boolean; canWork: boolean; canCreateIssue: boolean
-  openPublicationReview: boolean; awaitingReconciliation: boolean
+  githubBoard: boolean; openPublicationReview: boolean; awaitingReconciliation: boolean
 }) {
   const featureId = item.id
   const isBrief = delivery?.state.startsWith('Brief') ?? false
@@ -26,7 +26,7 @@ export function FeatureOverview({ projectId, item, delivery, canManage, canWork,
         <p className="record-text">{item.description || 'No description has been recorded.'}</p>
         {canWork && canCreateIssue ? <IssueDelivery key={featureId} item={item} projectId={projectId} /> : null}
       </>}
-      {canWork && isBrief && delivery?.manualBrief ? <FeatureBriefPublication projectId={projectId} featureId={featureId} delivery={delivery}
+       {canManage && !item.archivedAt && (githubBoard || isBrief && delivery?.manualBrief) ? <FeatureBriefPublication projectId={projectId} featureId={featureId} delivery={delivery}
         openReview={openPublicationReview} /> : null}
       {awaitingReconciliation ? <p className="notice">Reconcile the earlier GitHub attempt before preparing implementation.</p> : null}
       {isBrief && delivery?.publication?.issueUrl ? <FeatureIssue projectId={projectId} featureId={featureId} /> : null}

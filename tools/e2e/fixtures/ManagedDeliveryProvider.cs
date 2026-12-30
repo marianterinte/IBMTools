@@ -1,4 +1,6 @@
 // ADR-42. Synthetic provider transport, copied only into a disposable E2E build.
+using DevPrism.Api.Mcp;
+using DevPrism.Api.Projects;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
@@ -22,6 +24,8 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
         internal string? Board { get; set; }
         internal string? IssueTitle { get; set; }
         internal string? IssueBody { get; set; }
+        internal string? BoardStatus { get; set; }
+        internal bool IssueOnBoard { get; set; }
         internal string? PullTitle { get; set; }
         internal string? PullBranch { get; set; }
     }
@@ -71,6 +75,24 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
         }
     }
 
+    internal static GitHubProjectsRemote.Observation ReadBoard(McpSessionState.AccessToken token, GitHubProjectRef? project)
+    {
+        if (token.Value != Lease) return new("AccessDenied");
+        if (project is null) return new("Connected");
+        if (project is not { Owner: Owner, OwnerType: "user" }) return new("AccessDenied");
+        lock (Gate)
+        {
+            var repo = Repositories.Values.SingleOrDefault(item => item.Number == project.Number && item.Board is not null);
+            if (repo is null) return new("BoardNotAccessible");
+            var cards = new List<GitHubProjectsRemote.Card>();
+            if (repo.IssueOnBoard && repo.IssueTitle is { } title)
+                cards.Add(new("1001", title, repo.BoardStatus, "Issue", $"https://github.com/{repo.FullName}/issues/1", false));
+            if (repo.Slug == "managed-resume")
+                cards.Add(new("1002", "Created in GitHub", "In Review", "Issue", $"https://github.com/{repo.FullName}/issues/3", false));
+            return new("Connected", new(repo.Board!, project.Url, ["Todo", "In Review", "Done"], cards, false));
+        }
+    }
+
     private static HttpResponseMessage Repository(Repo repo, string[] path, HttpMethod method, JsonElement? input)
     {
         const int issue = 1;
@@ -90,6 +112,9 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
                 return Response(HttpStatusCode.Created, Issue());
             }
         }
+
+        if (path is ["issues", "1"] && method == HttpMethod.Get && repo.IssueTitle is not null)
+            return Response(HttpStatusCode.OK, Issue());
 
         object Pull()
         {
@@ -117,6 +142,29 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
     {
         var query = input.GetProperty("query").GetString()!;
         var variables = input.GetProperty("variables");
+        if (query.Contains("viewerCanUpdate", StringComparison.Ordinal) && variables.TryGetProperty("number", out var boardNumber)
+            && Repositories.Values.SingleOrDefault(item => item.Number == boardNumber.GetInt32()) is { Board: not null } boardRepo)
+            return Response(HttpStatusCode.OK, new { data = new { user = new { projectV2 = new {
+                id = $"fixture-board-{boardRepo.Number}", viewerCanUpdate = true, field = new { id = "status",
+                    options = new[] { new { id = "todo", name = "Todo" }, new { id = "done", name = "Done" } } }
+            } } } });
+        if (query.Contains("addProjectV2ItemById", StringComparison.Ordinal)
+            && Repositories.Values.SingleOrDefault(item => $"fixture-board-{item.Number}" == variables.GetProperty("project").GetString()) is { IssueTitle: not null } withIssue
+            && variables.GetProperty("issue").GetString() == $"fixture-issue-{withIssue.Number}")
+        {
+            withIssue.IssueOnBoard = true;
+            return Response(HttpStatusCode.OK, new { data = new { addProjectV2ItemById = new { item = new { id = $"fixture-card-{withIssue.Number}" } } } });
+        }
+        if (variables.TryGetProperty("item", out var itemId) && Repositories.Values.SingleOrDefault(item => item.IssueOnBoard
+            && $"fixture-card-{item.Number}" == itemId.GetString()) is { } card)
+        {
+            if (!query.Contains("updateProjectV2ItemFieldValue", StringComparison.Ordinal))
+                return Response(HttpStatusCode.OK, new { data = new { node = new { fieldValueByName = new { name = card.BoardStatus } } } });
+            card.BoardStatus = variables.GetProperty("option").GetString() == "done" ? "Done" : "Todo";
+            return Response(HttpStatusCode.OK, new { data = new { updateProjectV2ItemFieldValue = new {
+                projectV2Item = new { id = itemId.GetString(), fieldValueByName = new { name = card.BoardStatus } }
+            } } });
+        }
         if (query.Contains("createProjectV2(input:", StringComparison.Ordinal))
         {
             var args = variables.GetProperty("input");

@@ -165,42 +165,53 @@ internal static partial class ProjectChatEndpoints
         InProject(projectId, db, configuration, ct, async () =>
         {
             var row = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
-            if (row is null || !ReadWizardSnapshot(row).ManualBrief) return Results.NotFound();
-            return Results.Ok(await BuildBriefPublicationReview(row, db, runner, github, clock, ct));
+            var feature = await db.Features.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId && item.Id == featureId, ct);
+            return feature is null ? Results.NotFound() : Results.Ok(await BuildBriefPublicationReview(feature, row, db, runner, github, clock, ct));
         });
 
     /// <summary>Derives approval from server-stored content, the current destination, and the persisted attempt state.</summary>
-    private static async Task<BriefPublicationReview> BuildBriefPublicationReview(FeatureDeliveryPlanRecord row,
+    private static async Task<BriefPublicationReview> BuildBriefPublicationReview(FeatureRecord feature, FeatureDeliveryPlanRecord? row,
         DevPrismDbContext db, DotNetReactBootstrap runner, GitHubAuthorization github, TimeProvider clock, CancellationToken ct)
     {
-        if (row.State is not ("BriefSaved" or "BriefPending")) return new("This brief is no longer awaiting publication.");
-        var snapshot = ReadWizardSnapshot(row);
-        var project = await db.Projects.AsNoTracking().SingleAsync(item => item.Id == row.ProjectId, ct);
-        var tracker = await ProjectTrackerEndpoints.LoadActive(row.ProjectId, db, ct);
+        if (feature.ArchivedAt is not null) return new("Restore this feature before sharing it with GitHub.");
+        if (row is not null && (row.State == "Queued" || WizardImplementationStates.Contains(row.State) || WizardPublicationStates.Contains(row.State)))
+            return new("Wait for the current delivery operation to finish before sharing this feature.");
+        var snapshot = row is null ? null : ReadWizardSnapshot(row);
+        var project = await db.Projects.AsNoTracking().SingleAsync(item => item.Id == feature.ProjectId, ct);
+        var tracker = await ProjectTrackerEndpoints.LoadActive(feature.ProjectId, db, ct);
         if (GitHubRepoRef.Parse(project.GitHubRepository) is not { } repo)
             return new("Choose the repository that should receive the issue in Delivery settings.", Blocker: "RepositorySettings");
         if (tracker is null || !TryWizardBoard(tracker, out var board))
             return new("Choose an active GitHub Projects board for this brief.", Blocker: "TrackerSettings");
-        if (row.State == "BriefPending" && (!string.Equals(snapshot.Repo, repo, StringComparison.OrdinalIgnoreCase) || snapshot.Board != board.Url))
+        if (snapshot is not null && (snapshot.Repo.Length > 0 && !string.Equals(snapshot.Repo, repo, StringComparison.OrdinalIgnoreCase)
+            || snapshot.Board.Length > 0 && snapshot.Board != board.Url))
             return new("An earlier attempt targeted a different repository or board. Restore that destination before checking the publication.");
+        if (await db.FeatureBoardLinks.AnyAsync(link => link.ProjectId == feature.ProjectId && link.FeatureId == feature.Id
+            && link.SelectionId == tracker.Id, ct)) return new("This feature already has a card on the active board.");
         var provisioned = ProjectEndpoints.IsProvisionedRepository(project, repo);
-        if (!provisioned && !runner.IsFeatureConfigured(row.ProjectId, repo))
+        if (!provisioned && !runner.IsFeatureConfigured(feature.ProjectId, repo))
             return new("This repository was not provisioned by Prism and is not an approved delivery destination on this workstation.", Blocker: "RepositorySettings");
         if (provisioned && ProjectEndpoints.ProvisionedRepositoryGrant(project, repo, github) is null)
             return new("Authorize access to the GitHub repository to create or verify the issue. Your brief and design are saved.", Blocker: "RepositoryAuthorization");
-        if (!provisioned && await runner.ReadDemoRepositoryCredential(row.ProjectId, repo, ct) is not { Length: > 0 })
+        if (!provisioned && await runner.ReadDemoRepositoryCredential(feature.ProjectId, repo, ct) is not { Length: > 0 })
             return new("Sign in using the workstation Git credential helper for this repository. The GitHub Projects grant does not authorize issues.", Blocker: "GitCredential");
-        if ((await ProjectEndpoints.BoardGrant(row.ProjectId, board, db, github, ct))?.CanWriteProjects != true)
+        if ((await ProjectEndpoints.BoardGrant(feature.ProjectId, board, db, github, ct))?.CanWriteProjects != true)
             return new("Authorize GitHub Projects writing to add the issue to the selected board.", Blocker: "BoardAuthorization");
-        var view = WizardView(row);
-        var operation = view.Publication?.IssueUrl is not null ? "VerifyAndLink" : view.Publication?.Status is "BriefWriteStarted" or "IssueUnconfirmed" ? "ReconcileAndLink" : "CreateAndLink";
+        var previous = row?.Publication is { } saved ? JsonSerializer.Deserialize<WizardPublication>(saved) : null;
+        var issue = previous?.Result.IssueUrl;
+        if (issue is null && row is not null && !row.State.StartsWith("Brief", StringComparison.Ordinal)
+            && row.State != "ReadyToPublish")
+            return new("Publish or verify delivery first so Prism can reuse the existing issue.");
+        var operation = issue is not null ? "VerifyAndLink" : previous is { IssueAttempted: true } || previous?.Result.Status is "BriefWriteStarted" or "IssueUnconfirmed"
+            ? "ReconcileAndLink" : "CreateAndLink";
+        var proposal = BoardProposal(feature, row);
+        var shareBody = DotNetReactBootstrap.FeatureIssueBody(proposal, feature.Id, null, null, includeAssumptions: true);
         // Use a short server-derived approval window; replay still requires the identical stored brief and target.
         const int windowSeconds = 600;
         var window = clock.GetUtcNow().ToUnixTimeSeconds() / windowSeconds;
-        var approval = new BriefApproval(repo, board.Url, tracker.Version, project.Version, row.UpdatedAt,
+        var approval = new BriefApproval(repo, board.Url, tracker.Version, project.Version, row?.UpdatedAt ?? feature.CreatedAt,
             DateTimeOffset.FromUnixTimeSeconds((window + 1) * windowSeconds),
-            view.Proposal.Title, DotNetReactBootstrap.FeatureIssueBody(view.Proposal, row.FeatureId, null, null, includeAssumptions: true),
-            "Todo", operation, view.Publication?.IssueUrl);
+            proposal.Title, shareBody, feature.DoneAt is null ? "Todo" : "Done", operation, issue, feature.Version, feature.LifecycleRevision);
         return new(null, approval);
     }
 
@@ -219,14 +230,15 @@ internal static partial class ProjectChatEndpoints
             McpSessionState.AccessToken token;
             McpSessionState.AccessToken? repositoryGrant;
             PlanningProposal proposal;
+            WizardPublication? previous;
+            string deliveryState;
             await using (var transaction = await db.Database.BeginTransactionAsync(ct))
             {
                 if (!await LockBriefProject(projectId, db, ct)) return Results.NotFound();
                 var found = await db.FeatureDeliveryPlans.SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
-                if (found is null || !ReadWizardSnapshot(found).ManualBrief) return Results.NotFound();
-                if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return ClosedFeature();
-                row = found;
-                var review = await BuildBriefPublicationReview(row, db, runner, github, clock, ct);
+                var feature = await db.Features.AsNoTracking().SingleOrDefaultAsync(item => item.ProjectId == projectId && item.Id == featureId, ct);
+                if (feature is null) return Results.NotFound();
+                var review = await BuildBriefPublicationReview(feature, found, db, runner, github, clock, ct);
                 if (review.Approval is not { } current) return Conflict(review.Reason!);
                 if (current != input.Review || !GitHubProjectRef.TryParse(new Uri(current.Board), out var verified)
                     || await ProjectEndpoints.BoardGrant(projectId, verified, db, github, ct) is not { CanWriteProjects: true } granted)
@@ -238,43 +250,62 @@ internal static partial class ProjectChatEndpoints
                 repositoryGrant = ProjectEndpoints.ProvisionedRepositoryGrant(project, approval.Repository, github);
                 if (ProjectEndpoints.IsProvisionedRepository(project, approval.Repository) && repositoryGrant is null)
                     return Conflict("Repository authorization expired. Reopen review and authorize access.");
-                proposal = WizardView(row).Proposal;
-                if (!ValidManualBrief(proposal)) return Invalid("brief", "Remove secret-like content before publication.");
+                proposal = BoardProposal(feature, found);
+                if (approval.Operation == "CreateAndLink" && (Sensitive(proposal.Title, null) || Sensitive(approval.Body, null)
+                    || proposal.Description.Contains("<!--", StringComparison.Ordinal)))
+                    return Invalid("brief", "Remove secret-like content or HTML comments before sharing.");
+                previous = found?.Publication is { } saved ? JsonSerializer.Deserialize<WizardPublication>(saved) : null;
+                row = found ?? new FeatureDeliveryPlanRecord { Id = Guid.NewGuid(), ProjectId = projectId, FeatureId = featureId,
+                    State = "BriefSaved", ApprovedPlan = JsonSerializer.Serialize(proposal),
+                    Snapshot = JsonSerializer.Serialize(new WizardSnapshot(proposal.Description, "", "", Guid.Empty, "", project.Version,
+                        "", [], false, proposal, ManualBrief: true, ExistingRecordVersion: feature.Version)) };
+                if (found is null) db.FeatureDeliveryPlans.Add(row);
+                deliveryState = row.State;
                 var target = ReadWizardSnapshot(row) with { Repo = approval.Repository, Board = approval.Board,
-                    TrackerVersion = approval.TrackerVersion, ProjectVersion = approval.ProjectVersion };
+                    TrackerVersion = approval.TrackerVersion };
+                if (deliveryState.StartsWith("Brief", StringComparison.Ordinal)) target = target with { ProjectVersion = approval.ProjectVersion };
                 row.Snapshot = JsonSerializer.Serialize(target);
-                row.Publication = JsonSerializer.Serialize(new WizardPublication(new("BriefWriteStarted",
-                    "GitHub publication is not yet confirmed. Prism checks for the existing issue before reconciling.", IssueUrl: approval.IssueUrl), null, approval));
-                await SaveWizardStage(db, row, "BriefPending", clock, ct);
+                if (deliveryState.StartsWith("Brief", StringComparison.Ordinal))
+                    row.Publication = JsonSerializer.Serialize(new WizardPublication(new("BriefWriteStarted",
+                        "GitHub publication is not yet confirmed. Prism checks for the existing issue before reconciling.", IssueUrl: approval.IssueUrl), null, approval));
+                await SaveWizardStage(db, row, deliveryState.StartsWith("Brief", StringComparison.Ordinal) ? "BriefPending" : deliveryState, clock, ct);
                 await transaction.CommitAsync(ct);
             }
-            var targetCurrent = await WizardTargetCurrent(projectId, ReadWizardSnapshot(row), db, ct)
-                && await ProjectTrackerEndpoints.LoadActive(projectId, db, ct) is { } active && active.Version == approval.TrackerVersion;
+            async Task<bool> StillAuthorized(CancellationToken cancel) => approval.ExpiresAt > clock.GetUtcNow()
+                && await WorkspaceAccess.Visible(db).AnyAsync(project => project.Id == projectId && project.Version == approval.ProjectVersion, cancel)
+                && await db.ProjectMemberships.AnyAsync(member => member.ProjectId == projectId && member.UserId == db.WorkspaceUserId && member.CanManageProject, cancel)
+                && await db.Features.AnyAsync(feature => feature.ProjectId == projectId && feature.Id == featureId
+                    && feature.Version == approval.FeatureVersion && feature.LifecycleRevision == approval.LifecycleRevision && feature.ArchivedAt == null, cancel)
+                && (await ProjectTrackerEndpoints.LoadActive(projectId, db, cancel))?.Version == approval.TrackerVersion
+                && (repositoryGrant is null || github.SetupGrantFor(approval.Repository.Split('/')[0]) == repositoryGrant)
+                && await ProjectEndpoints.BoardGrant(projectId, board, db, github, cancel) == token;
             var issueAttempted = approval.Operation != "CreateAndLink";
-            Task RecordAttempt(bool attempted, CancellationToken cancel)
+            async Task RecordAttempt(bool attempted, CancellationToken cancel)
             {
-                cancel.ThrowIfCancellationRequested();
                 if (attempted && repositoryGrant is not null && github.SetupGrantFor(approval.Repository.Split('/')[0]) != repositoryGrant)
                     throw new InvalidOperationException("Repository authorization changed before dispatch.");
                 issueAttempted = attempted;
-                return Task.CompletedTask;
+                row.Publication = JsonSerializer.Serialize(new WizardPublication(new(attempted ? "BriefWriteStarted" : "ReviewRequired",
+                    "GitHub issue creation is not confirmed."), null, approval, attempted));
+                await db.SaveChangesAsync(cancel);
             }
             // The provisioning marker is rechecked before dispatch; a recreated repository at the same URL is not the original target.
-            if (targetCurrent && repositoryGrant is not null)
-                targetCurrent = await GitHubRepositoryProvisioning.VerifiedNode(approval.Repository, projectId, repositoryGrant, ct) is not null;
-            var result = targetCurrent && approval.ExpiresAt > clock.GetUtcNow()
-                && (repositoryGrant is null || github.SetupGrantFor(approval.Repository.Split('/')[0]) == repositoryGrant)
-                ? await runner.PrepareFeatureTask(projectId, approval.Repository, featureId, proposal, board,
-                      await ProjectEndpoints.BoardGrant(projectId, board, db, github, ct) == token ? token : null,
-                      approval.Column, ct, expectedIssue: approval.IssueUrl, includeAssumptions: true,
-                     reconcileOnly: approval.Operation != "CreateAndLink", reviewedBrief: true, provisionedCredential: repositoryGrant?.Value,
-                     recordAttempt: RecordAttempt)
+            var verifiedRepo = repositoryGrant is null || await GitHubRepositoryProvisioning.VerifiedNode(approval.Repository, projectId, repositoryGrant, ct) is not null;
+            var result = verifiedRepo && await StillAuthorized(ct)
+                ? await runner.PrepareFeatureTask(projectId, approval.Repository, featureId, proposal, board, token,
+                    approval.Column, ct, expectedIssue: approval.IssueUrl, includeAssumptions: true,
+                    reconcileOnly: approval.Operation != "CreateAndLink", reviewedBrief: true, provisionedCredential: repositoryGrant?.Value,
+                    recordAttempt: RecordAttempt, preserveBoardStatus: true, stillAuthorized: StillAuthorized)
                 : new DotNetReactBootstrap.DeliveryResult("ReviewRequired", "The repository, board or authorization could not be reverified. No issue write was sent. Open a fresh review.");
             if (result.Status == "IssueAuthRequired" && repositoryGrant is not null)
                 github.ForgetRepository(repositoryGrant);
             if (issueAttempted && result.IssueUrl is null) result = result with { Status = "IssueUnconfirmed" };
-            row.Publication = JsonSerializer.Serialize(new WizardPublication(result with { IssueUrl = result.IssueUrl ?? approval.IssueUrl }, result.BoardColumn, approval));
-            await SaveWizardStage(db, row, result is { IssueUrl: not null, BoardUrl: not null } ? "BriefPublished" : "BriefPending", clock, ct);
+             row.Publication = JsonSerializer.Serialize(new WizardPublication(result with { IssueUrl = result.IssueUrl ?? approval.IssueUrl,
+                 BranchUrl = previous?.Result.BranchUrl, PullRequest = previous?.Result.PullRequest, BoardUrl = result.BoardUrl ?? previous?.Result.BoardUrl },
+                 result.BoardColumn ?? previous?.BoardStatus, approval, issueAttempted));
+             var next = deliveryState.StartsWith("Brief", StringComparison.Ordinal)
+                 ? result is { IssueUrl: not null, BoardUrl: not null } ? "BriefPublished" : "BriefPending" : deliveryState;
+             await SaveWizardStage(db, row, next, clock, ct);
             return Results.Ok(WizardView(row));
         }
         finally { pilot.Slot.Release(); }
@@ -295,6 +326,10 @@ internal static partial class ProjectChatEndpoints
             ? row : null;
     }
 
+    private static PlanningProposal BoardProposal(FeatureRecord feature, FeatureDeliveryPlanRecord? row) => row is null
+        ? new(feature.Kind, feature.Name, string.IsNullOrWhiteSpace(feature.Description) ? feature.Name : feature.Description.ReplaceLineEndings("\n"), [], [], [])
+        : WizardView(row).Proposal;
+
     internal sealed record FeatureBriefInput(Guid RequestId, string? Title, string? Description, string?[]? Criteria,
         Guid? DesignSelectionId = null, string? DesignProvider = null, string? DesignUrl = null, Guid? DesignOperationId = null,
         Guid? FeatureId = null, DateTimeOffset? ExpectedRevision = null, Guid? UsageGroup = null, CanvasLayout? DesignPreview = null);
@@ -302,6 +337,7 @@ internal static partial class ProjectChatEndpoints
     internal sealed record BriefDesignReference(string Provider, string ScopeKey, Guid? FrameId = null, Guid? OperationId = null, bool Direct = false);
     internal sealed record BriefPublicationReview(string? Reason, BriefApproval? Approval = null, string? Blocker = null);
     internal sealed record BriefApproval(string Repository, string Board, Guid TrackerVersion, long ProjectVersion,
-        DateTimeOffset BriefVersion, DateTimeOffset ExpiresAt, string Title, string Body, string Column, string Operation, string? IssueUrl = null);
+        DateTimeOffset BriefVersion, DateTimeOffset ExpiresAt, string Title, string Body, string Column, string Operation, string? IssueUrl = null,
+        long FeatureVersion = 0, long? LifecycleRevision = null);
     internal sealed record PublishBriefInput(bool Approved, BriefApproval? Review);
 }

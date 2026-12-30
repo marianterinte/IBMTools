@@ -1,3 +1,4 @@
+// Contract: docs/livrare.md and docs/design.md. Exercise the wizard and the real local API.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -76,25 +77,42 @@ test('Design feature and New feature: saved briefs, approval boundaries and canv
       assert.equal(delivery.data.hasDesign, false)
     })
 
-    await t.test('New feature local fallback persists the Chrome draft and opens a local record', async () => {
-      await page.goto(`${root}/features/new`)
-      const request = page.getByLabel('Describe the feature')
-      await request.fill('Store an offline draft of the menu layout.')
-      await page.reload()
-      assert.equal(await request.inputValue(), 'Store an offline draft of the menu layout.')
-      await page.getByRole('button', { name: 'Next', exact: true }).click()
-      await page.getByRole('button', { name: 'Skip design', exact: true }).click()
-      await page.getByRole('button', { name: 'Save feature', exact: true }).click()
-      const dialog = page.getByRole('dialog')
-      await dialog.getByLabel(/name/i).fill(`Offline feature ${prefix}`)
-      await dialog.getByLabel('Key', { exact: true }).fill(`offline-${prefix}`)
-      await dialog.getByRole('button', { name: /save|create/i }).click()
-      await page.waitForURL(url => /\/features\/[0-9a-f-]{36}$/i.test(url.pathname))
-      const item = await api(page, `/api/v1${new URL(page.url()).pathname}`)
-      assert.equal(item.data.name, `Offline feature ${prefix}`)
+    await t.test('New feature keeps its draft through reload and saves a user story without planning', async () => {
+      const planning = []
+      const planRoute = url => url.pathname.startsWith(`${apiRoot}/feature-plans`)
+      await page.route(planRoute, route => {
+        if (route.request().method() === 'GET') return route.continue()
+        planning.push(route.request().url())
+        return route.fulfill({ status: 500, json: { title: 'Unexpected plan or implementation request' } })
+      })
+      try {
+        await page.goto(`${root}/features/new`)
+        const request = page.getByLabel('Describe the feature')
+        const description = 'Store an offline draft of the menu layout.'
+        await request.fill(description)
+        await page.reload()
+        assert.equal(await request.inputValue(), description)
+        await page.getByRole('button', { name: 'Next', exact: true }).click()
+        await page.getByRole('button', { name: 'Skip design', exact: true }).click()
+        await page.getByRole('heading', { name: 'Review feature', exact: true }).waitFor()
+        await page.reload()
+        await page.getByRole('heading', { name: 'Review feature', exact: true }).waitFor()
+        await page.getByRole('button', { name: 'Save feature', exact: true }).click()
+        const dialog = page.getByRole('dialog', { name: 'Save local feature', exact: true })
+        await dialog.getByLabel('Type', { exact: true }).selectOption('user-story')
+        await dialog.getByLabel('Name', { exact: true }).fill(`Offline feature ${prefix}`)
+        await dialog.getByLabel('Key', { exact: true }).fill(`offline-${prefix}`)
+        await dialog.getByRole('button', { name: 'Save feature', exact: true }).click()
+        await page.waitForURL(url => /\/features\/[0-9a-f-]{36}$/i.test(url.pathname))
+        const item = await api(page, `/api/v1${new URL(page.url()).pathname}`)
+        assert.equal(item.data.name, `Offline feature ${prefix}`)
+        assert.equal(item.data.kind, 'user-story')
+        assert.equal(item.data.description, description)
+        assert.deepEqual(planning, [])
+      } finally { await page.unroute(planRoute) }
     })
 
-    await t.test('consent, stale revision, missing plan and Developer writes rejected by the real API', async () => {
+    await t.test('Developer can save a local brief; canvas, planning and publication retain their approval boundaries', async () => {
       const feature = `${apiRoot}/features/${savedId}`
       const row = (await api(page, feature)).data
       const delivery = await api(page, `${feature}/delivery`)
@@ -103,7 +121,13 @@ test('Design feature and New feature: saved briefs, approval boundaries and canv
       assert.equal((await api(page, `${feature}/visual-design/generate`, 'POST', { provider: 'PenpotLocal', allowIbm: true,
         version: row.version + 1, lifecycleRevision: row.lifecycleRevision ?? 0 })).status, 409)
       assert.equal((await api(dev, `${feature}/visual-design/destination`, 'POST', { provider: 'PenpotLocal' })).status, 403)
-      assert.equal((await api(dev, `${apiRoot}/feature-briefs`, 'POST', { ...brief, requestId: randomUUID() })).status, 403)
+      const developerBrief = await api(dev, `${apiRoot}/feature-briefs`, 'POST', { ...brief, title: `Developer brief ${prefix}`, requestId: randomUUID() })
+      assert.equal(developerBrief.status, 201)
+      const own = `${apiRoot}/features/${developerBrief.data.featureId}`
+      assert.equal((await api(dev, `${own}/delivery`)).data.state, 'BriefSaved')
+      assert.equal((await api(dev, `${own}/implementation-plan`, 'POST', {})).status, 403)
+      assert.equal((await api(dev, `${own}/brief-publication`, 'POST', { approved: true })).status, 403)
+      assert.equal((await api(dev, `${apiRoot}/feature-briefs`, 'POST', { ...brief, requestId: randomUUID(), designOperationId: randomUUID() })).status, 403)
       assert.deepEqual(await api(page, `${feature}/delivery`), delivery)
     })
 
@@ -368,7 +392,8 @@ test('Existing design handoff explains a missing runner and retains the brief', 
       assert.equal(brief.status, 201)
       const savedId = brief.data.featureId
       await page.goto(`/projects/${created.data.id}/features/new?brief=${savedId}`)
-      await page.getByRole('link', { name: 'Open Team review', exact: true }).waitFor()
+      const review = page.getByRole('link', { name: 'Open Team review', exact: true })
+      await review.waitFor()
       assert.equal(await page.getByLabel('Automated verification', { exact: true }).count(), 0)
       assert.equal(await page.getByText(/Create dish checks|Delete dish checks/).count(), 0)
       assert.equal(await page.getByRole('button', { name: 'Review plan', exact: true }).count(), 0)
@@ -379,6 +404,8 @@ test('Existing design handoff explains a missing runner and retains the brief', 
       assert.equal(stored.data.state, 'BriefSaved')
       assert.deepEqual(stored.data.proposal.acceptanceCriteria, ['The hint appears when ordering is paused.'])
       assert.equal((await api(page, `${path}/features`)).data.items.length, 1)
+      await review.click()
+      await page.waitForURL(`**/features/${savedId}?tab=team-review`)
     } finally {
       const removeProject = () => api(page, path, 'DELETE', { slug, expectedVersion: version })
       let deleted = await removeProject()
@@ -421,7 +448,7 @@ test('Brief review offers the requested GitHub authorization and never publishes
     })
     await page.goto(path)
     await page.getByRole('button', { name: 'Review GitHub publication' }).click()
-    const dialog = page.getByRole('dialog')
+    const dialog = page.getByRole('dialog', { name: 'Review GitHub publication', exact: true })
     assert.equal(await dialog.getByRole('button', { name: 'Publish to GitHub' }).isDisabled(), true)
     await dialog.getByRole('button', { name: 'Authorize GitHub repository access' }).click()
     await page.waitForURL('**/*publicationAuth=connected')
@@ -517,7 +544,7 @@ test('four consecutive IBM implementations with exact tested commit and independ
       assert.equal((await api(page, `${target}/publish`, 'POST', { approved: false, base: evidence.base, head: commit })).status, 400)
       assert.equal((await api(page, `${target}/merge`, 'POST', { approved: false, number: 1, base: evidence.base, head: commit })).status, 400)
       await page.getByRole('button', { name: 'Review changes and publish' }).click()
-      const review = page.getByRole('dialog')
+      const review = page.getByRole('dialog', { name: 'Review tested changes', exact: true })
       await review.getByRole('button', { name: 'Push changes and open PR' }).waitFor()
       await review.getByRole('button', { name: 'Close code review' }).click()
       assert.equal((await api(page, target)).data.publication, null)

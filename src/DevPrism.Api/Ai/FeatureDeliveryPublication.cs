@@ -71,6 +71,15 @@ internal static partial class ProjectChatEndpoints
             if (managed is not null && await runner.OpenManagedDelivery(managed, ct) is null) return MainReadProblem("RepositoryAuthorization");
             var tracker = await ProjectTrackerEndpoints.LoadActive(projectId, db, ct);
             if (!await WizardTargetCurrent(projectId, target, db, ct)) return Conflict("The delivery target or approved context changed.");
+            var expectedIssue = view.Publication?.IssueUrl;
+            if (!input.SyncBoard && expectedIssue is null)
+            {
+                var linkedIssues = await LinkedGitHubIssues(projectId, featureId, db, ct);
+                if (linkedIssues.Length > 1) return Conflict("This feature has more than one linked GitHub issue. Keep one before publishing.");
+                expectedIssue = linkedIssues.SingleOrDefault();
+                if (expectedIssue is not null && !expectedIssue.StartsWith($"https://github.com/{target.Repo}/issues/", StringComparison.OrdinalIgnoreCase))
+                    return Conflict("The linked issue is in a different GitHub repository. Review the issue link and delivery repository before publishing.");
+            }
             GitHubProjectRef? board = tracker is not null && TryWizardBoard(tracker, out var activeBoard) ? activeBoard : null;
             var boardGrant = input.SyncBoard && board is not null ? await ProjectEndpoints.BoardGrant(projectId, board, db, github, ct) : null;
             if (input.SyncBoard)
@@ -102,7 +111,8 @@ internal static partial class ProjectChatEndpoints
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             var token = deadline.Token;
             DotNetReactBootstrap.DeliveryResult result;
-            var lastConfirmed = view.Publication;
+            var lastConfirmed = view.Publication ?? (expectedIssue is null ? null : new DotNetReactBootstrap.DeliveryResult(
+                "IssueLinked", "The delivery uses the linked GitHub issue.", IssueUrl: expectedIssue));
             var issueAttempted = row.Publication is not null && JsonSerializer.Deserialize<WizardPublication>(row.Publication)?.IssueAttempted == true;
 
             // Preserve the attempted write even if its HTTP response or the local clone is lost.
@@ -138,7 +148,7 @@ internal static partial class ProjectChatEndpoints
             else
                 result = await runner.Deliver(projectId, row.Id, new(target.Repo, target.Base), branch, head, board,
                     null, token, view.Proposal, featureId, approvedBranch: WizardBranch(row.Id, target), setFeatureTodo: false,
-                    progress: (stage, cancel) => SaveWizardStage(db, row, stage, clock, cancel), expectedIssue: view.Publication?.IssueUrl,
+                     progress: (stage, cancel) => SaveWizardStage(db, row, stage, clock, cancel), expectedIssue: expectedIssue,
                     publishCodeOnly: true, checkpoint: SaveReceipt, issueAttempted: issueAttempted, recordIssueAttempt: RecordIssueAttempt, managed: managed,
                     revision: target.Revision);
             var confirmedCurrent = result.PullRequest is { } confirmed && confirmed.Head == head && result.IssueUrl is not null;

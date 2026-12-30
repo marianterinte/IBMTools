@@ -1,4 +1,4 @@
-// Contract: Documentation V2.0/05-pornire-si-operare.md. Opt-in browser test that resets a real, dedicated demo.
+// Contract: docs/operare-windows.md. Opt-in browser test that resets a real, dedicated demo.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
