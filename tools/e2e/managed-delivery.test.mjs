@@ -37,7 +37,7 @@ async function signIn(page, user, password) {
 
 async function createFromApi(page, slug) {
   const response = await request(page, '/api/v1/projects', 'POST', { name: slug, slug, backendStack: '.NET', frontendStack: 'React',
-    initializeStarter: true, operation: crypto.randomUUID(), setup: { gitHubOwner: 'prism-fixture' } })
+    initializeStarter: true, operation: crypto.randomUUID(), setup: { gitHubOwner: 'prism-fixture', gitHubAutoSync: false } })
   assert.equal(response.status, 201, response.data?.title)
   return response.data
 }
@@ -100,9 +100,11 @@ test('create and resume managed delivery and review the exact tested branch in i
     assert.equal(await dialog.getByRole('switch', { name: 'Initialize starter app' }).isChecked(), true)
     await dialog.getByRole('button', { name: 'Continue to integrations' }).click()
     await dialog.getByRole('switch', { name: 'Create private GitHub repo and board', exact: true }).click()
+    await dialog.getByRole('switch', { name: 'Automatically sync Prism features to GitHub Projects', exact: true }).uncheck()
     await dialog.getByRole('button', { name: 'Authorize GitHub setup', exact: true }).click()
     await page.waitForURL('**/projects?new=1&repositoryAuth=connected')
     dialog = page.getByRole('dialog')
+    assert.equal(await dialog.getByRole('switch', { name: 'Automatically sync Prism features to GitHub Projects', exact: true }).isChecked(), false)
     const created = postResponse(page, '/api/v1/projects')
     await dialog.getByRole('button', { name: 'Create project', exact: true }).click()
     const creation = await created

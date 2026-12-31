@@ -1,6 +1,6 @@
-# Runs a disposable build with local Git transport and synthetic model replies. No live provider calls.
+# Runs a disposable build with local Git transport and synthetic model replies. -PenpotLive uses the local Penpot editor.
 [CmdletBinding()]
-param([string]$PostgresBin = 'C:/Program Files/PostgreSQL/17/bin', [switch]$RegressionOnly)
+param([string]$PostgresBin = 'C:/Program Files/PostgreSQL/17/bin', [switch]$RegressionOnly, [switch]$PenpotLive)
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -39,7 +39,9 @@ try {
     if ((& $podman --connection podman-machine-default info --format '{{.Host.Security.Rootless}}') -ne 'true') { throw 'The rootless Podman machine must be running.' }
     foreach ($image in @($profile.DotNetImage, $profile.NodeImage)) { & $podman --connection podman-machine-default image exists $image; Checked }
     New-Item -ItemType Directory -Path $scope,$source,$clone | Out-Null
-    npm.cmd --prefix web run build
+    node web/node_modules/typescript/bin/tsc -b web/tsconfig.json
+    Checked
+    node web/node_modules/vite/bin/vite.js build web --config web/vite.config.ts
     Checked
     robocopy (Join-Path $root 'src') (Join-Path $source 'src') /E /XD bin obj /NFL /NDL /NJH /NJS /NP
     if ($LASTEXITCODE -ge 8) { throw 'Could not copy the source fixture.' }
@@ -96,7 +98,7 @@ try {
     Set-Content -LiteralPath $pwfile -Value $password
     try { & "$PostgresBin/initdb.exe" -D $data -A scram-sha-256 -U prism_fixture "--pwfile=$pwfile" --no-locale --encoding=UTF8 | Out-Null; Checked }
     finally { Remove-Item -LiteralPath $pwfile }
-    $db = Start-Process "$PostgresBin/postgres.exe" -ArgumentList "-D `"$data`" -h 127.0.0.1 -p $pgPort" -PassThru `
+    $db = Start-Process "$PostgresBin/postgres.exe" -ArgumentList "-D `"$data`" -h 127.0.0.1 -p $pgPort" -PassThru -NoNewWindow `
         -RedirectStandardOutput (Join-Path $scope 'db.stdout') -RedirectStandardError (Join-Path $scope 'db.stderr')
     $env:ConnectionStrings__DevPrism = "Host=127.0.0.1;Port=$pgPort;Database=postgres;Username=prism_fixture;Password=$password"
     $env:Database__ApplyMigrationsOnStartup = 'false'
@@ -107,7 +109,7 @@ try {
     $env:DemoAuth__CreateProject = 'true'
     $env:DemoAuth__ManagerPassword = $manager
     $env:DemoAuth__DeveloperPassword = $developer
-    $env:Bootstrap__ProjectId = $fixtureProject
+    $env:Bootstrap__ProjectId = if ($PenpotLive) { $seed } else { $fixtureProject }
     $env:Bootstrap__Repository = 'fixture/catalog'
     $env:Bootstrap__FeatureRepositoryPath = $clone
     $env:Bootstrap__GitPath = (Get-Command git.exe | Select-Object -First 1).Source
@@ -133,7 +135,7 @@ try {
     Checked
     Push-Location $pkg
     try { & $dotnet DevPrism.Api.dll --seed-demo; Checked } finally { Pop-Location }
-    $app = Start-Process $dotnet -ArgumentList 'DevPrism.Api.dll' -WorkingDirectory $pkg -PassThru `
+    $app = Start-Process $dotnet -ArgumentList 'DevPrism.Api.dll' -WorkingDirectory $pkg -PassThru -NoNewWindow `
         -RedirectStandardOutput (Join-Path $scope 'app.stdout') -RedirectStandardError (Join-Path $scope 'app.stderr')
     $ready = $false
     for ($attempt = 0; $attempt -lt 30 -and !$app.HasExited; $attempt++) {
@@ -154,6 +156,10 @@ try {
     $env:PRISM_E2E_DEVELOPER_PASSWORD = $developer
     $tests = @('tools/e2e/core-features.test.mjs', 'tools/e2e/team-auth.test.mjs', 'tools/e2e/team-v3.test.mjs', 'tools/e2e/desktop-responsiveness.test.mjs', 'tools/e2e/feature-design-context.test.mjs')
     if (!$RegressionOnly) { $tests += 'tools/e2e/cumulative-delivery.test.mjs' }
+    if ($PenpotLive) {
+        $env:PRISM_PENPOT_LIVE = '1'
+        $tests = @('tools/e2e/penpot-live.test.mjs')
+    }
     node --test --test-concurrency=1 @tests
     Checked
 } finally {

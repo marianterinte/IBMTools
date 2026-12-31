@@ -9,7 +9,7 @@ type Frame = { provider: VisualProvider; url: string }
 
 /** The specification, lifecycle and preceding design must all match the review. */
 export type VisualRevision = { version: number; lifecycleRevision: number; operation?: string }
-type VisualDesign = VisualRevision & { frame?: Frame; layout?: PenpotLayout; reference?: Frame }
+type VisualDesign = VisualRevision & { frame?: Frame; layout?: PenpotLayout; reference?: Frame; implementationPenpotUrl?: string }
 type VisualTarget = { provider: VisualProvider; url: string }
 type Destination = { status: string; url?: string; pageId?: string; name?: string; fileName?: string }
 
@@ -20,10 +20,10 @@ export type VisualReview = VisualTarget & {
 }
 
 /** Reads the saved iteration independently of any earlier delivery design. */
-export function useFeatureVisual(projectId: string, featureId: string) {
+export function useFeatureVisual(projectId: string, featureId: string, enabled = true) {
   const path = `/api/v1/projects/${projectId}/features/${featureId}/visual-design`
   const key = [...featureRegistryKey(projectId), 'visual-design', featureId] as const
-  const query = useQuery({ queryKey: key, retry: false,
+  const query = useQuery({ queryKey: key, enabled, retry: false,
     queryFn: ({ signal }) => featureDeliveryRequest<VisualDesign>(path, { signal }) })
   return { query, path, key }
 }
@@ -37,8 +37,8 @@ export function useFeatureVisualActions(visual: ReturnType<typeof useFeatureVisu
   const cache = useQueryClient()
   const check = useMutation({ mutationFn: (target: VisualTarget) =>
     featureDeliveryRequest<Destination>(`${path}/destination`, deliveryPost(target)) })
-  const generate = useMutation({ mutationFn: ({ revision, provider, notes }: { revision: VisualRevision; provider: VisualProvider; notes: string }) =>
-    featureDeliveryRequest<PenpotLayout>(`${path}/generate`, deliveryPost({ allowIbm: true, provider, notes,
+  const generate = useMutation({ mutationFn: ({ revision, provider, notes, penpotUrl }: { revision: VisualRevision; provider: VisualProvider; notes: string; penpotUrl?: string }) =>
+    featureDeliveryRequest<PenpotLayout>(`${path}/generate`, deliveryPost({ allowIbm: true, provider, notes, penpotUrl,
       version: revision.version, lifecycleRevision: revision.lifecycleRevision, previousOperation: revision.operation })),
     onSuccess: (layout, { revision }) => handlers.onGenerated(layout, revision),
   })

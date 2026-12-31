@@ -17,14 +17,14 @@ import './NewProjectDialog.css'
 
 type Setup = { gitHubOwner: string | null; penpotTeams: { id: string; name: string }[]; grafanaOrganization: number | null; grafanaStatus?: string }
 type Provider = 'github' | 'penpot' | 'grafana'
-type Draft = { name: string; slug: string; backend: string; frontend: string; initializeStarter: boolean; github: boolean; penpot: boolean; grafana: boolean; team: string; operation: string }
+type Draft = { name: string; slug: string; backend: string; frontend: string; initializeStarter: boolean; github: boolean; githubAutoSync: boolean; penpot: boolean; grafana: boolean; team: string; operation: string }
 const draftKey = 'prism.new-project.setup'
 const steps = ['Project details', 'Integrations', 'Summary']
 
 /** Starts with the supported starter stack and preserves explicit choices across GitHub OAuth. */
 function initialDraft(resuming: boolean, github: boolean): Draft {
   const defaults: Draft = { name: '', slug: '', backend: '.NET', frontend: 'React', initializeStarter: true,
-    github, penpot: false, grafana: false, team: '', operation: crypto.randomUUID() }
+    github, githubAutoSync: true, penpot: false, grafana: false, team: '', operation: crypto.randomUUID() }
   if (resuming) {
     try {
       const saved = sessionStorage.getItem(draftKey)
@@ -97,7 +97,7 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
     name: draft.name, slug, backendStack: draft.backend || null, frontendStack: draft.frontend || null,
     initializeStarter, operation: external || initializeStarter ? draft.operation : undefined,
     setup: external ? { gitHubOwner: draft.github ? owner : null, penpotTeam: draft.penpot ? team?.id : null,
-      grafanaOrganization: draft.grafana ? organization : null } : undefined,
+       grafanaOrganization: draft.grafana ? organization : null, gitHubAutoSync: draft.github ? draft.githubAutoSync : undefined } : undefined,
   })), onSuccess: project => {
     clearDraft()
     setResult(project)
@@ -212,6 +212,10 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
         action={!loadingGitHub && !owner ? <>{gitHubSettings}<button className="button button-secondary" type="button" onClick={() => authorize.mutate()}>Authorize GitHub setup</button></> : undefined}>
         {owner ? <p className="secondary">Repository to create: <code>{owner}/{slug || 'project-slug'}</code>. The linked board becomes the active tracker.</p>
           : <p className="secondary">GitHub asks for permission to create the repository and its board.</p>}
+        <ToggleSwitch checked={draft.githubAutoSync} onChange={githubAutoSync => update({ githubAutoSync })} describedBy="new-project-github-sync-note">
+          Automatically sync Prism features to GitHub Projects
+        </ToggleSwitch>
+        <p id="new-project-github-sync-note" className="secondary">New features share their title and brief with this board. Mark done and Reopen update the linked card.</p>
         {callback && callback !== 'connected' && !owner ? <p role="status">GitHub authorization did not complete. Check the account and try again.</p> : null}
       </ProjectIntegrationCard>
       <ProjectIntegrationCard provider="PenpotLocal" title="Penpot" summary="Design space for this project" toggleLabel="Create Penpot design space"

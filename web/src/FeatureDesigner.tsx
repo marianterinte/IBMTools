@@ -136,9 +136,9 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, wizard }: { projectId
     retry: false, gcTime: 0, refetchOnWindowFocus: true, refetchOnReconnect: false,
     queryFn: ({ signal }) => featureDeliveryRequest<Destination>(`${api}/feature-briefs/penpot/destination`, { method: 'POST', signal }) })
   const generation = useMutation({
-    mutationFn: (input: { idea: string } | { brief: Specification }) => featureDeliveryRequest<{ specification?: Specification; layout?: PenpotLayout; context?: GenerationContext }>(
+    mutationFn: (input: { idea: string } | { brief: Specification; penpotUrl?: string }) => featureDeliveryRequest<{ specification?: Specification; layout?: PenpotLayout; context?: GenerationContext }>(
       `${api}/feature-briefs/generate`, deliveryPost('idea' in input ? { allowIbm: true, visual: false, idea: input.idea, usageGroup }
-        : { allowIbm: true, visual: true, ...input.brief, usageGroup })),
+        : { allowIbm: true, visual: true, ...input.brief, usageGroup, penpotUrl: input.penpotUrl })),
     onMutate: () => { setSuggestion(undefined); setContext(undefined) },
     onSuccess: (result, input) => {
       setContext(result.context)
@@ -324,10 +324,11 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, wizard }: { projectId
           <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div>
             {wizard ? <h3 id="design-provider-heading">{mode === 'penpot-ai' ? 'Penpot preview' : 'Design reference'}</h3>
               : <><h2 id="design-attachment-heading">Design</h2><p>Create a frame in Penpot or attach an existing design.</p></>}
-             {mode === 'penpot-ai' ? <p>IBM uses the reviewed specification and a sample of this project’s existing work and code.</p> : null}
+              {mode === 'penpot-ai' ? <p>IBM uses the reviewed specification and a sample of this project’s existing work and code.{destination && !dispatched
+                ? ' It also receives available color tokens and references to components and images from the checked Penpot page.' : ''}</p> : null}
           </div>
             {mode === 'penpot-ai' && !dispatched ? <div className="wizard-inline-actions"><button type="button" className="button" disabled={!readyBrief || busy}
-              onClick={() => generation.mutate({ brief })}>{generation.isPending && generation.variables && 'brief' in generation.variables
+               onClick={() => generation.mutate({ brief, penpotUrl: destination })}>{generation.isPending && generation.variables && 'brief' in generation.variables
                 ? <><Spinner small /> Generating visual draft…</> : visual ? 'Regenerate preview with IBM' : 'Generate visual draft with IBM'}</button></div> : null}
           </div>
           <fieldset className="feature-design-fields" disabled={busy}>
@@ -390,7 +391,9 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, wizard }: { projectId
               {!dispatched && !readyBrief ? <small>Generate a specification or fill in the feature name and specification above first.</small> : null}
                {currentVisual ? <>
                   <div role="status"><Badge tone={created ? 'good' : 'neutral'}>{created ? 'Created in Penpot' : dispatched ? 'Penpot write not yet confirmed' : 'Preview ready · not saved yet'}</Badge></div>
-                  <PenpotLayoutPreview layout={currentVisual.layout} label="Proposed Penpot frame" />
+                   <PenpotLayoutPreview layout={currentVisual.layout} label="Proposed Penpot frame" />
+                   {generation.variables && 'brief' in generation.variables && generation.variables.penpotUrl ? <p>Generated using the checked Penpot page and its libraries.</p>
+                     : destination && !created && !dispatched ? <p>Regenerate now to include the checked Penpot page’s tokens and assets.</p> : null}
                   <div className="button-row"><PenpotPreviewControls layout={currentVisual.layout} title="Penpot design preview" url={created?.url} /></div>
                    {created ? <p><a href={created.url} target="_blank" rel="noreferrer">Open the frame in Penpot</a>. {save.error ? 'The feature was not confirmed saved. Use Retry saving feature to attach this same frame.' : null}</p>
                     : <p>{dispatched ? 'Keep the reviewed page connected. Retry checks the same operation so an existing frame is not duplicated.'

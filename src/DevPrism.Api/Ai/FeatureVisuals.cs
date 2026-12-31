@@ -78,7 +78,7 @@ internal static partial class ProjectChatEndpoints
     /// <summary>Uses the saved description and criteria as context; optional notes affect only the mockup.</summary>
     private static Task<IResult> GenerateFeatureVisual(Guid projectId, Guid featureId, VisualDraftInput input, DevPrismDbContext db,
         IConfiguration config, IbmProfiles profiles, OpenCodeModelProbe model, GitHubRepoReader repos,
-        DotNetReactBootstrap runner, GitHubAuthorization github, CancellationToken ct) => InProject(projectId, db, config, ct, async () =>
+        DotNetReactBootstrap runner, GitHubAuthorization github, PenpotLocalSession penpot, CancellationToken ct) => InProject(projectId, db, config, ct, async () =>
         {
             if (!input.AllowIbm || input.Provider is not (SourceSelection.Penpot or SourceSelection.Figma))
                 return Invalid("design", "Choose a design provider and approve sending this feature specification to IBM.");
@@ -98,11 +98,18 @@ internal static partial class ProjectChatEndpoints
             if (Sensitive(proposal?.Description ?? "", credential.ApiKey)) return Invalid("design", "Remove credentials from the feature description.");
             var request = new { title = item.Name, description = proposal?.Description ?? item.Description, criteria = proposal?.AcceptanceCriteria ?? [], notes };
             var context = await ReadFeatureDesignContext(projectId, $"{request.title}\n{request.description}\n{notes}", db, repos, runner, github, credential.ApiKey, ct, featureId);
-            if (context is null || await VisualFeature(projectId, featureId, db, ct) is not { } latest
+            if (context is null) return VisualChanged();
+            PenpotCanvas.LibraryObservation? library = null;
+            if (input.Provider == SourceSelection.Penpot && input.PenpotUrl is not null)
+            {
+                library = await ReadDesignLibrary(projectId, input.PenpotUrl, db, penpot, credential.ApiKey, ct);
+                if (library.Status != "Ready") return PenpotDesignProblem(library.Status);
+            }
+            if (await VisualFeature(projectId, featureId, db, ct) is not { } latest
                 || !MatchesVisualRevision(latest, input.Version, input.LifecycleRevision, input.PreviousOperation)) return VisualChanged();
-            var prompt = JsonSerializer.Serialize(new { request, context }, DesignPromptJson);
+            var prompt = JsonSerializer.Serialize(new { request, context, penpotLibrary = library }, DesignPromptJson);
             var result = await model.GenerateFeatureDesign(credential, prompt, visual: true, ct,
-                new(projectId, "Visual design", Feature: featureId, Actor: db.WorkspaceUserId));
+                new(projectId, "Visual design", Feature: featureId, Actor: db.WorkspaceUserId), library);
             return result is { State: TestState.Succeeded, Layout: { } layout } ? Results.Ok(layout) : DesignDraftProblem(result, true);
         });
 
@@ -149,7 +156,7 @@ internal static partial class ProjectChatEndpoints
             string? figmaKey = null;
             if (input.Provider == SourceSelection.Penpot && PenpotCanvas.TryTarget(input.Url, out penpotTarget) && penpotTarget is not null) { }
             else if (input.Provider == SourceSelection.Figma && FigmaCanvas.FileKey(input.Url) is { } key && FigmaCanvas.ValidNode(input.PageId)
-                && FigmaCanvas.LinkedNode(input.Url!) == input.PageId) figmaKey = key;
+                && FigmaCanvas.LinkedNode(input.Url!) == input.PageId && input.Layout!.Layers.All(layer => layer.AssetId is null && layer.ColorToken is null)) figmaKey = key;
             else return Invalid("destination", "Check and approve an exact destination before creating the frame.");
             if (!pilot.Slot.Wait(0)) return Conflict("Another delivery operation is active. Try again when it finishes.");
             var figmaLocked = false;
@@ -207,6 +214,7 @@ internal static partial class ProjectChatEndpoints
                         Sensitive(item.Name, credential?.ApiKey) ? null : item.Name);
                     if (result is { Status: "Confirmed", FrameId: { } created } && !replay)
                         result = await PenpotCanvas.Observe(penpotTarget, input.Operation, created, null, CancellationToken.None);
+                    if (result.Status == "LibraryChanged") return PenpotDesignProblem(result.Status);
                     if (result is not { Status: "Confirmed", FrameId: { } id }) return VisualProviderProblem(result.Status);
                     frame = new(input.Provider!, penpotTarget.FrameUrl(id));
                 }
@@ -282,7 +290,7 @@ internal static partial class ProjectChatEndpoints
         _ => $"The canvas result was not confirmed ({status}). Check the destination; rechecking the same request will not create a duplicate.",
     });
 
-    internal sealed record VisualDraftInput(bool AllowIbm, string? Provider, string? Notes, long Version, long LifecycleRevision, Guid? PreviousOperation);
+    internal sealed record VisualDraftInput(bool AllowIbm, string? Provider, string? Notes, long Version, long LifecycleRevision, Guid? PreviousOperation, string? PenpotUrl = null);
     internal sealed record VisualTargetInput(string? Provider, string? Url);
     internal sealed record VisualDestination(string Status, string? Url = null, string? PageId = null, string? Name = null, string? FileName = null);
     internal sealed record VisualCreateInput(Guid Operation, bool Approved, string? Provider, string? Url, string? PageId, CanvasLayout? Layout,

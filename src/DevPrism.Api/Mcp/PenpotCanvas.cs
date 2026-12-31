@@ -63,15 +63,15 @@ internal static partial class PenpotCanvas
         CancellationToken ct, string? title = null)
     {
         var args = JsonSerializer.Serialize(new { target.File, target.Page, target.Team, operation, frameId, layout = create, title }, Json);
-        var (status, text) = await Call("const input = " + args + ";\n" + CanvasProgram,
+        var (status, text) = await Call("const input = " + args + ";\n" + TargetGuard + LibraryHelpers + CanvasProgram,
             create is null ? TimeSpan.FromSeconds(20) : TimeSpan.FromSeconds(120), ct);
         if (text is null) return new(status);
         try
         {
             var observed = JsonSerializer.Deserialize<Observation>(text, Json);
-            if (observed?.Status is "DifferentTarget" or "FrameMissing" or "FrameIncomplete" or "UnsupportedLayout") return new(observed.Status);
-            if (observed is not { Status: "Confirmed", FrameId: { } confirmed, Layout: { } layout } || confirmed == Guid.Empty
-                || (frameId is Guid expected && expected != confirmed) || !ValidCanvas(layout)) return new("UnverifiedResponse");
+            if (observed?.Status is "DifferentTarget" or "FrameMissing" or "FrameIncomplete" or "UnsupportedLayout" or "LibraryChanged") return new(observed.Status);
+            if (observed is not { Status: "Confirmed", FrameId: { } confirmed } || confirmed == Guid.Empty
+                || (frameId is Guid expected && expected != confirmed) || (observed.Layout is { } layout && !ValidCanvas(layout))) return new("UnverifiedResponse");
             return observed;
         }
         catch (JsonException) { return new("UnverifiedResponse"); }
@@ -129,16 +129,26 @@ internal static partial class PenpotCanvas
 
     // All execution is authored here. The JSON prefix is encoded by System.Text.Json, including untrusted text.
     private const string CanvasProgram = """
-        const page = penpot.currentPage;
-        if (penpot.currentFile?.id !== input.file || page?.id !== input.page) return {status: 'DifferentTarget'};
-        const workspace = typeof penpotMgmt === 'undefined' ? null : penpotMgmt?.workspace;
-        if (workspace?.teamId && workspace.teamId !== input.team) return {status: 'DifferentTarget'};
         const marker = 'prism-design-' + input.operation;
         const matches = input.frameId ? [] : page.findShapes({type: 'board'}).filter(s => s.getPluginData('prism-operation') === input.operation);
         if (matches.length > 1) return {status: 'FrameIncomplete'};
         let board = input.frameId ? page.getShapeById(input.frameId) : matches[0];
         if (board && (board.type !== 'board' || board.getPluginData('prism-operation') !== input.operation)) return {status: 'FrameIncomplete'};
         if (!board && input.layout) {
+          const tokens = input.layout.layers.some(layer => layer.colorToken) ? activeColors() : new Map();
+          const components = input.layout.layers.some(layer => layer.assetId) ? libraries().flatMap(library => library.components ?? []) : [];
+          const resources = input.layout.layers.map(layer => {
+            if (layer.colorToken) {
+              const token = tokens.get(layer.colorToken);
+              return token?.resolvedValueString?.toLowerCase() === layer.color.toLowerCase() ? {token} : null;
+            }
+            if (!layer.assetId) return {};
+            const component = components.find(item => item.id === layer.assetId);
+            if (component) return {component};
+            const source = page.getShapeById(layer.assetId);
+            return source?.type === 'rectangle' && imageFills(source).length === 1 ? {source} : null;
+          });
+          if (resources.some(resource => !resource)) return {status: 'LibraryChanged'};
           const edge = page.root.children.reduce((right, shape) => Math.max(right, shape.x + shape.width), 0);
           board = penpot.createBoard();
           board.name = input.title || marker;
@@ -147,23 +157,48 @@ internal static partial class PenpotCanvas
           board.x = edge + 80;
           board.y = 80;
           board.fills = [{fillColor: input.layout.background, fillOpacity: 1}];
-          for (const layer of input.layout.layers) {
-            const shape = layer.kind === 'text' ? penpot.createText(layer.text) : penpot.createRectangle();
+          for (const [index, layer] of input.layout.layers.entries()) {
+            const {component, source, token} = resources[index];
+            const shape = component ? component.instance() : source ? source.clone()
+              : layer.kind === 'text' ? penpot.createText(layer.text) : penpot.createRectangle();
             if (!shape) throw new Error('Could not create layer');
             board.appendChild(shape);
-            shape.name = layer.kind === 'text' ? layer.text.slice(0, 60) : 'Panel';
+            if (layer.assetId) {
+              shape.setPluginData('prism-asset', layer.assetId);
+              shape.setPluginData('prism-asset-kind', component ? 'component' : 'image');
+            } else shape.name = layer.kind === 'text' ? layer.text.slice(0, 60) : 'Panel';
             if (layer.kind === 'text') { shape.growType = 'fixed'; shape.fontSize = String(layer.fontSize); }
-            else shape.borderRadius = layer.radius ?? 0;
+            else if (!layer.assetId) shape.borderRadius = layer.radius ?? 0;
             shape.resize(layer.width, layer.height);
             shape.parentX = layer.x;
             shape.parentY = layer.y;
-            shape.fills = [{fillColor: layer.color, fillOpacity: 1}];
+            if (!layer.assetId) shape.fills = [{fillColor: layer.color, fillOpacity: 1}];
+            if (token) {
+              token.applyToShapes([shape], ['fill']);
+              shape.setPluginData('prism-fill-token', layer.colorToken);
+            }
           }
+          board.setPluginData('prism-layer-count', String(input.layout.layers.length));
           board.setPluginData('prism-complete', 'true');
           return {status: 'Confirmed', frameId: board.id, layout: input.layout};
         }
         if (!board) return {status: 'FrameMissing'};
         if (board.getPluginData('prism-complete') !== 'true') return {status: 'FrameIncomplete'};
+        const expectedCount = board.getPluginData('prism-layer-count');
+        if (expectedCount && Number(expectedCount) !== board.children.length) return {status: 'FrameIncomplete'};
+        let hasLibraryLayers = false;
+        for (const shape of board.children) {
+          const asset = shape.getPluginData('prism-asset');
+          const kind = shape.getPluginData('prism-asset-kind');
+          const token = shape.getPluginData('prism-fill-token');
+          if (kind === 'component' && shape.component?.()?.id !== asset) return {status: 'FrameIncomplete'};
+          if (kind === 'image' && imageFills(shape).length !== 1) return {status: 'FrameIncomplete'};
+          if (token && shape.tokens?.fill !== token) return {status: 'FrameIncomplete'};
+          hasLibraryLayers ||= Boolean(asset || shape.tokens?.fill);
+        }
+        const revn = penpot.currentFile.revn;
+        const revision = Number.isSafeInteger(revn) && revn >= 0 ? revn : null;
+        if (hasLibraryLayers) return {status: 'Confirmed', frameId: board.id, revision};
         const hex = shape => shape.fills?.length === 1 && (shape.fills[0].fillOpacity ?? 1) === 1
           ? shape.fills[0].fillColor : null;
         if (board.children.length > 28 || !hex(board) || board.children.some(s => !hex(s) || (s.type !== 'text' && s.type !== 'rectangle') || (s.type === 'text' && !Number(s.fontSize)))) return {status: 'UnsupportedLayout'};
@@ -172,8 +207,7 @@ internal static partial class PenpotCanvas
           width: Math.round(s.width), height: Math.round(s.height), color: hex(s),
           ...(s.type === 'text' ? {text: s.characters, fontSize: Math.round(Number(s.fontSize))} : {radius: Math.round(s.borderRadius)})
         }));
-        const revision = penpot.currentFile.revn;
-        return {status: 'Confirmed', frameId: board.id, revision: Number.isSafeInteger(revision) && revision >= 0 ? revision : null,
+        return {status: 'Confirmed', frameId: board.id, revision,
           layout: {width: Math.round(board.width), height: Math.round(board.height), background: hex(board), layers}};
         """;
 

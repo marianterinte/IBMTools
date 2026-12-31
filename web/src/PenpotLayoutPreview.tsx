@@ -3,10 +3,11 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import './FeatureDelivery.css'
 
 export type PenpotLayout = { width: number; height: number; background: string; layers: {
-  kind: 'rect' | 'text'; x: number; y: number; width: number; height: number; color: string; radius?: number; text?: string; fontSize?: number
+  kind: 'rect' | 'text' | 'asset'; x: number; y: number; width: number; height: number; color: string; radius?: number; text?: string; fontSize?: number
+  assetId?: string; colorToken?: string
 }[] }
 
-/** Displays only the supported text and rectangles from the reviewed snapshot. */
+/** Displays a reviewable layout; editor assets stay in Penpot and appear as labeled placeholders here. */
 export function PenpotLayoutPreview({ layout, label, expanded = false }: { layout: PenpotLayout; label: string; expanded?: boolean }) {
   return <svg role="img" aria-label={label} viewBox={`0 0 ${layout.width} ${layout.height}`}
     style={expanded ? { display: 'block', width: '100%', height: '100%' }
@@ -14,7 +15,10 @@ export function PenpotLayoutPreview({ layout, label, expanded = false }: { layou
     <rect width="100%" height="100%" fill={layout.background} />
     {layout.layers.map((layer, index) => layer.kind === 'rect'
       ? <rect key={index} x={layer.x} y={layer.y} width={layer.width} height={layer.height} fill={layer.color} rx={layer.radius} />
-      : <text key={index} x={layer.x} y={layer.y} dominantBaseline="hanging" fontSize={layer.fontSize} fill={layer.color}>{layer.text}</text>)}
+      : layer.kind === 'asset' ? <g key={index}><title>Penpot asset {layer.assetId}</title>
+        <rect x={layer.x} y={layer.y} width={layer.width} height={layer.height} fill={layer.color} stroke="currentColor" strokeDasharray="4 4" />
+        {layer.width >= 84 && layer.height >= 25 ? <text x={layer.x + 6} y={layer.y + 16} fontSize={11} fill="currentColor">Penpot asset</text> : null}</g>
+        : <text key={index} x={layer.x} y={layer.y} dominantBaseline="hanging" fontSize={layer.fontSize} fill={layer.color}>{layer.text}</text>)}
   </svg>
 }
 

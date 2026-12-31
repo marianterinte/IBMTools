@@ -61,6 +61,7 @@ test('adjust a managed delivery locally, recover from failed feedback, then upda
     await dialog.getByRole('switch', { name: 'Initialize starter app' }).check()
     await dialog.getByRole('button', { name: 'Continue to integrations' }).click()
     await dialog.getByRole('switch', { name: 'Create private GitHub repo and board', exact: true }).click()
+    await dialog.getByRole('switch', { name: 'Automatically sync Prism features to GitHub Projects', exact: true }).uncheck()
     await dialog.getByRole('button', { name: 'Authorize GitHub setup', exact: true }).click()
     await page.waitForURL('**/projects?new=1&repositoryAuth=connected')
     dialog = page.getByRole('dialog')

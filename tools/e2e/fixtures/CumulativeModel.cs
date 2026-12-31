@@ -24,6 +24,22 @@ internal sealed class CumulativeModel : HttpMessageHandler
         using var input = JsonDocument.Parse(user);
         if (input.RootElement.TryGetProperty("context", out var designContext))
         {
+            var sourceRequest = input.RootElement.GetProperty("request");
+            if (sourceRequest.TryGetProperty("title", out var canvasTitle) && canvasTitle.GetString() is { } label
+                && label.StartsWith("Prism E2E frame ", StringComparison.Ordinal))
+            {
+                var library = input.RootElement.GetProperty("penpotLibrary");
+                var token = library.GetProperty("tokens").EnumerateArray().Single(value => value.GetProperty("name").GetString() == "brand.accent");
+                var assets = library.GetProperty("assets").EnumerateArray().ToArray();
+                return Reply(new { width = 640, height = 420, background = "#FFFFFF", layers = new object[] {
+                    new { kind = "text", x = 36, y = 36, width = 400, height = 44, color = token.GetProperty("value").GetString(),
+                        colorToken = "brand.accent", text = label, fontSize = 24 },
+                    new { kind = "asset", x = 64, y = 150, width = 32, height = 32, color = "#ee5500",
+                        assetId = assets.First(value => value.GetProperty("kind").GetString() == "component" && value.GetProperty("name").GetString() == "Fixture icon").GetProperty("id").GetGuid() },
+                    new { kind = "asset", x = 124, y = 150, width = 64, height = 64, color = "#ee5500",
+                        assetId = assets.First(value => value.GetProperty("kind").GetString() == "image" && value.GetProperty("name").GetString() == "Fixture image").GetProperty("id").GetGuid() },
+                } });
+            }
             var evidence = designContext.GetProperty("evidence").EnumerateArray().ToArray();
             bool Has(string kind, string text) => evidence.Any(fact => fact.GetProperty("kind").GetString() == kind
                 && fact.GetProperty("summary").GetString()!.Contains(text, StringComparison.Ordinal));
@@ -32,7 +48,6 @@ internal sealed class CumulativeModel : HttpMessageHandler
                 || !Has("repository-application", "/api/parts") || !Has("repository-schema", "part_number")
                 || user.Contains("Synthetic excluded record", StringComparison.Ordinal) || user.Contains("synthetic-seed-row", StringComparison.Ordinal))
                 throw new InvalidOperationException("The feature design prompt did not carry the expected project-scoped evidence.");
-            var sourceRequest = input.RootElement.GetProperty("request");
             return sourceRequest.TryGetProperty("idea", out _) ? Reply(new { title = "Catalog piese auto",
                 description = "Afișează catalogul după hero și folosește /api/parts.", criteria = new[] { "Afișează numărul piesei.", "Tratează lista goală." } })
                 : Reply(new { width = 480, height = 360, background = "#FFFFFF", layers = new object[] {

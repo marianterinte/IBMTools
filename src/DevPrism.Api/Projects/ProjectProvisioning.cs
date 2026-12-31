@@ -11,7 +11,7 @@ using Npgsql;
 
 internal static partial class ProjectEndpoints
 {
-    internal sealed record SetupInput(string? GitHubOwner, Guid? PenpotTeam, long? GrafanaOrganization);
+    internal sealed record SetupInput(string? GitHubOwner, Guid? PenpotTeam, long? GrafanaOrganization, bool? GitHubAutoSync = null);
     internal sealed record SetupOptions(string? GitHubOwner, PenpotLocal.DesignTeam[] PenpotTeams, long? GrafanaOrganization, string? GrafanaStatus = null);
     internal sealed record SetupLink(string Provider, string State, string Target, string? Url = null, Guid? ResourceId = null, string? BoardViewUrl = null);
     private const string GitHubBoard = "GitHubBoard";
@@ -60,9 +60,10 @@ internal static partial class ProjectEndpoints
 
         try
         {
+            var approved = input.GitHubOwner is not null && input.GitHubAutoSync is null ? input with { GitHubAutoSync = true } : input;
             var prior = await db.Projects.SingleOrDefaultAsync(row => row.Id == id && row.OwnerId == db.WorkspaceUserId, ct);
             if (prior is not null)
-                return prior.Name == name && prior.Slug == slug && Journal(prior) is { } saved && saved.Approved == input
+                return prior.Name == name && prior.Slug == slug && Journal(prior) is { } saved && (saved.Approved == input || saved.Approved == approved)
                     && saved.BackendStack == stack.Backend && saved.FrontendStack == stack.Frontend && prior.StarterTemplate == starter
                     ? Results.Ok(Summarize(prior, config, true)) : SetupConflict("This create request was already used for a different project.");
 
@@ -86,7 +87,7 @@ internal static partial class ProjectEndpoints
             }
             if (input.PenpotTeam is not null) links.Add(new("Penpot", "Unconfirmed", ProvisionedTitle(name, id)));
             if (input.GrafanaOrganization is not null) links.Add(new("Grafana", "Unconfirmed", ProvisionedTitle(name, id)));
-            var journal = new SetupJournal(input, [.. links], stack.Backend, stack.Frontend);
+            var journal = new SetupJournal(approved, [.. links], stack.Backend, stack.Frontend);
             var row = new ProjectRecord { Id = id, OwnerId = db.WorkspaceUserId!.Value, Name = name, Slug = slug,
                 CreatedAt = clock.GetUtcNow(), Provisioning = JsonSerializer.Serialize(journal), BackendStack = stack.Backend,
                 FrontendStack = stack.Frontend, StarterTemplate = starter };
@@ -205,7 +206,7 @@ internal static partial class ProjectEndpoints
         }
         if (link.Provider == GitHubBoard && journal.Links.Single(item => item.Provider == GitHubBoard).Url is null
             && SourceSelection.TryParse(SourceSelection.GitHub, link.Url, out var source))
-            await AttachProvisionedBoard(row.Id, source, db, ct);
+            await AttachProvisionedBoard(row.Id, source, journal.Approved.GitHubAutoSync == true, db, ct);
         await db.SaveChangesAsync(ct);
         return updated;
     }
@@ -234,7 +235,7 @@ internal static partial class ProjectEndpoints
     }
 
     /// <summary>Saves the verified board in Connections without replacing a tracker the operator already selected.</summary>
-    private static async Task AttachProvisionedBoard(Guid projectId, SourceSelection source, DevPrismDbContext db, CancellationToken ct)
+    private static async Task AttachProvisionedBoard(Guid projectId, SourceSelection source, bool autoSync, DevPrismDbContext db, CancellationToken ct)
     {
         var selection = await SourceSelectionEndpoints.SavedSelections(db, projectId)
             .SingleOrDefaultAsync(row => row.Provider == source.Provider && row.ScopeKey == source.ScopeKey, ct);
@@ -244,7 +245,7 @@ internal static partial class ProjectEndpoints
             db.Connections.Add(selection);
         }
         if (!await db.ProjectTrackers.AnyAsync(row => row.ProjectId == projectId, ct))
-            db.ProjectTrackers.Add(new() { ProjectId = projectId, SelectionId = selection.Id, Version = Guid.NewGuid() });
+            db.ProjectTrackers.Add(new() { ProjectId = projectId, SelectionId = selection.Id, Version = Guid.NewGuid(), AutoSync = autoSync });
     }
     /// <summary>Projects with a provisioned design space can write only to a file verified in that space.</summary>
     internal static async Task<bool> AllowsPenpotTarget(Guid projectId, PenpotCanvas.Target target, DevPrismDbContext db, PenpotLocalSession session, CancellationToken ct)

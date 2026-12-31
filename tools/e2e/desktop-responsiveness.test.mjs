@@ -322,6 +322,20 @@ test('GitHub board keeps the last snapshot read-only during rate limiting and ba
   })
 })
 
+test('Tracker settings is reachable from Features and project GitHub Connections', async () => {
+  await withPage(async page => {
+    const trackerUrl = `${origin}${projectPath}/features?view=tracker`
+    await page.goto(`${origin}${projectPath}/features`)
+    await page.getByRole('link', { name: 'Tracker settings', exact: true }).click()
+    await page.waitForURL(trackerUrl)
+    await page.getByRole('heading', { name: 'Tracker settings', exact: true }).waitFor()
+
+    await page.goto(`${origin}${projectPath}/connections?provider=github`)
+    await page.getByRole('region', { name: 'GitHub Projects', exact: true }).getByRole('link', { name: 'Tracker settings', exact: true }).click()
+    await page.waitForURL(trackerUrl)
+  })
+})
+
 test('New project shows connection, creation and starter progress without claiming preview readiness', async () => {
   const connection = gate()
   const create = gate()
@@ -336,6 +350,7 @@ test('New project shows connection, creation and starter progress without claimi
     await dialog.getByLabel('Project name').fill('Room booking')
     await dialog.getByRole('button', { name: 'Continue to integrations' }).click()
     await dialog.getByRole('switch', { name: 'Create private GitHub repo and board' }).click()
+    assert.equal(await dialog.getByRole('switch', { name: 'Automatically sync Prism features to GitHub Projects' }).isChecked(), true)
     await dialog.getByRole('status').filter({ hasText: 'Checking GitHub…' }).locator('.prism-spinner').waitFor()
     assert.equal(await dialog.getByRole('button', { name: 'Create project', exact: true }).isDisabled(), true)
     connection.release({ json: { gitHubOwner: 'example' } })
@@ -357,8 +372,9 @@ test('New project shows connection, creation and starter progress without claimi
   }, async (path, request) => {
     if (path === '/api/v1/projects/setup') return connection.result
     if (path === '/api/v1/projects' && request.method() === 'POST') {
-      const { backendStack, frontendStack, initializeStarter } = request.postDataJSON()
+      const { backendStack, frontendStack, initializeStarter, setup } = request.postDataJSON()
       assert.deepEqual({ backendStack, frontendStack, initializeStarter }, { backendStack: '.NET', frontendStack: 'React', initializeStarter: true })
+      assert.equal(setup.gitHubAutoSync, true)
       return create.result
     }
     if (path === `${api}/setup/delivery`) return setup.result
@@ -599,7 +615,9 @@ test('New feature previews Penpot design in the wizard and saves it without a ca
     await review.getByText('Reviewed room reservation form.', { exact: true }).waitFor()
     await review.getByRole('button', { name: 'Close', exact: true }).click()
     await review.waitFor({ state: 'hidden' })
-    await page.getByRole('link', { name: 'Design', exact: true }).waitFor()
+    await page.getByRole('link', { name: 'Open design', exact: true }).click()
+    await page.waitForURL(`${origin}${featurePath}?tab=design`)
+    await page.getByRole('button', { name: 'Regenerate design', exact: true }).waitFor()
     assert.deepEqual(publicationRequests, ['GET'])
     assert.deepEqual(saved.designPreview, layout)
     assert.equal(saved.title, 'Room reservation form')
@@ -617,7 +635,8 @@ test('New feature previews Penpot design in the wizard and saves it without a ca
       return { status: 201, json: { featureId } }
     }
     if (path === `${featureApi}/delivery` && saved) return { json: { ...delivery, state: 'BriefSaved', manualBrief: true,
-      hasDesign: true, publication: null, proposal: { ...delivery.proposal, title: saved.title, description: saved.description } } }
+      hasDesign: false, publication: null, proposal: { ...delivery.proposal, title: saved.title, description: saved.description } } }
+    if (path === `${featureApi}/visual-design` && saved) return { json: { version: 1, lifecycleRevision: 0, layout: saved.designPreview } }
     if (path === `${featureApi}/brief-publication`) {
       publicationRequests.push(request.method())
       return { json: { approval: { repository: 'example/rooms', board: boardUrl, operation: 'CreateAndLink',
@@ -645,6 +664,65 @@ test('New feature exposes a grounded specification without a visual design', asy
     assert.equal(request.postDataJSON().idea, idea)
     return { json: { specification, context: { registry: 'Sampled', repository: 'Ready', schema: 'SampledFromCode', commit: 'a'.repeat(40),
       limited: true, sources: [{ label: 'schema · db/schema.sql', url: 'https://github.com/example/rooms/blob/a/db/schema.sql' }] } } }
+  })
+})
+
+test('A saved feature reopens Design, regenerates, and exposes the confirmed Penpot link after reload', async () => {
+  const penpotProject = 'http://127.0.0.1:9001/?screen=dashboard-files&team-id=team&project-id=project'
+  const penpotPage = 'http://127.0.0.1:9001/?screen=workspace&file-id=file&page-id=page'
+  const frameUrl = `${penpotPage}&board-id=frame`
+  const preview = { width: 800, height: 500, background: '#F8FAFC', layers: [
+    { kind: 'text', x: 48, y: 48, width: 400, height: 48, color: '#111827', text: 'Saved reservation draft', fontSize: 28 },
+  ] }
+  const regenerated = { ...preview, layers: [{ ...preview.layers[0], text: 'Updated reservation design' }] }
+  let visual = { version: 1, lifecycleRevision: 0, layout: preview }
+  const writes = []
+  const visualPath = `${featureApi}/visual-design`
+  await withPage(async page => {
+    await page.goto(`${origin}${featurePath}`)
+    const openProject = page.getByRole('link', { name: 'Open project in Penpot', exact: true })
+    assert.equal(await openProject.getAttribute('href'), penpotProject)
+    await page.getByRole('link', { name: 'Open design', exact: true }).click()
+    await page.waitForURL(`${origin}${featurePath}?tab=design`)
+    const design = page.getByRole('region', { name: 'Visual design iterations' })
+    await design.getByText('Preview saved in Prism.', { exact: false }).waitFor()
+    assert.equal(await design.getByRole('link', { name: 'Open project in Penpot' }).getAttribute('href'), penpotProject)
+    assert.equal(await design.getByRole('link', { name: 'Open frame in Penpot', exact: true }).count(), 0)
+    await design.getByLabel('Design notes (optional)').fill('Keep the heading visible.')
+    await design.getByRole('button', { name: 'Regenerate design', exact: true }).click()
+    await design.getByRole('img', { name: 'Proposed feature design' }).getByText('Updated reservation design').waitFor()
+    await design.getByRole('button', { name: 'Check destination', exact: true }).click()
+    assert.equal(await design.getByRole('link', { name: 'Open destination in Penpot' }).getAttribute('href'), penpotPage)
+    await design.getByRole('button', { name: 'Review frame creation', exact: true }).click()
+    assert.equal(writes.length, 0)
+    await page.getByRole('dialog', { name: 'Create frame in Penpot?' }).getByRole('button', { name: 'Create or confirm frame', exact: true }).click()
+    assert.equal(await design.getByRole('link', { name: 'Open frame in Penpot', exact: true }).getAttribute('href'), frameUrl)
+    assert.equal(writes.length, 1)
+    await page.goto(`${origin}${featurePath}`)
+    assert.equal(await page.getByRole('link', { name: 'Open frame in Penpot', exact: true }).getAttribute('href'), frameUrl)
+    await page.getByRole('link', { name: 'Implement feature' }).click()
+    await page.getByRole('link', { name: 'Back to design', exact: true }).click()
+    await page.waitForURL(`${origin}${featurePath}?tab=design`)
+    assert.equal(await design.getByRole('link', { name: 'Open frame in Penpot', exact: true }).getAttribute('href'), frameUrl)
+  }, async (path, request) => {
+    if (path === api) return { json: { ...project, integrations: [{ provider: 'Penpot', state: 'Created', url: penpotProject }] } }
+    if (path === `${featureApi}/delivery`) return { json: { ...delivery, state: 'BriefSaved', publication: null } }
+    if (path === visualPath) return { json: visual }
+    if (path === `${visualPath}/generate`) {
+      assert.equal(request.postDataJSON().notes, 'Keep the heading visible.')
+      return { json: regenerated }
+    }
+    if (path === `${visualPath}/destination`) return { json: { status: 'Ready', url: penpotPage, name: 'Homepage' } }
+    if (path === `${visualPath}/create`) {
+      const body = request.postDataJSON()
+      assert.equal(body.approved, true)
+      assert.equal(body.url, penpotPage)
+      assert.deepEqual(body.layout, regenerated)
+      writes.push(body)
+      const frame = { provider: 'PenpotLocal', url: frameUrl }
+      visual = { ...visual, operation: body.operation, frame, layout: regenerated, implementationPenpotUrl: frameUrl }
+      return { json: frame }
+    }
   })
 })
 

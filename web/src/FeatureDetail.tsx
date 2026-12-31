@@ -7,6 +7,7 @@ import { FeatureOverview } from './FeatureOverview'
 import { FeatureDeliveryView } from './FeatureDeliveryView'
 import { FeatureDesign } from './FeatureSourceDetails'
 import { FeatureVisualDesign } from './FeatureVisualDesign'
+import { useFeatureVisual } from './featureVisualApi'
 import { implementationStages, publicationStages, useFeatureDelivery } from './featureDeliveryApi'
 import { FeatureAccessError, useFeatureRecord } from './featureRegistryApi'
 import { kindLabel, type Feature } from './featureRegistry'
@@ -22,6 +23,7 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, githubBoa
   const feature = useFeatureRecord(projectId, featureId)
   const tracker = useTrackerSettings(projectId)
   const featureData = feature.error instanceof FeatureAccessError ? undefined : feature.data
+  const visual = useFeatureVisual(projectId, featureId, Boolean(featureData))
   const navigate = useNavigate()
   const [changing, setChanging] = useState<{ item: Feature; action: LifecycleAction }>()
   const delivery = useFeatureDelivery(projectId, featureId)
@@ -45,12 +47,19 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, githubBoa
       : state?.designSaved === 'link' ? 'Feature and design link saved in Prism.'
         : state?.designSaved === 'brief' || state?.featureBriefSaved ? 'Feature brief saved in Prism.' : undefined
   const implementPath = `${page}/new?brief=${featureId}`
+  const designPath = `${page}/${featureId}?tab=design`
+  const savedVisual = visual.query.isError ? undefined : visual.query.data
+  const penpotFrame = savedVisual?.implementationPenpotUrl ?? (savedVisual?.frame?.provider === 'PenpotLocal' ? savedVisual.frame.url : undefined)
+  const penpotFile = savedVisual?.reference?.provider === 'PenpotLocal' ? savedVisual.reference.url : undefined
   const featuresPath = listSearch !== undefined ? { pathname: page, search: listSearch }
     : delivery.data?.manualBrief && isBrief ? `${page}?view=prism` : page
   return (
     <>
       <PageIntro eyebrow="Project / Features / Detail" title={featureData?.name ?? 'Feature details'} description="Feature brief, linked sources and decisions."
         action={<div className="button-row">
+          {featureData && !designTab ? <Link className="button button-secondary" to={designPath} state={state}><Icon name="layers" /> Open design</Link> : null}
+          {featureData && !designTab ? <a className="button button-secondary" href={penpotFrame ?? penpotFile ?? penpotSpaceUrl ?? 'http://127.0.0.1:9001/'} target="_blank" rel="noreferrer">
+            {penpotFrame ? 'Open frame in Penpot' : penpotFile ? 'Open linked file in Penpot' : penpotSpaceUrl ? 'Open project in Penpot' : 'Open Penpot'}</a> : null}
           {featureData ? <Link className="button button-secondary" to={`/projects/${projectId}/chat?feature=${featureId}`}><Icon name="chat" /> Ask about this feature</Link> : null}
           {isBrief && delivery.data?.publication?.issueUrl ? <a className="text-link" href={delivery.data.publication.issueUrl} target="_blank" rel="noreferrer">Open original issue</a> : null}
            {canImplement && !savedDesign ? <Link className="button button-primary" to={implementPath}>Implement feature <Icon name="arrow" /></Link> : null}
@@ -62,7 +71,8 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, githubBoa
         </div>} />
       {featureData && isBrief && savedDesign ? <section className="panel feature-save-receipt" aria-label="Feature saved">
         <h2 role="status">{savedDesign}</h2>
-        <p>{awaitingReconciliation ? 'Review the earlier GitHub publication before implementing.' : 'Open implementation now, or return to the feature list and continue later.'}</p>
+        <p>{state?.designSaved === 'preview' ? 'The preview is saved in Prism. Open Design to regenerate it or create an editable frame in Penpot.'
+          : awaitingReconciliation ? 'Review the earlier GitHub publication before implementing.' : 'Open implementation now, or return to the feature list and continue later.'}</p>
         <div className="button-row">
           {canImplement ? <Link className="button button-primary" to={implementPath}>Implement feature <Icon name="arrow" /></Link> : null}
           <Link className="button button-secondary" to={featuresPath}>Back to features</Link>
@@ -81,7 +91,7 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, githubBoa
           {!workOpen ? <p className="notice">{featureData.archivedAt ? 'This item is archived in Prism. Restore it to continue working.' : 'This item is marked done in Prism. Reopen it to continue working.'}</p> : null}
            <nav className="connectivity-tabs" aria-label="Feature views">
              <Link aria-current={!deliveryTab && !designTab && !teamTab ? 'page' : undefined} to={`${page}/${featureId}?tab=overview`} state={state}>Overview</Link>
-             <Link aria-current={designTab ? 'page' : undefined} to={`${page}/${featureId}?tab=design`} state={state}>Design</Link>
+             <Link aria-current={designTab ? 'page' : undefined} to={designPath} state={state}>Design</Link>
              <Link aria-current={teamTab ? 'page' : undefined} to={`${page}/${featureId}?tab=team-review`} state={state}>Review &amp; evidence</Link>
              <Link aria-current={deliveryTab ? 'page' : undefined} to={`${page}/${featureId}?tab=delivery`} state={state}>Delivery</Link>
           </nav>
@@ -92,7 +102,7 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, githubBoa
                   : delivery.isSuccess ? <section className="panel"><h2>No implementation run yet</h2><p>A pull request from your IDE can be reviewed in Prism without a runner.</p>
                     <Link className="text-link" to={`${page}/${featureId}?tab=team-review`} state={state}>Open review &amp; evidence</Link></section> : null
               ) : designTab ? <>
-             <FeatureVisualDesign projectId={projectId} featureId={featureId} canManage={canWork} hasLegacyDesign={delivery.data?.hasDesign === true} penpotSpaceUrl={penpotSpaceUrl} />
+             <FeatureVisualDesign projectId={projectId} featureId={featureId} source={visual} canManage={canWork} hasLegacyDesign={delivery.data?.hasDesign === true} penpotSpaceUrl={penpotSpaceUrl} />
             {delivery.data?.hasDesign ? <FeatureDesign key={featureId} projectId={projectId} featureId={featureId} canManage={canWork} /> : null}
           </> : <>
              <FeatureOverview projectId={projectId} item={featureData} delivery={delivery.data}

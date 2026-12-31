@@ -17,7 +17,7 @@ import './FeatureDelivery.css'
 
 type Draft = { kind: string; message: string; planId?: string; repository?: string; base?: string; board?: string; branch?: string; proposal?: FeatureProposal;
   expiresAt?: string; files?: string[]; sources?: { id: string; featureId: string; label: string; revision: number }[]; designId?: string; checkProfile?: string;
-  designContext?: { url: string; observedAt: string; layout?: PenpotLayout; revision?: number | null; design?: {
+  designContext?: { url: string; observedAt: string; layout?: PenpotLayout; revision?: number | null; assetCount?: number; design?: {
     width: number; height: number; layers: { name: string; type: string }[]; css: string; limited: boolean;
     appliedTokens: { layer: number; property: string; name: string; value: string }[]
   } }; codeRulesRevision?: number | null; reactModules?: boolean }
@@ -219,6 +219,7 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
           <p className="eyebrow">Features / Delivery</p>
         </div>
         <div className="wizard-bar-actions"><ThemeToggle />
+          {briefId ? <Link className="button button-secondary" to={`${home}/${encodeURIComponent(briefId)}?tab=design`}>Back to design</Link> : null}
           {reviewStep || boardCard ? pending ? <button className="button button-secondary" type="button" disabled><Icon name="close" /> Exit wizard</button>
             : <Link className="button button-secondary" to={backLink}><Icon name="close" /> Exit wizard</Link> : null}
         </div>
@@ -420,7 +421,7 @@ function ReviewedPenpotDesign({ context }: { context: NonNullable<Draft['designC
     {' · '}{(design ?? layout)?.layers.length} layers{revision != null ? ` · revision ${revision}` : ''} read {new Date(observedAt).toLocaleString()}. This snapshot will be sent to IBM.
     {layout ? <PenpotLayoutPreview layout={layout} label="Penpot snapshot used for implementation" /> : null}
     {design ? <>
-      <p>{design.width} × {design.height} · {design.appliedTokens.length || 'No'} applied tokens read.{design.limited ? ' Partial frame context.' : ''}</p>
+      <p>{design.width} × {design.height} · {design.appliedTokens.length || 'No'} applied tokens read · {context.assetCount ?? 0} exported assets.{design.limited ? ' Partial frame context.' : ''}</p>
       {design.appliedTokens.length ? <details><summary>Applied Penpot tokens</summary><ul className="compact-list">
         {design.appliedTokens.map((token, index) => <li key={index}><code>{token.name}</code> · {design.layers[token.layer]?.name || 'Layer'} · {token.property}: {token.value || 'unresolved'}</li>)}
       </ul></details> : null}

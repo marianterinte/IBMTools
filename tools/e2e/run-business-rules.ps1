@@ -48,7 +48,10 @@ try {
         if ((& $podman @connection info --format '{{.Host.Security.Rootless}}') -ne 'true') { throw 'Start the rootless Podman machine first.' }
         & $podman @connection image exists $image; Checked
     }
-    npm.cmd --prefix web run build; Checked
+    & $node web/node_modules/typescript/bin/tsc -b web/tsconfig.json
+    Checked
+    & $node web/node_modules/vite/bin/vite.js build web --config web/vite.config.ts
+    Checked
     New-Item -ItemType Directory -Force -Path $source | Out-Null
     robocopy (Join-Path $root 'src') (Join-Path $source 'src') /E /XD bin obj /NFL /NDL /NJH /NJS /NP
     if ($LASTEXITCODE -ge 8) { throw 'Could not copy the disposable source.' }
@@ -120,7 +123,7 @@ try {
         Set-Content -LiteralPath $pwfile -Value $password
         try { & "$PostgresBin/initdb.exe" -D $data -A scram-sha-256 -U prism_fixture "--pwfile=$pwfile" --no-locale --encoding=UTF8 | Out-Null; Checked }
         finally { Remove-Item -LiteralPath $pwfile }
-        $dbProcess = Start-Process "$PostgresBin/postgres.exe" -ArgumentList "-D `"$data`" -h 127.0.0.1 -p $dbPort" -PassThru `
+        $dbProcess = Start-Process "$PostgresBin/postgres.exe" -ArgumentList "-D `"$data`" -h 127.0.0.1 -p $dbPort" -PassThru -NoNewWindow `
             -RedirectStandardOutput (Join-Path $scope 'db.stdout') -RedirectStandardError (Join-Path $scope 'db.stderr')
         $nativeDb = $true
         for ($i = 0; $i -lt 30; $i++) {
@@ -158,7 +161,7 @@ try {
     Checked
     Push-Location $package
     try { & $dotnet DevPrism.Api.dll --seed-demo; Checked } finally { Pop-Location }
-    $app = Start-Process $dotnet -ArgumentList 'DevPrism.Api.dll' -WorkingDirectory $package -PassThru `
+    $app = Start-Process $dotnet -ArgumentList 'DevPrism.Api.dll' -WorkingDirectory $package -PassThru -NoNewWindow `
         -RedirectStandardOutput (Join-Path $scope 'app.stdout') -RedirectStandardError (Join-Path $scope 'app.stderr')
     $ready = $false
     for ($attempt = 0; $attempt -lt 30 -and !$app.HasExited; $attempt++) {

@@ -15,7 +15,7 @@ async function request(page, path, method = 'GET', body) {
   }, { path, method, body })
 }
 
-test('GitHub sync creates one issue, retries a lost add receipt, and updates existing cards', {
+test('GitHub sync defaults on for a new GitHub project, retries a lost add receipt, and updates existing cards', {
   skip: process.env.PRISM_MANAGED_DISPOSABLE !== '1' || !process.env.PRISM_MANAGED_STORAGE, timeout: 105_000,
 }, async () => {
   const browser = await chromium.launch({ channel: 'chrome' })
@@ -42,9 +42,9 @@ test('GitHub sync creates one issue, retries a lost add receipt, and updates exi
     const api = `/api/v1/projects/${project.data.id}`
     const features = `/projects/${project.data.id}/features`
     await page.goto(`${features}?view=tracker`)
-    await page.getByRole('checkbox', { name: 'Automatically sync Prism features to GitHub Projects' }).check()
-    await page.getByRole('button', { name: 'Save tracker' }).click()
-    await page.getByText('Active tracker saved.', { exact: true }).waitFor()
+    const autoSync = page.getByRole('checkbox', { name: 'Automatically sync Prism features to GitHub Projects' })
+    await autoSync.waitFor()
+    assert.equal(await autoSync.isChecked(), true)
     const tracker = (await request(page, `${api}/tracker`)).data.active
     assert.equal(tracker.autoSync, true)
     const board = `${api}/tracker/${tracker.version}/board`
@@ -99,5 +99,12 @@ test('GitHub sync creates one issue, retries a lost add receipt, and updates exi
     const final = (await request(page, `${board}/read`, 'POST')).data.board.items
     assert.equal(final.find(card => card.id === '1002').status, 'Done')
     assert.deepEqual(final.filter(card => card.kind === 'Issue').map(card => card.url).sort(), [issue, external.url].sort())
+
+    const manual = await request(page, '/api/v1/projects', 'POST', {
+      name: 'Manual tracker fixture', slug: 'manual-tracker', operation: randomUUID(),
+      setup: { gitHubOwner: 'prism-fixture', gitHubAutoSync: false },
+    })
+    assert.equal(manual.status, 201, manual.data?.title)
+    assert.equal((await request(page, `/api/v1/projects/${manual.data.id}/tracker`)).data.active.autoSync, false)
   } finally { await browser.close() }
 })

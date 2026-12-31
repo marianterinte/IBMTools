@@ -24,7 +24,7 @@ internal static partial class ProjectChatEndpoints
         Guid? DesignId = null, DateTimeOffset? ExpiresAt = null, PlanningSource[]? Sources = null, string[]? Files = null, string? CheckProfile = null,
         WizardDesignInput? DesignContext = null, long? CodeRulesRevision = null, bool ReactModules = false);
     internal sealed record WizardDesignInput(string Url, DateTimeOffset ObservedAt, CanvasLayout? Layout, long? Revision = null,
-        DevPrism.Api.Mcp.PenpotCanvas.DesignData? Design = null);
+        DevPrism.Api.Mcp.PenpotCanvas.DesignData? Design = null, int AssetCount = 0);
     internal sealed record WizardAccepted(Guid FeatureId);
     internal sealed record WizardSnapshot(string Request, string Repo, string Base, Guid TrackerVersion, string Board, long ProjectVersion,
         string Model, PlanningSource[] Sources, bool CanWriteBoard, PlanningProposal Proposal, Guid? DesignId = null, bool TrackDuringExecution = false,

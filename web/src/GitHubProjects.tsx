@@ -41,8 +41,9 @@ function json(method: 'POST' | 'PUT', data: object): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
 }
 
-export function GitHubProjectsPanel({ status, projectId, projects, projectsLoading, expanded }: {
-  status: ReturnType<typeof useGitHubStatus>; projectId?: string; projects?: ProjectOption[]; projectsLoading?: boolean; expanded: boolean
+export function GitHubProjectsPanel({ status, projectId, projects, projectsLoading, expanded, canManageProject }: {
+  status: ReturnType<typeof useGitHubStatus>; projectId?: string; projects?: ProjectOption[]; projectsLoading?: boolean; expanded: boolean;
+  canManageProject?: boolean
 }) {
   const client = useQueryClient()
   const setupId = useId()
@@ -172,6 +173,9 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
     {notice ? <p className={`notice${notice.error ? ' error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.text}</p> : null}
     {connection.error ? <p className="notice error" role="alert">{connection.error.message}</p> : null}
     {projectId ? <>
+        {canManageProject ? <div className="button-row"><Link className="button button-secondary" to={`/projects/${projectId}/features?view=tracker`}>
+          <Icon name="plug" /> Tracker settings
+        </Link></div> : null}
         <ProviderSourceLinks projectId={projectId} provider="GitHubProjects" active={expanded} onRemoved={(id) => { if (read.variables === id) read.reset() }}
           renderReadCheck={(id) => <button type="button" className="button button-secondary" disabled={!canRequestBoard || busy}
             onClick={() => read.mutate(id)}><Icon name="refresh" /> {read.isPending && read.variables === id ? 'Loading…' : read.data?.board && read.variables === id ? 'Refresh board' : 'Load board'}</button>} />

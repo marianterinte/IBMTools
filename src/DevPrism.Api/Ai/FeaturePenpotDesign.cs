@@ -24,6 +24,15 @@ internal static partial class ProjectChatEndpoints
             && !await ProjectEndpoints.AllowsPenpotTarget(projectId, target, db, penpot, ct) ? new("OutsideDesignSpace") : destination;
     }
 
+    private static async Task<PenpotCanvas.LibraryObservation> ReadDesignLibrary(Guid projectId, string url, DevPrismDbContext db,
+        PenpotLocalSession penpot, string key, CancellationToken ct)
+    {
+        var destination = await DiscoverProjectPenpot(projectId, db, penpot, ct);
+        if (destination.Status != "Ready") return new(destination.Status);
+        if (!PenpotCanvas.TryTarget(url, out var target) || target is null || target.Url != destination.Url) return new("DifferentTarget");
+        return await PenpotCanvas.ReadLibrary(target, key, ct);
+    }
+
     /// <summary>Creates one reviewed frame, or reconciles a previous attempt using the same operation marker.</summary>
     private static Task<IResult> CreatePenpotDesign(Guid projectId, PenpotCreateInput input, DevPrismDbContext db,
         IConfiguration configuration, RatingCodingPilot pilot, PenpotLocalSession penpot, TimeProvider clock, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
@@ -77,6 +86,7 @@ internal static partial class ProjectChatEndpoints
             var result = await PenpotCanvas.Observe(target, row.Id, null, existing ? null : layout, CancellationToken.None, proposal.Title);
             if (result is { Status: "Confirmed", FrameId: { } created } && !existing)
                 result = await PenpotCanvas.Observe(target, row.Id, created, null, CancellationToken.None);
+            if (result.Status == "LibraryChanged") return PenpotDesignProblem(result.Status);
             if (result is not { Status: "Confirmed", FrameId: { } confirmed })
                 return Conflict($"Penpot creation was not confirmed ({result.Status}). Keep the same destination and retry to check for the existing frame. Prism will not create a second frame for this operation.");
             var saved = ReadWizardSnapshot(row);
@@ -100,6 +110,7 @@ internal static partial class ProjectChatEndpoints
         "FrameMissing" => Conflict("The linked Penpot frame was not found on this page. Check its link or implement from the specification alone."),
         "UnsupportedLayout" or "UnverifiedResponse" => Conflict("Prism could not verify the frame data through Penpot MCP. Check the editor or choose the specification alone."),
         "SensitiveDesign" => Invalid("design", "The Penpot frame contains sensitive content. Remove it before including the design."),
+        "LibraryChanged" => Conflict("A Penpot asset or token changed. Regenerate the preview against the reviewed destination before creating the frame."),
         "Confirmed" or "FrameIncomplete" => Conflict("A frame for this operation already exists. Check the file before starting a new review."),
         _ => Results.Problem(statusCode: 503, title: $"Penpot MCP could not verify the selected session ({status}). Start the local MCP server and connect the plugin in the destination tab."),
     };

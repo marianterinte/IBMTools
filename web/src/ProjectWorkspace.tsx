@@ -119,6 +119,7 @@ function ConnectivityPage({ project, projects, projectsLoading, scoped = false }
       <p><strong>Figma Remote MCP și Azure DevOps:</strong> setările globale sunt implicite. Un profil salvat în This project are prioritate doar acolo. Revenirea la setările moștenite nu modifică profilul global.</p>
     </ContextCard>}>
         <McpProfilesPanel key={`${scoped ? project?.id : 'global'}:${location.key}`} projectId={scoped ? project?.id : undefined}
+          canManageProject={scoped && project?.canManage === true}
           projects={scoped ? undefined : project ? [project] : projects} projectsLoading={projectsLoading} />
       </WorkspaceColumns>
     </>}

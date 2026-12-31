@@ -174,7 +174,8 @@ internal static partial class ProjectChatEndpoints
     private static WizardDraft SavedWizardDraft(FeatureDeliveryPlanRecord row, WizardSnapshot snapshot) => new("proposal", "Review the saved plan.",
         row.Id, snapshot.Repo, snapshot.Base, snapshot.Board, WizardBranch(row.Id, snapshot), snapshot.CanWriteBoard, snapshot.Proposal,
         snapshot.DesignId, row.UpdatedAt.AddMinutes(30), snapshot.Sources, snapshot.Files, snapshot.CheckProfile,
-        snapshot.PenpotContext is { } design ? new(design.Url, design.ObservedAt, design.Layout, design.Revision, design.Design) : null,
+        snapshot.PenpotContext is { } design ? new(design.Url, design.ObservedAt, design.Layout, design.Revision,
+            design.Design is { } handoff ? handoff with { Assets = null } : null, design.Design?.Assets?.Length ?? 0) : null,
         snapshot.CodeRulesRevision, snapshot.ReactModules);
 
     /// <summary>Produces a one-shot draft from project context without creating a feature, session or remote artifact.</summary>

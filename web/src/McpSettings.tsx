@@ -70,8 +70,8 @@ function desktopCardStatus(check: ReturnType<typeof useDesktopCheck>): CardStatu
   return check.isError ? { label: 'Check failed', tone: 'warning' } : { label: 'Not checked', tone: 'neutral' }
 }
 
-export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
-  projectId?: string; projects?: ProjectOption[]; projectsLoading?: boolean
+export function McpProfilesPanel({ projectId, projects, projectsLoading, canManageProject }: {
+  projectId?: string; projects?: ProjectOption[]; projectsLoading?: boolean; canManageProject?: boolean
 }) {
   const profiles = useMcpProfiles(projectId)
   const cache = useQueryClient()
@@ -156,7 +156,7 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading }: {
         <div><h2 id={`${card.detailId}-heading`}>{card.title}</h2><p>{card.description}</p></div>
         <Badge tone={card.status.tone}>{card.status.label}</Badge>
       </div>
-      {card.id === 'GitHubProjects' ? <GitHubProjectsPanel status={github} projectId={projectId}
+      {card.id === 'GitHubProjects' ? <GitHubProjectsPanel status={github} projectId={projectId} canManageProject={canManageProject}
           projects={projects} projectsLoading={projectsLoading} expanded={expanded === card.id} />
         : card.id === 'PenpotLocal' ? <PenpotLocalPanel status={penpot} projectId={projectId}
           projects={projects} projectsLoading={projectsLoading} expanded={expanded === card.id} />
