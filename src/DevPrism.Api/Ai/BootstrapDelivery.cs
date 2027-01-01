@@ -60,7 +60,7 @@ internal sealed partial class DotNetReactBootstrap
         Func<string, CancellationToken, Task>? progress = null, string? expectedIssue = null, bool publishCodeOnly = false,
         Func<DeliveryResult, CancellationToken, Task>? checkpoint = null, bool reconcileOnly = false,
         bool issueAttempted = false, Func<bool, CancellationToken, Task>? recordIssueAttempt = null, ProjectRecord? managed = null,
-        ProjectChatEndpoints.WizardRevision? revision = null, bool reactModules = false)
+        ProjectChatEndpoints.WizardRevision? revision = null, bool reactModules = false, bool managedCodeStandard = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(55));
@@ -111,9 +111,9 @@ internal sealed partial class DotNetReactBootstrap
                 if (changed.Exit != 0 || !paths.Order(StringComparer.Ordinal).SequenceEqual(template.Keys.Select(path => "A\t" + path).Order(StringComparer.Ordinal)))
                     return new("StaleBuild", "The local commit no longer matches the approved base and file list.");
             }
-            else if (!await HasAllowedFeatureChanges(approved.Commit, commit, managed is not null, reactModules, (args, limit) => Git(args, limit: limit))
+            else if (!await HasAllowedFeatureChanges(approved.Commit, commit, managed is not null, reactModules, managedCodeStandard, (args, limit) => Git(args, limit: limit))
                 || revision is not null && ((await Git(["merge-base", "--is-ancestor", approved.Commit, revision.Head])).Exit != 0
-                    || !await HasAllowedFeatureChanges(revision.Head, commit, managed is not null, reactModules, (args, limit) => Git(args, limit: limit))))
+                    || !await HasAllowedFeatureChanges(revision.Head, commit, managed is not null, reactModules, managedCodeStandard, (args, limit) => Git(args, limit: limit))))
                 return new("StaleBuild", "The tested source changes no longer match the reviewed base and file list.");
             if (feature is not null && managed is not null && access is not null
                 && (await ReadManagedCommit(managed, access.Target, commit, token)).Status != "Ready")
@@ -212,8 +212,8 @@ internal sealed partial class DotNetReactBootstrap
         }
     }
 
-    /// <summary>Verifies changes to approved source paths, including additions under the reviewed React module scope.</summary>
-    private static async Task<bool> HasAllowedFeatureChanges(string basis, string head, bool managed, bool reactModules,
+    /// <summary>Verifies changes to approved source paths, including additions under the reviewed module scope.</summary>
+    private static async Task<bool> HasAllowedFeatureChanges(string basis, string head, bool managed, bool reactModules, bool backendModules,
         Func<string[], int, Task<CommandResult>> git)
     {
         var changed = await git(["diff-tree", "--no-commit-id", "--no-renames", "--name-status", "-r", basis, head], 4096);
@@ -221,11 +221,12 @@ internal sealed partial class DotNetReactBootstrap
         var files = changed.Output.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
         var fixedPaths = managed ? ManagedFeaturePaths : FeaturePaths;
         var allowModules = managed && reactModules;
-        return files.Length <= fixedPaths.Length + (allowModules ? ManagedReactSources.MaxModules : 0)
+        var moduleLimit = ManagedFeatureSources.MaxModules * (backendModules ? 2 : 1);
+        return files.Length <= fixedPaths.Length + (allowModules ? moduleLimit : 0)
             && files.All(file => file.Split('\t') switch
             {
-                ["M", var path] => IsEditableFeaturePath(path, managed, reactModules),
-                ["A", var path] => allowModules && ManagedReactSources.IsModule(path),
+                ["M", var path] => IsEditableFeaturePath(path, managed, reactModules, backendModules),
+                ["A", var path] => allowModules && ManagedFeatureSources.IsModule(path, backendModules),
                 _ => false,
             });
     }

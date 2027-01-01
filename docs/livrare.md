@@ -10,7 +10,7 @@
 
 În **Code Agents Settings**, proiectele fără reguli salvate pornesc cu toate cele patru preseturi activate și cu instrucțiuni de bază despre convențiile repo-ului, limitele schimbării și testare. Managerul le poate edita; preferințele deja salvate au prioritate. Planul și implementarea fixează revizia regulilor înainte de aprobare. Pentru un repo privat creat de Prism, **Code** poate refolosi autorizarea GitHub a proiectului; la expirare, alege **Reconnect GitHub**.
 
-**Clean code** cere reutilizarea componentelor și separarea secțiunilor UI distincte. În [starterul gestionat .NET + React](runner-gestionat.md#setup-complet-și-reluare-din-prism), modelul are acces la fișiere separate pentru pagini și componente, inclusiv la ajustarea unei implementări deja testate. Verifică fișierele rezultate în **Delivery → View tested diff** înainte de publicare.
+**Clean code** cere reutilizarea componentelor și separarea responsabilităților. Pentru planurile noi și ajustările din [starterul gestionat .NET + React](runner-gestionat.md#setup-complet-și-reluare-din-prism), Prism aplică și un standard verificat înainte de build: module separate pe frontend și backend, cu un diagnostic în **Delivery** dacă schimbarea nu respectă structura. Preferințele modelului nu pot dezactiva verificarea. Vezi fișierele rezultate în **Delivery → View tested diff** înainte de publicare.
 
 ## Design feature: specificație și design opțional
 
@@ -77,6 +77,8 @@ Un timeout la încercarea obișnuită pe linii lasă disponibilă ultima încerc
 Pentru un starter **.NET + React**, alege **Start preview**, apoi **View live** după ce React și `/api/health` răspund. Numele proiectului apare în titlul paginii și în mesajul „Bun venit la: …”, inclusiv în sursa obținută cu **Download starter code**. Pentru un preview pornit înainte de această schimbare, oprește-l și pornește-l din nou. Dacă proiectul există, dar nu a fost inițializat, salvează `.NET` și `React` în **Delivery settings** și alege **App preview → Initialize starter app**. Buildul refolosește imaginile offline din profilul `AppPreview` și fiecare starter rulează pe un port loopback propriu. Starterul rulează șablonul Prism, fără acces la repo sau la credentiale.
 
 **Verificare starter:** Chrome și Podman rootless au pornit frontendul React și API-ul .NET pentru un proiect creat din wizard. Sursa ZIP și inițializarea unui proiect existent au fost verificate separat. Oprirea starterului nu a întrerupt preview-ul DishRating de pe `5181`.
+
+Pentru un [starter gestionat](runner-gestionat.md), Prism pornește `main` verificat din repo-ul GitHub. Dacă lipsește accesul la repo, folosește **App preview → Authorize GitHub repository access**. Starea **MCP verified** din **GitHub Projects** se referă la accesul la board. După aprobare, revii la preview și alegi **Start preview** sau **Restart from main**.
 
 **DishRating:**
 

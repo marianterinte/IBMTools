@@ -1,9 +1,12 @@
 // Spec: 03_UI_UX_SPEC and ADR-26. The project view reflects the local Podman preview's observed state.
-import { Link } from 'react-router'
+import { useMutation } from '@tanstack/react-query'
+import { Link, useSearchParams } from 'react-router'
 import { Badge, BusyStatus, Icon, PageIntro, Spinner } from './WorkspaceUi'
 import { FeatureActivity } from './FeatureActivity'
 import { useAppPreview } from './appPreviewApi'
 import { FeatureRequestError } from './featureDeliveryApi'
+import { authorizePreviewRepository } from './projectDeliverySetupApi'
+import { useWorkspaceSession } from './workspaceSessionContext'
 
 const labels = {
   NotConfigured: 'Not configured', PodmanStopped: 'Podman stopped', StartingPodman: 'Starting Podman',
@@ -49,10 +52,30 @@ export function MergedFeaturePreview({ projectId, canManage }: { projectId: stri
 /** Starts, stops or opens the actual application from the active project's preview page. */
 export function AppPreview({ projectId, projectName, canManage }: { projectId: string; projectName: string; canManage: boolean }) {
   const { status, change, data, active, appUrl } = useAppPreview(projectId)
+  const workstationManager = useWorkspaceSession()?.account.canManageWorkstation === true
+  const [params, setParams] = useSearchParams()
+  const callback = params.get('repositoryAuth')
+  const action = data?.canRestartFromMain ? 'restart' : 'start'
+  const authorize = useMutation({ mutationFn: () => authorizePreviewRepository(projectId, action) })
+  const repositoryGrantMissing = data?.repositoryAuthorizationRequired === true
+  const repositoryRejected = change.error instanceof FeatureRequestError && change.error.code === 'RepositoryAuthorization'
+  const authorizationNeeded = repositoryGrantMissing || repositoryRejected
+  const repositoryActionAvailable = Boolean(data?.canStart || data?.canRestartFromMain)
+  const busy = active || authorize.isPending
   const starter = data?.source === 'Starter'
   const running = change.isPending && change.variables ? activity[change.variables]
     : data && (data.state === 'StartingPodman' || data.state === 'Starting' || data.state === 'Restarting' || data.state === 'Stopping')
-      ? { ...activity[data.state], detail: data.message } : null
+       ? { ...activity[data.state], detail: data.message } : null
+
+  function requestPreview(action: 'start' | 'restart') {
+    if (callback) setParams(current => {
+      const next = new URLSearchParams(current)
+      next.delete('repositoryAuth')
+      next.delete('previewAction')
+      return next
+    }, { replace: true })
+    change.mutate(action)
+  }
 
   return <>
     <PageIntro eyebrow="Project / Runtime" title="App" accent="preview" description="Run this project's app locally in Podman and open it in a new browser tab." />
@@ -72,21 +95,35 @@ export function AppPreview({ projectId, projectName, canManage }: { projectId: s
         : data ? <p className="secondary" role="status">{data.message}
           {data.revision ? <> GitHub main @ <code>{data.revision.slice(0, 12)}</code>.</> : null}</p> : null}
       {status.isError || change.isError ? <p className="notice error" role="alert">{(change.error ?? status.error)?.message}</p> : null}
+      {authorizationNeeded && repositoryActionAvailable ? <p className="notice" role="status">
+        Preview needs access to this project's private GitHub repository. A verified GitHub Projects board does not grant repository access.
+        {!canManage || !workstationManager ? ' Ask a workstation manager for this project to authorize the repository.' : null}
+      </p> : null}
+      {callback === 'connected' && !authorizationNeeded && repositoryActionAvailable ? <p role="status">
+        Repository access confirmed. {action === 'restart' ? 'Select Restart from main to continue.' : 'Select Start preview to continue.'}
+      </p> : null}
+      {callback && callback !== 'connected' ? <p className="notice" role="status">
+        {callback === 'cancelled' ? 'Repository authorization was cancelled. You can try again.'
+          : 'GitHub did not confirm access to the project repository. Check that you signed in as the repository owner, then try again.'}
+      </p> : null}
+      {authorize.error ? <p className="notice error" role="alert">{authorize.error.message}</p> : null}
       <div className="button-row">
-        {canManage && change.error instanceof FeatureRequestError && change.error.code === 'RepositoryAuthorization'
-          ? <Link className="button button-secondary" to={`/projects/${projectId}/details`}>Open GitHub authorization</Link> : null}
+         {canManage && workstationManager && repositoryActionAvailable && (authorizationNeeded || callback && callback !== 'connected')
+           ? <button type="button" className="button button-primary" disabled={busy} aria-busy={authorize.isPending} onClick={() => authorize.mutate()}>
+             {authorize.isPending ? 'Opening GitHub authorization…' : 'Authorize GitHub repository access'}
+           </button> : null}
         {canManage && data?.canInitialize ? <button type="button" className="button button-primary" aria-busy={change.isPending && change.variables === 'initialize'} disabled={active}
           onClick={() => change.mutate('initialize')}>{change.isPending ? 'Initializing…' : 'Initialize starter app'}</button> : null}
         {canManage && (data?.state === 'PodmanStopped' || data?.state === 'StartingPodman') ? <button type="button" className="button button-primary"
            aria-busy={data.state === 'StartingPodman' || change.isPending && change.variables === 'podman/start'} disabled={active} onClick={() => change.mutate('podman/start')}>{active ? <><Spinner small /> Starting Podman…</> : <><Icon name="play" /> Start Podman</>}</button> : null}
-        {canManage && data?.canStart ? <button type="button" className="button button-secondary" aria-busy={data.state === 'Starting' || change.isPending && change.variables === 'start'} disabled={active} onClick={() => change.mutate('start')}>
+         {canManage && data?.canStart ? <button type="button" className="button button-secondary" aria-busy={data.state === 'Starting' || change.isPending && change.variables === 'start'} disabled={busy || repositoryGrantMissing} onClick={() => requestPreview('start')}>
           <Icon name="play" /> {starter ? 'Start preview' : 'Start from checkout'}</button> : null}
         {appUrl ? <a className="button button-primary" href={appUrl} target="_blank" rel="noopener noreferrer">{data?.refreshFailed ? 'View previous build' : 'View live'} <Icon name="arrow" /></a> : null}
-        {canManage && data?.canRestartFromMain ? <button type="button" className="button button-secondary" aria-busy={data.state === 'Restarting' || change.isPending && change.variables === 'restart'} disabled={active} onClick={() => change.mutate('restart')}>Restart from main</button> : null}
+         {canManage && data?.canRestartFromMain ? <button type="button" className="button button-secondary" aria-busy={data.state === 'Restarting' || change.isPending && change.variables === 'restart'} disabled={busy || repositoryGrantMissing} onClick={() => requestPreview('restart')}>Restart from main</button> : null}
         {canManage && data?.canStop ? <button type="button" className="button button-secondary" aria-busy={data.state === 'Stopping' || change.isPending && change.variables === 'stop'} disabled={active} onClick={() => change.mutate('stop')}>Stop preview</button> : null}
         {starter ? <a className="button button-secondary" href={`/api/v1/projects/${projectId}/app-preview/starter.zip`}>Download starter code</a> : null}
-        {!active ? <button type="button" className="button button-secondary" aria-busy={status.isFetching} disabled={status.isFetching || change.isPending}
-          onClick={() => { change.reset(); void status.refetch() }}>{status.isFetching ? <><Spinner small /> Checking status…</> : <><Icon name="refresh" /> Check status</>}</button> : null}
+         {!active ? <button type="button" className="button button-secondary" aria-busy={status.isFetching} disabled={status.isFetching || authorize.isPending}
+           onClick={() => { if (!repositoryRejected) change.reset(); void status.refetch() }}>{status.isFetching ? <><Spinner small /> Checking status…</> : <><Icon name="refresh" /> Check status</>}</button> : null}
       </div>
     </section>
   </>

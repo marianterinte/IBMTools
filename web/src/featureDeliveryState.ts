@@ -3,7 +3,7 @@ import type { Delivery } from './featureDeliveryApi'
 
 export const deliveryStatusLabels: Record<string, string> = {
   Queued: 'Queued', Implementing: 'Preparing the workspace', PreparingTask: 'Preparing the GitHub task', StartingTask: 'Moving the task to In Progress',
-  WritingCode: 'Implementing the change', RecoveringEdit: 'Retrying with a different edit format', FixingChecks: 'Fixing the failed checks', TestingApi: 'Running BA (Backend) checks', TestingWeb: 'Running FE (Frontend) checks', SavingCommit: 'Saving the verified commit',
+  WritingCode: 'Implementing the change', RecoveringEdit: 'Retrying with a different edit format', FixingChecks: 'Fixing the failed checks', CheckingStructure: 'Checking source structure', TestingApi: 'Running BA (Backend) checks', TestingWeb: 'Running FE (Frontend) checks', SavingCommit: 'Saving the verified commit',
   ReadyToPublish: 'Ready to publish', Publishing: 'Checking the approved changes', PushingBranch: 'Publishing the branch',
   ConfirmingIssue: 'Verifying the GitHub issue', OpeningPullRequest: 'Opening or verifying the PR', SyncingBoard: 'Updating the project board',
   BoardUpdating: 'Updating the project board',
@@ -15,7 +15,7 @@ export const backendChecks = 'BA (Backend) checks'
 export const frontendChecks = 'FE (Frontend) checks'
 export const implementationSteps = ['Prepare', 'Implement', backendChecks, frontendChecks, 'Save commit']
 export const publicationSteps = ['Verify', 'Push branch', 'Confirm issue', 'Open PR']
-export const implementationStep: Record<string, number> = { WritingCode: 1, RecoveringEdit: 1, FixingChecks: 1, TestingApi: 2, TestingWeb: 3, SavingCommit: 4 }
+export const implementationStep: Record<string, number> = { WritingCode: 1, RecoveringEdit: 1, FixingChecks: 1, CheckingStructure: 1, TestingApi: 2, TestingWeb: 3, SavingCommit: 4 }
 
 /** The runner enters FE only after BA passes, and saves the commit only after both pass. */
 export function implementationChecks(run: NonNullable<Delivery['evidence']>['run']) {

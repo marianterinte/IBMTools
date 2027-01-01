@@ -135,7 +135,8 @@ test(penpotJourney ? 'New project → new feature → Penpot design → implemen
       const redirect = new URL(route.request().url())
       assert.equal(redirect.searchParams.get('client_id'), 'managed-fixture-client')
       assert.equal(redirect.searchParams.get('redirect_uri'), `${origin}/oauth/mcp/github`)
-      return route.fulfill({ status: 302, headers: { location: `${origin}/oauth/mcp/github?code=fixture-consent&state=${redirect.searchParams.get('state')}` } })
+      const code = redirect.searchParams.get('scope') === 'read:project' ? 'fixture-board-consent' : 'fixture-consent'
+      return route.fulfill({ status: 302, headers: { location: `${origin}/oauth/mcp/github?code=${code}&state=${redirect.searchParams.get('state')}` } })
     })
     await signIn(page, 'manager', process.env.PRISM_RULE_MANAGER)
     const penpotTeam = penpotJourney ? await setupPenpot(context, page) : undefined
@@ -191,7 +192,7 @@ test(penpotJourney ? 'New project → new feature → Penpot design → implemen
     assert.deepEqual(rules.presets, ['clean-code', 'layered', 'compatibility', 'review'])
     assert.match(rules.instructions, /focused tests/)
 
-    const url = await verifiedRuntime(page, project.id, baseline)
+    let url = await verifiedRuntime(page, project.id, baseline)
     const live = await browser.newPage()
     try {
       await live.goto(url)
@@ -200,7 +201,41 @@ test(penpotJourney ? 'New project → new feature → Penpot design → implemen
     } finally { await live.close() }
     t.diagnostic(`Prism setup, README preservation and health verified on ${baseline.slice(0, 12)}.`)
 
-    await ready.click()
+    if (!penpotJourney) {
+      const previewPath = `/projects/${project.id}/preview`
+      const previewApi = `${api}/app-preview`
+      await stopPreview(page, previewApi)
+      assert.equal((await request(page, '/api/v1/mcp/github/disconnect', 'POST')).status, 200)
+      const board = await request(page, '/api/v1/mcp/github/connect', 'POST', { projectId: project.id })
+      assert.equal(board.status, 200)
+      await page.goto(board.data.authorizationUrl)
+      assert.equal((await request(page, '/api/v1/mcp/github/status')).data.connected, true)
+      assert.equal((await request(page, `${previewApi}/start`, 'POST')).data.code, 'RepositoryAuthorization')
+
+      await page.goto(previewPath)
+      await page.getByText('A verified GitHub Projects board does not grant repository access.', { exact: false }).waitFor()
+      const start = page.getByRole('button', { name: 'Start preview', exact: true })
+      assert.equal(await start.isDisabled(), true)
+      const refresh = page.waitForResponse(response => new URL(response.url()).pathname === previewApi)
+      await page.getByRole('button', { name: 'Check status', exact: true }).click()
+      assert.equal((await (await refresh).json()).repositoryAuthorizationRequired, true)
+      await page.getByRole('button', { name: 'Authorize GitHub repository access', exact: true }).click()
+      await page.waitForURL(`**${previewPath}?repositoryAuth=connected&previewAction=start`)
+      await page.getByText('Repository access confirmed. Select Start preview to continue.', { exact: true }).waitFor()
+      assert.equal((await request(page, previewApi)).data.state, 'Stopped')
+      assert.equal((await request(page, '/api/v1/mcp/github/status')).data.connected, true)
+      const starting = postResponse(page, `${previewApi}/start`)
+      await start.click()
+      assert.equal((await starting).status(), 202)
+      url = await verifiedRuntime(page, project.id, baseline)
+      const liveLink = page.getByRole('link', { name: 'View live', exact: true })
+      await liveLink.waitFor()
+      assert.equal(await liveLink.getAttribute('href'), url)
+      t.diagnostic('With GitHub Projects connected but repository access missing, App preview offered reauthorization after refresh, returned from OAuth, and started the real pod on the verified commit.')
+    }
+
+    if (penpotJourney) await ready.click()
+    else await page.goto(`/projects/${project.id}/features/new`)
     await page.getByLabel('Describe the feature').fill('Replace the starter paragraph with Catalog preview is ready. Leave the API health and heading unchanged.')
     await page.getByRole('button', { name: 'Next', exact: true }).click()
     let savedFeature
@@ -263,6 +298,7 @@ test(penpotJourney ? 'New project → new feature → Penpot design → implemen
     assert.equal(plan.status(), 200, (await plan.json()).title)
     assert.equal((await plan.json()).base, baseline)
     assert.equal((await plan.json()).reactModules, true)
+    assert.equal((await plan.json()).managedCodeStandard, true)
     if (savedFeature) {
       assert.deepEqual(plan.request().postDataJSON(), { usePenpot: true, penpotUrl: frameUrl })
       const design = (await plan.json()).designContext
@@ -292,6 +328,8 @@ test(penpotJourney ? 'New project → new feature → Penpot design → implemen
     assert.match(git(store, 'show', `${head}:web/src/main.jsx`), /import App from '\.\/App\.jsx'/)
     assert.match(git(store, 'show', `${head}:web/src/pages/HomePage.jsx`), /<CatalogWelcome \/>/)
     assert.match(git(store, 'show', `${head}:web/src/components/CatalogWelcome.jsx`), /Catalog preview is ready/)
+    assert.match(git(store, 'show', `${head}:web/src/components/CatalogWelcome.jsx`), /import '\.\/CatalogWelcome\.css'/)
+    assert.match(git(store, 'show', `${head}:web/src/components/CatalogWelcome.css`), /\.catalog-home/)
     assert.equal((await request(page, `${deliveryPath}/publish`, 'POST', { approved: false, base: baseline, head })).status, 400)
     assert.equal(git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'), 'refs/heads/main')
     const branch = `refs/heads/${delivery.evidence.run.branch}`

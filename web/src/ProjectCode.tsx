@@ -223,7 +223,8 @@ function CodeRules({ api, canManage }: { api: string; canManage: boolean }) {
   onSuccess: result => { cache.setQueryData(key, result); setDraft(undefined) } })
   const current = draft ?? rules.data
   return <section className="panel" aria-label="Agent rules">
-    <h2>Agent rules</h2><p>Prism sends these project preferences to the configured IBM model during planning, code generation and advisory review. They do not change which files or actions the runner allows.</p>
+    <h2>Agent rules</h2><p>Prism sends these project preferences to the configured IBM model during planning, code generation and advisory review.</p>
+    <p>Managed .NET + React implementations also follow Prism’s code standard: reuse existing code, keep UI and styles in separate files, and put new API logic outside Program.cs. Project preferences do not override runner checks or file permissions.</p>
     {rules.isPending ? <p role="status">Loading rules…</p> : null}
     {rules.error ? <p className="notice error" role="alert">{rules.error.message}</p> : null}
     {current && rules.data ? <form onSubmit={event => { event.preventDefault(); if (canManage && draft) save.mutate(draft) }}>

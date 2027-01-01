@@ -125,7 +125,7 @@ internal static partial class ProjectChatEndpoints
                 PreviousRevision = row?.UpdatedAt, Files = managed is null ? null : main.Excerpts?.Where(file => DotNetReactBootstrap.IsManagedFeaturePath(file.Path))
                     .Select(file => file.Path).ToArray(), PenpotContext = designContext, CheckProfile = checkProfile, Sources = currentSources,
                 CodeRulesRevision = project.CodeRulesRevision, CodeRules = ProjectCode.Guidance(project), ManagedWorkspace = managed?.Workspace,
-                Revision = null, ReactModules = managed is not null };
+                Revision = null, ReactModules = managed is not null, ManagedCodeStandard = managed is not null };
             var draft = new FeatureDeliveryPlanRecord { ProjectId = projectId, Id = id, Snapshot = JsonSerializer.Serialize(next), State = "Draft", UpdatedAt = clock.GetUtcNow() };
             db.FeatureDeliveryPlans.Add(draft);
             await db.SaveChangesAsync(ct);

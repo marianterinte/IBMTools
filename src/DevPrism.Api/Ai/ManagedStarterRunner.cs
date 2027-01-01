@@ -9,7 +9,7 @@ using static RatingCodingPilot;
 internal sealed partial class DotNetReactBootstrap
 {
     internal static readonly string[] ManagedFeaturePaths = ["api/Program.cs", "web/src/main.jsx"];
-    internal static bool IsManagedFeaturePath(string path) => ManagedFeaturePaths.Contains(path) || ManagedReactSources.IsModule(path);
+    internal static bool IsManagedFeaturePath(string path) => ManagedFeaturePaths.Contains(path) || ManagedFeatureSources.IsModule(path);
     private const string StarterApiChecks = """
         cd /work
         export HOME=/work DOTNET_CLI_HOME=/work DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_PROCESSOR_COUNT=2
@@ -85,12 +85,12 @@ internal sealed partial class DotNetReactBootstrap
         if (tree.Exit != 0 || tree.Output.Length >= 8192) return new("UnsupportedBase", commit);
         var paths = tree.Output.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
         var modules = paths.Where(path => !template.ContainsKey(path)).ToArray();
-        if (!template.Keys.All(paths.Contains) || modules.Length > ManagedReactSources.MaxModules
-            || modules.Any(path => !ManagedReactSources.IsModule(path))
+        if (!template.Keys.All(paths.Contains) || modules.Length > 2 * ManagedFeatureSources.MaxModules
+            || modules.Any(path => !ManagedFeatureSources.IsModule(path))
             || paths.Distinct(StringComparer.OrdinalIgnoreCase).Count() != paths.Length)
             return new("UnsupportedBase", commit);
         var files = await managedWorkspaces.ReadFiles(target, commit, paths.Where(path => path != "README.md"), ct);
-        if (files is null || !ManagedReactSources.Fits(files.Where(file => IsManagedFeaturePath(file.Key)))
+        if (files is null || !ManagedFeatureSources.Fits(files.Where(file => IsManagedFeaturePath(file.Key)))
             || files.Any(file => !IsManagedFeaturePath(file.Key) && file.Value.ReplaceLineEndings("\n") != template[file.Key]))
             return new("UnsupportedBase", commit);
         return new("Ready", commit, files.Select(file => new GitHubRepoReader.Excerpt(file.Key, file.Value)).ToArray());
@@ -121,9 +121,11 @@ internal sealed partial class DotNetReactBootstrap
     internal async Task<DishRatingPreview.Status> StartManagedPreview(ProjectRecord project, DishRatingPreview preview, CancellationToken ct,
         Func<CancellationToken, Task<bool>> stillCurrent)
     {
+        if (project.GitHubRepository is not { } repository || ManagedTarget(project.Id, repository, project) is null)
+            return new("NotConfigured", "This project's local delivery workspace is missing. Open Project details to check its delivery setup.");
         var source = await ReadManagedMain(project, null, ct);
         if (source.Status == "RepositoryAuthorization")
-            return new("RepositoryAuthorization", "Authorize the private repository in Prism before starting its preview.");
+            return new("RepositoryAuthorization", "Authorize access to this project's private GitHub repository. The GitHub Projects connection is separate.");
         if (source is not { Status: "Ready", Commit: { } commit, Excerpts: { } excerpts })
             return new("NotConfigured", "The current main could not be verified against this project's starter profile.");
         // A preview launched from a newer main checks its exact source again; the prior runtime stays up until the replacement builds.

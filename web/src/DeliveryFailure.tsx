@@ -12,8 +12,9 @@ export function DeliveryFailure({ run, hasPull, canFix, pending, error, onRetry 
   const legacyInvalidEdit = run.message.includes('(InvalidDraft)')
   return <section className="notice error form-divider" aria-label="Implementation failure">
     <h3>{failure.label ? `Stopped at: ${failure.label}` : 'Implementation stopped'}</h3>
-    <p>{failure.label === 'FE (Frontend) tests' && run.message === 'The React build or frontend tests failed.'
-      ? 'BA checks and the React build passed. An FE test failed.' : run.message}</p>
+    <p>{diagnostic?.code === 'CodeStructure' ? diagnostic.detail
+      : failure.label === 'FE (Frontend) tests' && run.message === 'The React build or frontend tests failed.'
+        ? 'BA checks and the React build passed. An FE test failed.' : run.message}</p>
     {failure.test ? <p><strong>Failed test:</strong> {failure.test}</p> : null}
     {failure.location ? <p><code>{failure.location}</code></p> : null}
     {failure.excerpt ? <pre className="delivery-diff" tabIndex={0}>{failure.excerpt}</pre> : null}
@@ -21,7 +22,7 @@ export function DeliveryFailure({ run, hasPull, canFix, pending, error, onRetry 
       <summary>View failure details</summary>
       {diagnostic ? <>
         <p><code>{diagnostic.code}</code>{diagnostic.elapsedMs != null ? ` · ${(diagnostic.elapsedMs / 1000).toFixed(1)} s` : ''}</p>
-        <p>{diagnostic.detail}</p>
+        {diagnostic.code !== 'CodeStructure' ? <p>{diagnostic.detail}</p> : null}
         <p>{diagnostic.nextStep}</p>
       </> : <p>This earlier run recorded only that IBM returned an edit Prism could not validate. It did not record which validation rule failed. A new attempt can report that detail.</p>}
     </details> : null}

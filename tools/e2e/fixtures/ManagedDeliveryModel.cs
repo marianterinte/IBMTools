@@ -20,8 +20,8 @@ internal sealed class ManagedDeliveryModel : HttpMessageHandler
                 ? adjustment.GetString() : null;
             const string welcome = "web/src/components/CatalogWelcome.jsx";
             const string footer = "web/src/components/CatalogFooter.jsx";
-            if (!system.Contains("web/src/components/", StringComparison.Ordinal))
-                throw new InvalidOperationException("The managed implementation must expose the React module scope.");
+            if (!system.Contains("web/src/components/", StringComparison.Ordinal) || !system.Contains("api/Endpoints/", StringComparison.Ordinal))
+                throw new InvalidOperationException("The managed implementation must expose both module scopes.");
             if (feedback is null)
             {
                 if (input.RootElement.GetProperty("proposal").GetProperty("title").GetString() == "Catalog welcome from Penpot")
@@ -38,8 +38,11 @@ internal sealed class ManagedDeliveryModel : HttpMessageHandler
                         ["web/src/App.jsx"] = "import React from 'react'\nimport HomePage from './pages/HomePage.jsx'\nexport default function App() { return <HomePage /> }\n",
                         ["web/src/pages/HomePage.jsx"] = ReadSource(path).Replace("import { createRoot } from 'react-dom/client'", "import CatalogWelcome from '../components/CatalogWelcome.jsx'", StringComparison.Ordinal)
                             .Replace("function App()", "export default function HomePage()", StringComparison.Ordinal)
-                            .Replace("<p>Aplicația React rulează.</p>", "<CatalogWelcome />", StringComparison.Ordinal).Replace(root, "", StringComparison.Ordinal),
-                        [welcome] = "import React from 'react'\nexport default function CatalogWelcome() { return <p>Catalog preview is ready.</p> }\n",
+                            .Replace("<p>Aplicația React rulează.</p>", "<CatalogWelcome />", StringComparison.Ordinal)
+                            .Replace("<main style={{ maxWidth: '42rem', margin: '12vh auto', padding: '0 1.5rem', fontFamily: 'system-ui, sans-serif' }}>", "<main className=\"catalog-home\">", StringComparison.Ordinal)
+                            .Replace(root, "", StringComparison.Ordinal),
+                        [welcome] = "import React from 'react'\nimport './CatalogWelcome.css'\nexport default function CatalogWelcome() { return <p>Catalog preview is ready.</p> }\n",
+                        ["web/src/components/CatalogWelcome.css"] = ".catalog-home { max-width: 42rem; margin: 12vh auto; padding: 0 1.5rem; font-family: system-ui, sans-serif; }\n",
                     },
                 };
             }
@@ -49,6 +52,11 @@ internal sealed class ManagedDeliveryModel : HttpMessageHandler
                 {
                     "Fixture: reject a non-source file." => ("<p>Catalog preview is ready.</p>", "<p>Should not be saved</p>"),
                     "Fixture: fail the adjusted React build." => ("<p>Catalog preview is ready.</p>", "<p>Broken revision"),
+                    "Fixture: embed the feature stylesheet." => ("<p>Catalog preview is ready.</p>", "<><style>{'p { color: red }'}</style><p>Catalog preview is ready.</p></>"),
+                    "Fixture: put two components in one file." => ("<p>Catalog preview is ready.</p>", "<Confirmation />"),
+                    "Fixture: put new UI in the entry point." => ("<p>Catalog preview is ready.</p>", "<p>Catalog preview is ready.</p>"),
+                    "Fixture: put a new route in Program.cs." => ("<p>Catalog preview is ready.</p>", "<p>Catalog preview is ready.</p>"),
+                    "Expose the catalog status through a separate endpoint module." => ("<p>Catalog preview is ready.</p>", "<p>Catalog preview is ready.</p>"),
                     "Make the confirmation visually prominent." => ("<p>Catalog preview is ready.</p>", "<p><strong>Catalog preview is ready.</strong></p>"),
                     "Move the prominent confirmation into a footer." => ("<p><strong>Catalog preview is ready.</strong></p>", "<CatalogFooter />"),
                     _ => throw new InvalidOperationException("Unexpected fixture feedback."),
@@ -56,6 +64,23 @@ internal sealed class ManagedDeliveryModel : HttpMessageHandler
                 if (!ReadSource(welcome).Contains(before, StringComparison.Ordinal)) throw new InvalidOperationException("The expected component was not supplied.");
                 var edits = new List<object> { new { path = welcome, before, after } };
                 var newFiles = new Dictionary<string, string>();
+                if (feedback == "Fixture: put two components in one file.")
+                    edits.Add(new { path = welcome, before = "import './CatalogWelcome.css'", after = "import './CatalogWelcome.css'\nconst Confirmation = () => <p>Catalog preview is ready.</p>" });
+                if (feedback == "Fixture: put new UI in the entry point.")
+                    edits = [new { path, before = ".render(<App />)", after = ".render(<main><App /></main>)" }];
+                if (feedback == "Fixture: put a new route in Program.cs.")
+                    edits = [new { path = "api/Program.cs", before = "app.Run();", after = "app.MapGet(\"/api/catalog\", () => \"ready\");\napp.Run();" }];
+                if (feedback == "Expose the catalog status through a separate endpoint module.")
+                {
+                    edits = [new { path = "api/Program.cs", before = "app.Run();", after = "app.MapCatalogEndpoints();\napp.Run();" }];
+                    newFiles.Add("api/Endpoints/CatalogEndpoints.cs", """
+                        internal static class CatalogEndpoints
+                        {
+                            internal static void MapCatalogEndpoints(this WebApplication app) =>
+                                app.MapGet("/api/catalog", () => Results.Ok(new { status = "ready" }));
+                        }
+                        """);
+                }
                 if (feedback == "Move the prominent confirmation into a footer.")
                 {
                     edits.Add(new { path = welcome, before = "import React from 'react'", after = "import React from 'react'\nimport CatalogFooter from './CatalogFooter.jsx'" });
@@ -78,6 +103,10 @@ internal sealed class ManagedDeliveryModel : HttpMessageHandler
         {
             if (!system.Contains("managed .NET + React starter", StringComparison.Ordinal) || !system.Contains("web/src/components/", StringComparison.Ordinal))
                 throw new InvalidOperationException("The reviewed prompt must identify the correct runner.");
+            if (input.RootElement.GetProperty("message").GetString() == "Adjust the catalog welcome copy."
+                && !input.RootElement.GetProperty("facts").EnumerateArray().Any(fact => fact.GetProperty("kind").GetString() == "reuse-candidate"
+                    && fact.GetProperty("label").GetString() == "web/src/components/CatalogWelcome.jsx"))
+                throw new InvalidOperationException("The new plan must highlight the existing catalog component for reuse.");
             result = new
             {
                 kind = "proposal", message = "Review the catalog welcome change.",

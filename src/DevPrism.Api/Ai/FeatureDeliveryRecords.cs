@@ -11,7 +11,7 @@ using static ProjectChatEndpoints;
 /// <summary>Uses the existing delivery record format independently of HTTP request handling.</summary>
 internal static class FeatureDeliveryRecords
 {
-    internal static readonly string[] WizardImplementationStates = ["Implementing", "PreparingTask", "StartingTask", "WritingCode", "RecoveringEdit", "FixingChecks", "TestingApi", "TestingWeb", "SavingCommit"];
+    internal static readonly string[] WizardImplementationStates = ["Implementing", "PreparingTask", "StartingTask", "WritingCode", "RecoveringEdit", "FixingChecks", "CheckingStructure", "TestingApi", "TestingWeb", "SavingCommit"];
     internal static readonly string[] WizardPublicationStates = ["Publishing", "PushingBranch", "ConfirmingIssue", "OpeningPullRequest", "SyncingBoard", "BoardUpdating"];
 
     /// <summary>Records an observed stage so Delivery can follow work across reloads.</summary>

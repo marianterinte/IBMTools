@@ -39,7 +39,7 @@ internal static partial class ProjectChatEndpoints
             var result = await runner.Deliver(projectId, row.Id, new(current.Repository, current.Base), branch, head, null, null, ct,
                 current.Proposal, featureId, approvedBranch: branch, setFeatureTodo: false,
                 expectedIssue: issue, publishCodeOnly: true, reconcileOnly: true, managed: managed, revision: target.Revision,
-                reactModules: target.ReactModules);
+                 reactModules: target.ReactModules, managedCodeStandard: target.ManagedCodeStandard);
             var confirmedCurrent = result is { Status: "Delivered", PullRequest: { } pull, IssueUrl: not null } && pull.Head == head;
             result = result with { BranchUrl = result.BranchUrl ?? current.Publication?.BranchUrl,
                 IssueUrl = result.IssueUrl ?? current.Publication?.IssueUrl, PullRequest = result.PullRequest ?? current.Publication?.PullRequest,

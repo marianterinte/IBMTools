@@ -6,7 +6,7 @@ type PreviewState = 'NotConfigured' | 'PodmanStopped' | 'StartingPodman' | 'Stop
 type PreviewStatus = {
   state: PreviewState; message: string; url: string | null; canStart: boolean; canStop: boolean
   canRestartFromMain: boolean; revision?: string | null; refreshFailed: boolean
-  source?: 'Starter' | null; canInitialize?: boolean
+  source?: 'Starter' | null; canInitialize?: boolean; repositoryAuthorizationRequired?: boolean
 }
 
 export const appPreviewKey = (projectId: string) => ['project', projectId, 'app-preview'] as const

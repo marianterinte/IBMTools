@@ -3,6 +3,7 @@ namespace DevPrism.Api.Projects;
 
 using DevPrism.Api.Ai;
 using DevPrism.Api.Local;
+using DevPrism.Api.Mcp;
 using DevPrism.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -30,9 +31,17 @@ internal static class AppPreviewEndpoints
     }
 
     /// <summary>Reads current Podman and HTTP readiness after verifying the workspace.</summary>
-    private static Task<IResult> Get(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, CancellationToken ct) =>
-        ForProject(projectId, db, async project => Results.Ok(preview.IsDemoProject(projectId)
-            ? await preview.Read(projectId, project.GitHubRepository, ct) : await preview.ReadStarter(project, ct)), ct);
+    private static Task<IResult> Get(Guid projectId, DishRatingPreview preview, GitHubAuthorization github, DotNetReactBootstrap runner, DevPrismDbContext db, CancellationToken ct) =>
+        ForProject(projectId, db, async project =>
+        {
+            if (preview.IsDemoProject(projectId)) return Results.Ok(await preview.Read(projectId, project.GitHubRepository, ct));
+            var status = await preview.ReadStarter(project, ct);
+            return Results.Ok(status with
+            {
+                RepositoryAuthorizationRequired = runner.CanRunManaged(project) && ProjectEndpoints.ManagedSource(project) is { } source
+                    && ProjectEndpoints.ProvisionedRepositoryGrant(project, source.Repository, github) is null,
+            });
+        }, ct);
 
     /// <summary>Accepts an explicit start of the configured project preview.</summary>
     private static Task<IResult> Start(Guid projectId, DishRatingPreview preview, DevPrismDbContext db, DotNetReactBootstrap runner,

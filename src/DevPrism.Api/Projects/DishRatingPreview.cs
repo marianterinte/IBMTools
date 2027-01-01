@@ -717,5 +717,5 @@ internal sealed partial class DishRatingPreview(IConfiguration config, IHostAppl
     /// <summary>Safe preview state and available actions for the workspace; a URL is returned only when ready.</summary>
     internal sealed record Status(string State, string Message, string? Url = null, bool CanStart = false, bool CanStop = false,
         bool CanRestartFromMain = false, string? Revision = null, bool RefreshFailed = false, Guid? FeatureId = null,
-        string? Source = null, bool CanInitialize = false);
+        string? Source = null, bool CanInitialize = false, bool RepositoryAuthorizationRequired = false);
 }

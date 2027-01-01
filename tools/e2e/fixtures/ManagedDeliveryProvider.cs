@@ -10,6 +10,7 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
 {
     private const string Owner = "prism-fixture";
     private const string Lease = "managed-delivery-fixture-only";
+    private const string BoardLease = "board-read-fixture-only";
     private static readonly object Gate = new();
     private static readonly Dictionary<string, Repo> Repositories = new(StringComparer.Ordinal);
     private static int nextBoard;
@@ -47,8 +48,10 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
         if (url.Host == "github.com" && url.AbsolutePath == "/login/oauth/access_token")
         {
             var form = await request.Content!.ReadAsStringAsync(ct);
-            if (!form.Contains("client_id=managed-fixture-client", StringComparison.Ordinal)
-                || !form.Contains("code=fixture-consent", StringComparison.Ordinal)) return Response(HttpStatusCode.Forbidden);
+            if (!form.Contains("client_id=managed-fixture-client", StringComparison.Ordinal)) return Response(HttpStatusCode.Forbidden);
+            if (form.Contains("code=fixture-board-consent&", StringComparison.Ordinal))
+                return Response(HttpStatusCode.OK, new { access_token = BoardLease, token_type = "bearer", scope = "read:project" });
+            if (!form.Contains("code=fixture-consent&", StringComparison.Ordinal)) return Response(HttpStatusCode.Forbidden);
             return Response(HttpStatusCode.OK, new { access_token = Lease, token_type = "bearer", scope = "repo,project" });
         }
         if (url.Host == "api.githubcopilot.com" && url.AbsolutePath == "/mcp/x/projects" && request.Headers.Authorization?.Parameter == Lease)
@@ -85,7 +88,7 @@ internal sealed class ManagedDeliveryProvider : HttpMessageHandler
 
     internal static GitHubProjectsRemote.Observation ReadBoard(McpSessionState.AccessToken token, GitHubProjectRef? project)
     {
-        if (token.Value != Lease) return new("AccessDenied");
+        if (token.Value is not (Lease or BoardLease)) return new("AccessDenied");
         if (project is null) return new("Connected");
         if (project is not { Owner: Owner, OwnerType: "user" }) return new("AccessDenied");
         lock (Gate)

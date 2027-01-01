@@ -56,7 +56,7 @@ internal sealed partial class OpenCodeModelProbe
     internal Task<PlanningObservation> DraftFeaturePlan(IbmProfiles.Profile profile, string model, string request,
         PlanningFact[] facts, CancellationToken ct, DevelopmentUsage.Attribution attribution, bool managed) =>
         RequestReply(profile, model, request, [], facts, conversation: false, ct,
-            wizardScope: managed ? ManagedReactSources.Scope + " " + ManagedReactSources.Composition : DishRatingScope, attribution: attribution);
+            wizardScope: managed ? ManagedFeatureSources.Scope(true) + " " + ManagedCodeStandard.Guidance : DishRatingScope, attribution: attribution);
 
     /// <summary>Applies the same consent, secret checks and gateway limits to both AI modes.</summary>
     private async Task<PlanningObservation> RequestReply(IbmProfiles.Profile profile, string expectedModel, string message,

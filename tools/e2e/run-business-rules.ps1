@@ -2,7 +2,7 @@
 #Requires -Version 7.4
 [CmdletBinding()]
 param([switch]$ManagedDelivery, [switch]$TrackerOnly, [switch]$PenpotJourney, [string]$PostgresBin = 'C:/Program Files/PostgreSQL/17/bin',
-    [ValidateRange(1024, 65535)][int]$ManagedAppPort = 5082)
+    [ValidateRange(1024, 65535)][int]$ManagedAppPort = 5082, [ValidateRange(1024, 65535)][int]$ManagedDbPort = 55440)
 $ErrorActionPreference = 'Stop'
 if ($PenpotJourney -and $TrackerOnly) { throw '-PenpotJourney cannot run with -TrackerOnly.' }
 if ($PenpotJourney) { $ManagedDelivery = $true }
@@ -34,7 +34,7 @@ $scope = Join-Path $root ('.local/' + $mode + '-' + [guid]::NewGuid().ToString('
 $source = Join-Path $scope 'source'
 $package = Join-Path $scope 'package'
 $podman = if (!$TrackerOnly) { (Get-Command podman.exe -CommandType Application).Source }
-$dbPort = if ($TrackerOnly) { 55448 } else { 55440 }
+$dbPort = if ($TrackerOnly) { 55448 } elseif ($ManagedDelivery) { $ManagedDbPort } else { 55440 }
 $appPort = if ($ManagedDelivery -and !$TrackerOnly) { $ManagedAppPort } else { 5082 }
 $env:PRISM_MANAGED_ORIGIN = "https://localhost:$appPort"
 $container = Split-Path -Leaf $scope

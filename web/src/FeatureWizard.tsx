@@ -20,7 +20,7 @@ type Draft = { kind: string; message: string; planId?: string; repository?: stri
   designContext?: { url: string; observedAt: string; layout?: PenpotLayout; revision?: number | null; assetCount?: number; design?: {
     width: number; height: number; layers: { name: string; type: string }[]; css: string; limited: boolean;
     appliedTokens: { layer: number; property: string; name: string; value: string }[]
-  } }; codeRulesRevision?: number | null; reactModules?: boolean }
+  } }; codeRulesRevision?: number | null; reactModules?: boolean; managedCodeStandard?: boolean }
 type Setup = { repositoryStatus: string; repositoryBranch?: string; repositoryMessage?: string; commit?: string; boardStatus: string; hasBoardWriteGrant: boolean; columns: string[]; observedAt: string }
 const DesignStep = lazy(() => import('./FeatureDesigner').then(module => ({ default: module.FeatureWizardDesign })))
 type WizardFields = { request: string; answer: string; stage?: 'describe' | 'design' | 'review'; design?: WizardDesign; designSaveId?: string;
@@ -352,7 +352,8 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
               </dl>
                <p className="secondary">Implementation runs locally. Issue, branch, PR and board updates require later approval.</p>
                 {reviewing.target.codeRulesRevision != null ? <p className="secondary">Project Code rules · revision {reviewing.target.codeRulesRevision}. <Link to={`/projects/${projectId}/code`}>View rules</Link></p> : null}
-                {reviewing.target.reactModules ? <p className="secondary">React pages and components can use separate source files. Dependencies and build settings stay fixed.</p> : null}
+                {reviewing.target.managedCodeStandard ? <p className="secondary">Prism code standard: reuse project components; keep pages, UI components, CSS and backend responsibilities in separate source files. Prism checks the changed code before review.</p>
+                  : reviewing.target.reactModules ? <p className="secondary">React pages and components can use separate source files. Dependencies and build settings stay fixed.</p> : null}
                 {(reviewing.target.files?.length || reviewing.target.sources?.length) ? <details className="form-divider"><summary>Context used for this plan</summary>
                  <ul className="compact-list">{reviewing.target.files?.map(file => <li key={file}><code>{file}</code></li>)}
                    {reviewing.target.sources?.map(source => <li key={source.id}><Link to={`${home}/${source.featureId}`}>{source.label}</Link> · revision {source.revision}</li>)}</ul>

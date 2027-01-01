@@ -136,7 +136,7 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
         var revision = target.Revision;
         var editBase = revision?.Head ?? target.Base;
         var candidate = job.Candidate is null ? null : JsonSerializer.Deserialize<DotNetReactBootstrap.CandidateEdit>(job.Candidate);
-        if (candidate?.Matches(editBase, managed is not null, target.ReactModules) != true) candidate = null;
+        if (candidate?.Matches(editBase, managed is not null, target.ReactModules, target.ManagedCodeStandard) != true) candidate = null;
         var priorRun = job.Evidence is null ? null : JsonSerializer.Deserialize<WizardEvidence>(job.Evidence)?.Run;
         var failedCheck = candidate is not null && priorRun is { Status: "ChecksFailed" } ? priorRun : null;
         var approvedDecisions = target.Sources.Where(source => source.Kind == "approved-decision").ToArray();
@@ -157,7 +157,7 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
             failedCheck: failedCheck, checkProfile: target.CheckProfile, designContext: target.PenpotContext,
             codeRules: target.CodeRules, decisions: decisions.Select(decision => $"{decision.Key} (revision {decision.Revision}): {decision.Statement}").ToArray(),
             candidate: candidate, saveCandidate: SaveCandidate, usageFeatureId: job.FeatureId, managedProject: managed, revision: revision,
-            reactModules: target.ReactModules);
+            reactModules: target.ReactModules, managedCodeStandard: target.ManagedCodeStandard);
         if (result.Result is not { Status: "Passed", Commit: { } head }) return new(result.Result);
         var diff = await runner.ReadFeatureDiff(job.ProjectId, target.Repo, target.Base, head, ct, managed);
         if (diff is null) return new(result.Result with { Status = "DiffUnavailable", Message = "The verified diff could not be loaded for approval." });

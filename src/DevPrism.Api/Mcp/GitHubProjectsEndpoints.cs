@@ -110,8 +110,19 @@ internal static class GitHubProjectsEndpoints
             if ((input.ReturnToWizard || input.ReturnToSetup || input.ReturnToCode) && (!input.CreateRepository || input.ProjectId is not Guid managedProject
                 || !await db.ProjectMemberships.AnyAsync(row => row.ProjectId == managedProject && row.UserId == db.WorkspaceUserId && row.CanManageProject, ct)))
                 return Results.NotFound();
+            if (input.PreviewAction is not null)
+            {
+                if (input.PreviewAction is not ("start" or "restart") || !input.CreateRepository || input.WriteProjects || input.PublicationFeature is not null
+                    || input.ReturnToWizard || input.ReturnToSetup || input.ReturnToCode || input.ReturnToTeamReview)
+                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["previewAction"] = ["Choose a single App preview action."] });
+                if (input.ProjectId is not Guid previewProject || !await db.ProjectMemberships.AnyAsync(row => row.ProjectId == previewProject
+                    && row.UserId == db.WorkspaceUserId && row.CanManageProject, ct)) return Results.NotFound();
+                var target = await db.Projects.AsNoTracking().SingleOrDefaultAsync(row => row.Id == previewProject, ct);
+                if (target is null || ProjectEndpoints.ManagedSource(target) is null) return Results.NotFound();
+            }
             var (url, state) = auth.Start(input.ProjectId, input.WriteProjects, input.CreateRepository, publicationFeature: input.PublicationFeature,
-                returnToTeamReview: input.ReturnToTeamReview, returnToWizard: input.ReturnToWizard, returnToSetup: input.ReturnToSetup, returnToCode: input.ReturnToCode);
+                returnToTeamReview: input.ReturnToTeamReview, returnToWizard: input.ReturnToWizard, returnToSetup: input.ReturnToSetup, returnToCode: input.ReturnToCode,
+                previewAction: input.PreviewAction);
             context.Response.Cookies.Append(GitHubAuthorization.Cookie, state, CallbackCookie());
             return Results.Ok(new AuthorizationStart(url));
         }
@@ -138,8 +149,10 @@ internal static class GitHubProjectsEndpoints
                     ? Results.Redirect(attempt.PublicationFeature is Guid delivery
                         ? $"/projects/{setupProject:D}/features/{delivery:D}?tab=delivery&repositoryAuth={status}"
                         : $"/projects/{setupProject:D}/details?repositoryAuth={status}")
-                 : attempt.ReturnToCode && attempt.ProjectId is Guid codeProject
-                     ? Results.Redirect($"/projects/{codeProject:D}/code?repositoryAuth={status}")
+                  : attempt.ReturnToCode && attempt.ProjectId is Guid codeProject
+                      ? Results.Redirect($"/projects/{codeProject:D}/code?repositoryAuth={status}")
+                  : attempt.PreviewAction is { } previewAction && attempt.ProjectId is Guid previewProject
+                      ? Results.Redirect($"/projects/{previewProject:D}/preview?repositoryAuth={status}&previewAction={previewAction}")
                  : attempt.ReturnToWizard && attempt.ProjectId is Guid wizardProject
                     ? Results.Redirect($"/projects/{wizardProject:D}/features/new?repositoryAuth={status}"
                         + (attempt.PublicationFeature is Guid brief ? $"&brief={brief:D}" : ""))
@@ -156,9 +169,10 @@ internal static class GitHubProjectsEndpoints
             {
                 // The OAuth callback is outside the workspace API group.
                 if (!Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)
+                    || attempt.PreviewAction is not null && !context.User.IsInRole(WorkspaceAccess.Manager)
                     || attempt.CleanupActor is Guid expectedActor && actor != expectedActor) return Finish("failed");
                 if (attempt.ProjectId is Guid project && !await db.ProjectMemberships.AnyAsync(row => row.ProjectId == project
-                    && row.UserId == actor && (attempt.CleanupActor == null && attempt.PublicationFeature == null && !attempt.ReturnToWizard && !attempt.ReturnToSetup && !attempt.ReturnToCode
+                    && row.UserId == actor && (attempt.CleanupActor == null && attempt.PublicationFeature == null && !attempt.ReturnToWizard && !attempt.ReturnToSetup && !attempt.ReturnToCode && attempt.PreviewAction == null
                         || row.CanManageProject), deadline.Token))
                     return Finish("failed");
                 var token = await auth.Exchange(code, attempt, deadline.Token);
@@ -174,12 +188,16 @@ internal static class GitHubProjectsEndpoints
                 if (attempt.CreateRepository)
                 {
                     if (await GitHubRepositoryProvisioning.Owner(token, deadline.Token) is not { } owner) return Finish("unverified");
-                    if ((attempt.PublicationFeature is not null || attempt.ReturnToWizard || attempt.ReturnToSetup || attempt.ReturnToCode) && attempt.ProjectId is Guid publicationId)
+                    if ((attempt.PublicationFeature is not null || attempt.ReturnToWizard || attempt.ReturnToSetup || attempt.ReturnToCode || attempt.PreviewAction is not null)
+                        && attempt.ProjectId is Guid publicationId)
                     {
                         var destination = await db.Projects.AsNoTracking().SingleOrDefaultAsync(row => row.Id == publicationId, deadline.Token);
                         if (destination is null || GitHubRepoRef.Parse(destination.GitHubRepository) is not { } repo
                             || !ProjectEndpoints.IsProvisionedRepository(destination, repo)
                             || !string.Equals(repo.Split('/')[0], owner, StringComparison.OrdinalIgnoreCase)) return Finish("unverified");
+                        if (attempt.PreviewAction is not null && (ProjectEndpoints.ManagedSource(destination) is not { } source
+                            || await GitHubRepositoryProvisioning.VerifiedNode(repo, destination.Id, token, deadline.Token) != source.RepositoryNode))
+                            return Finish("unverified");
                     }
                     auth.AcceptRepository(token, owner);
                     return Finish("connected");
@@ -271,6 +289,6 @@ internal static class GitHubProjectsEndpoints
         bool SessionSaved, string State, DateTimeOffset? CheckedAt);
     private sealed record CredentialInput(string? ClientId, string? ClientSecret);
     private sealed record StartInput(Guid? ProjectId, bool WriteProjects = false, bool CreateRepository = false, Guid? PublicationFeature = null,
-        bool ReturnToTeamReview = false, bool ReturnToWizard = false, bool ReturnToSetup = false, bool ReturnToCode = false);
+        bool ReturnToTeamReview = false, bool ReturnToWizard = false, bool ReturnToSetup = false, bool ReturnToCode = false, string? PreviewAction = null);
     private sealed record AuthorizationStart(string AuthorizationUrl);
 }

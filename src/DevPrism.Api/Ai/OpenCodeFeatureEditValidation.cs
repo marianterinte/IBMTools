@@ -8,7 +8,8 @@ using DevPrism.Api.Mcp;
 internal sealed partial class OpenCodeModelProbe
 {
     /// <summary>Rejects incomplete or out-of-scope edits and reports a safe, specific reason.</summary>
-    private static FeatureEdits ParseFeatureEdit(JsonElement root, GitHubRepoReader.Excerpt[] sources, string key, EditFormat format, bool reactModules)
+    private static FeatureEdits ParseFeatureEdit(JsonElement root, GitHubRepoReader.Excerpt[] sources, string key, EditFormat format,
+        bool reactModules, bool backendModules)
     {
         const string narrow = "Retry with one specific change and describe what should stay unchanged.";
         if (!Property(root, "choices", out var choices) || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0)
@@ -71,7 +72,7 @@ internal sealed partial class OpenCodeModelProbe
         {
             if (!reactModules || edits is null) return UnsupportedEditFile(narrow);
             foreach (var (path, text) in additions)
-                if (!ManagedReactSources.IsModule(path) || sources.Any(source => source.Path == path) || !edits.TryAdd(path, text))
+                if (!ManagedFeatureSources.IsModule(path, backendModules) || sources.Any(source => source.Path == path) || !edits.TryAdd(path, text))
                     return UnsupportedEditFile(narrow);
         }
         if (edits is null or { Count: 0 })
@@ -80,7 +81,7 @@ internal sealed partial class OpenCodeModelProbe
         var verified = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (path, text) in edits)
         {
-            if (!sources.Any(source => source.Path == path) && !(reactModules && ManagedReactSources.IsModule(path)))
+            if (!sources.Any(source => source.Path == path) && !(reactModules && ManagedFeatureSources.IsModule(path, backendModules)))
                 return UnsupportedEditFile(narrow);
             if (string.IsNullOrWhiteSpace(text) || text.Any(ch => char.IsControl(ch) && ch is not ('\r' or '\n' or '\t')))
                 return new(null, new("InvalidFileContent", $"The replacement for {path} was empty or contained unsupported control characters.", narrow));
@@ -94,8 +95,8 @@ internal sealed partial class OpenCodeModelProbe
         {
             var merged = sources.ToDictionary(source => source.Path, source => source.Text, StringComparer.Ordinal);
             foreach (var (path, text) in verified) merged[path] = text;
-            if (!ManagedReactSources.Fits(merged))
-                return new(null, new("SourceBudgetExceeded", "The React change exceeds the managed runner's module or source size limit, or introduces paths that differ only by case.", narrow));
+            if (!ManagedFeatureSources.Fits(merged))
+                return new(null, new("SourceBudgetExceeded", "The change exceeds the managed runner's module or source size limit, or introduces paths that differ only by case.", narrow));
         }
         return new(verified);
     }

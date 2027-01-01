@@ -580,6 +580,30 @@ test('New feature passes the request to optional design and restores it on retur
   }, async path => path === api ? { json: { ...project, integrations: [{ provider: 'Penpot', state: 'Created', url: 'http://127.0.0.1:9001/' }] } } : undefined)
 })
 
+test('A repository access failure still offers reauthorization after checking preview status', async () => {
+  const mount = `${api}/app-preview`
+  const requests = []
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/preview`)
+    const authorize = page.getByRole('button', { name: 'Authorize GitHub repository access', exact: true })
+    await page.getByRole('button', { name: 'Start preview', exact: true }).click()
+    await authorize.waitFor()
+    const status = page.waitForResponse(response => new URL(response.url()).pathname === mount)
+    await page.getByRole('button', { name: 'Check status', exact: true }).click()
+    await status
+    await authorize.click()
+    assert.deepEqual(requests, [{ projectId, createRepository: true, previewAction: 'start' }])
+    await page.getByText('Fixture OAuth unavailable.', { exact: true }).waitFor()
+  }, async (path, request) => {
+    if (path === mount) return { json: { state: 'Stopped', source: 'Starter', canStart: true, repositoryAuthorizationRequired: false } }
+    if (path === `${mount}/start`) return { status: 409, json: { code: 'RepositoryAuthorization', title: 'Repository access was refused.' } }
+    if (path === '/api/v1/mcp/github/connect') {
+      requests.push(request.postDataJSON())
+      return { status: 409, json: { title: 'Fixture OAuth unavailable.' } }
+    }
+  })
+})
+
 test('New feature previews Penpot design in the wizard and saves it without a canvas write', async () => {
   const layout = { width: 800, height: 500, background: '#F8FAFC', layers: [
     { kind: 'rect', x: 24, y: 24, width: 752, height: 452, color: '#FFFFFF' },

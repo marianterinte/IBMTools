@@ -176,7 +176,7 @@ internal static partial class ProjectChatEndpoints
         snapshot.DesignId, row.UpdatedAt.AddMinutes(30), snapshot.Sources, snapshot.Files, snapshot.CheckProfile,
         snapshot.PenpotContext is { } design ? new(design.Url, design.ObservedAt, design.Layout, design.Revision,
             design.Design is { } handoff ? handoff with { Assets = null } : null, design.Design?.Assets?.Length ?? 0) : null,
-        snapshot.CodeRulesRevision, snapshot.ReactModules);
+        snapshot.CodeRulesRevision, snapshot.ReactModules, snapshot.ManagedCodeStandard);
 
     /// <summary>Produces a one-shot draft from project context without creating a feature, session or remote artifact.</summary>
     private static Task<IResult> DraftWizardPlan(Guid projectId, WizardInput input, DevPrismDbContext db, IConfiguration configuration,
@@ -228,9 +228,11 @@ internal static partial class ProjectChatEndpoints
                 title: "This request matches more local work items or decisions than Prism can safely include. Narrow it to one feature before reviewing the plan.");
             var request = string.IsNullOrWhiteSpace(answer) ? text : $"{text}\n\nUser's answer to the clarification: {answer}";
             var editable = managed is null ? excerpts : excerpts.Where(file => DotNetReactBootstrap.IsManagedFeaturePath(file.Path)).ToArray();
+            var reusePaths = managed is null ? [] : ManagedReuseContext.Candidates(request, editable);
             var facts = editable
-                .Select(file => new PlanningFact("github-source-excerpt", file.Path, null,
-                    file.Text[..Math.Min(file.Text.Length, ManagedReactSources.IsModule(file.Path) ? 480 : 1600)]));
+                .OrderByDescending(file => reusePaths.Contains(file.Path))
+                .Select(file => new PlanningFact(reusePaths.Contains(file.Path) ? "reuse-candidate" : "github-source-excerpt", file.Path, null,
+                    file.Text[..Math.Min(file.Text.Length, ManagedFeatureSources.IsModule(file.Path) ? 480 : 1600)]));
             var codeRules = ProjectCode.Guidance(project);
             var id = input.RequestId ?? Guid.NewGuid();
             var response = await probe.DraftFeaturePlan(profile, credential.ModelId, request, [.. context.Facts, .. facts,
@@ -245,7 +247,7 @@ internal static partial class ProjectChatEndpoints
                 context.Sources, github.Token?.CanWriteProjects == true, proposal, input.DesignId, Branch: branch,
                 Files: editable.Select(file => file.Path).ToArray(),
                 Clarification: answer, CheckProfile: checkProfile, CodeRulesRevision: project.CodeRulesRevision, CodeRules: codeRules,
-                ManagedWorkspace: managed?.Workspace, ReactModules: managed is not null);
+                ManagedWorkspace: managed?.Workspace, ReactModules: managed is not null, ManagedCodeStandard: managed is not null);
             var row = new FeatureDeliveryPlanRecord { Id = id, ProjectId = projectId, Snapshot = JsonSerializer.Serialize(snapshot), State = "Draft", UpdatedAt = clock.GetUtcNow() };
             db.FeatureDeliveryPlans.Add(row);
             await db.SaveChangesAsync(ct);

@@ -106,21 +106,40 @@ test('adjust a managed delivery locally, recover from failed feedback, then upda
     const rejected = await waitForDelivery(page, path, 'Blocked')
     assert.equal(rejected.evidence.run.diagnostic.code, 'UnsupportedFile')
     assert.equal(remoteRefs(), 'refs/heads/main')
-    await checkQueue(originalHead, 'Fixture: fail the adjusted React build.')
+    for (const [feedback, diagnostic] of [
+      ['Fixture: embed the feature stylesheet.', /imported CSS file/],
+      ['Fixture: put two components in one file.', /into their own files/],
+      ['Fixture: put new UI in the entry point.', /web\/src\/main\.jsx/],
+      ['Fixture: put a new route in Program.cs.', /api\/Program\.cs/],
+    ]) {
+      await checkQueue(originalHead, feedback)
+      const blocked = await waitForDelivery(page, path, 'Blocked')
+      assert.equal(blocked.evidence.run.failedStage, 'CheckingStructure')
+      assert.equal(blocked.evidence.run.diagnostic.code, 'CodeStructure')
+      assert.match(blocked.evidence.run.diagnostic.detail, diagnostic)
+      assert.equal(blocked.evidence.run.commit ?? null, null)
+    }
+    assert.equal(remoteRefs(), 'refs/heads/main')
+    await checkQueue(originalHead, 'Expose the catalog status through a separate endpoint module.')
+    const backend = await waitForDelivery(page, path, 'ReadyToPublish')
+    const backendHead = backend.evidence.run.commit
+    assert.match(git(store, 'show', `${backendHead}:api/Program.cs`), /app\.MapCatalogEndpoints\(\)/)
+    assert.match(git(store, 'show', `${backendHead}:api/Endpoints/CatalogEndpoints.cs`), /MapGet\("\/api\/catalog"/)
+    await checkQueue(backendHead, 'Fixture: fail the adjusted React build.')
     const failed = await waitForDelivery(page, path, 'Blocked')
     assert.equal(failed.evidence.run.status, 'ChecksFailed')
     assert.equal(failed.canReplaceRevision, true)
-    assert.equal(failed.revisionFromHead, originalHead)
-    assert.equal((await publish(originalHead)).status, 409)
+    assert.equal(failed.revisionFromHead, backendHead)
+    assert.equal((await publish(backendHead)).status, 409)
     assert.equal(remoteRefs(), 'refs/heads/main')
 
-    await checkQueue(originalHead, 'Make the confirmation visually prominent.')
+    await checkQueue(backendHead, 'Make the confirmation visually prominent.')
     const local = await waitForDelivery(page, path, 'ReadyToPublish')
     const localHead = local.evidence.run.commit
     assert.equal(local.revisionPendingPublication, true)
     assert.match(local.evidence.diff, /<strong>Catalog preview is ready\.<\/strong>/)
-    assert.equal(git(store, 'show', '-s', '--format=%P', localHead), originalHead)
-    assert.equal((await publish(originalHead)).status, 409)
+    assert.equal(git(store, 'show', '-s', '--format=%P', localHead), backendHead)
+    assert.equal((await publish(backendHead)).status, 409)
     assert.equal(remoteRefs(), 'refs/heads/main')
     const tracker = (await request(page, `${api}/tracker`)).data.active
     const board = await request(page, `${api}/tracker/${tracker.version}/board/read`, 'POST')

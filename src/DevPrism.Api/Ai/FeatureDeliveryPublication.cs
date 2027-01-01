@@ -157,7 +157,7 @@ internal static partial class ProjectChatEndpoints
                     null, token, view.Proposal, featureId, approvedBranch: WizardBranch(row.Id, target), setFeatureTodo: false,
                      progress: (stage, cancel) => SaveWizardStage(db, row, stage, clock, cancel), expectedIssue: expectedIssue,
                     publishCodeOnly: true, checkpoint: SaveReceipt, issueAttempted: issueAttempted, recordIssueAttempt: RecordIssueAttempt, managed: managed,
-                     revision: target.Revision, reactModules: target.ReactModules);
+                      revision: target.Revision, reactModules: target.ReactModules, managedCodeStandard: target.ManagedCodeStandard);
             var confirmedCurrent = result.PullRequest is { } confirmed && confirmed.Head == head && result.IssueUrl is not null;
             result = result with { BranchUrl = result.BranchUrl ?? view.Publication?.BranchUrl, IssueUrl = result.IssueUrl ?? view.Publication?.IssueUrl,
                 PullRequest = result.PullRequest ?? view.Publication?.PullRequest, BoardUrl = result.BoardUrl ?? view.Publication?.BoardUrl };
