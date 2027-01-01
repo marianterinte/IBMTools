@@ -120,6 +120,9 @@ function ConnectivityPage({ project, projects, projectsLoading, scoped = false }
     </ContextCard>}>
         <McpProfilesPanel key={`${scoped ? project?.id : 'global'}:${location.key}`} projectId={scoped ? project?.id : undefined}
           canManageProject={scoped && project?.canManage === true}
+          repositoryProject={project?.canManage && project.gitHubRepository && (project.deliverySetup || project.integrations?.some(item =>
+            item.provider === 'GitHub' && item.state === 'Created' && item.target === project.gitHubRepository))
+            ? { id: project.id, repository: project.gitHubRepository } : undefined}
           penpotSpace={scoped ? project?.integrations?.find(item => item.provider === 'Penpot' && item.state === 'Created') : undefined}
           projects={scoped ? undefined : project ? [project] : projects} projectsLoading={projectsLoading} />
       </WorkspaceColumns>

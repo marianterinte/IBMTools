@@ -43,6 +43,8 @@ Cu **Initialize starter app**, un proiect fără GitHub selectat primește un st
 5. Cu sincronizarea activă, **Mark done** stabilește statusul `Done` pe board. Merge-ul singur nu schimbă statusul feature-ului. Fără sincronizare, **Update board** este o acțiune separată: `In Review` pentru PR deschis sau `Done` după merge, dacă schema și grantul boardului o permit. Serverul reverifică PR-ul și recitește boardul. Un PR confirmat rămâne publicat chiar dacă statusul boardului nu a putut fi confirmat.
 6. **Review and merge** deschide o confirmare distinctă. Serverul reverifică PR-ul asociat, diff-ul, head-ul testat, baza și eligibilitatea în GitHub. Dacă `main` a avansat, reevaluează schimbarea pe baza actuală. După merge, pentru proiectele gestionate folosește **App preview → Restart from main**; pentru demo-ul dedicat, Prism încearcă să programeze rebuild-ul preview-ului configurat.
 
+**Reautorizarea repo-ului privat:** dacă GitHub refuză accesul în review-ul de publicare sau merge, folosește **Authorize GitHub repository access** din dialog. După acord revii pe același feature în **Delivery**. Redeschide review-ul și confirmă din nou operația pe commitul testat. Poți reautoriza și din **Connectivity → GitHub Projects → Private repository access**, chiar când **MCP verified** este verde. Autorizarea nu publică și nu face merge.
+
 **Acoperirea criteriilor:** review-ul arată separat ce a testat profilul automat și ce cere verificare manuală. Dovezile istorice rămân legate de commitul și profilul salvate atunci. Un build verde nu confirmă automat comportamente precum căutarea sau aspectul paginii.
 
 ### Ce salvează fiecare pas din wizard

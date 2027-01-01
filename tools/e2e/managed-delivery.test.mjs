@@ -25,6 +25,14 @@ function postResponse(page, path) {
   return page.waitForResponse(item => new URL(item.url()).pathname === path && item.request().method() === 'POST', { timeout: 210_000 })
 }
 
+async function openBoardOnlySession(page, projectId) {
+  assert.equal((await request(page, '/api/v1/mcp/github/disconnect', 'POST')).status, 200)
+  const board = await request(page, '/api/v1/mcp/github/connect', 'POST', { projectId })
+  assert.equal(board.status, 200)
+  await page.goto(board.data.authorizationUrl)
+  assert.equal((await request(page, '/api/v1/mcp/github/status')).data.connected, true)
+}
+
 function git(directory, ...args) {
   return execFileSync(process.env.PRISM_MANAGED_GIT, ['-C', directory, ...args], { encoding: 'utf8' }).trim()
 }
@@ -205,11 +213,7 @@ test(penpotJourney ? 'New project → new feature → Penpot design → implemen
       const previewPath = `/projects/${project.id}/preview`
       const previewApi = `${api}/app-preview`
       await stopPreview(page, previewApi)
-      assert.equal((await request(page, '/api/v1/mcp/github/disconnect', 'POST')).status, 200)
-      const board = await request(page, '/api/v1/mcp/github/connect', 'POST', { projectId: project.id })
-      assert.equal(board.status, 200)
-      await page.goto(board.data.authorizationUrl)
-      assert.equal((await request(page, '/api/v1/mcp/github/status')).data.connected, true)
+      await openBoardOnlySession(page, project.id)
       assert.equal((await request(page, `${previewApi}/start`, 'POST')).data.code, 'RepositoryAuthorization')
 
       await page.goto(previewPath)
@@ -358,9 +362,45 @@ test(penpotJourney ? 'New project → new feature → Penpot design → implemen
       return
     }
 
-    const published = await request(page, `${deliveryPath}/publish`, 'POST', { approved: true, base: baseline, head })
+    // Losing the repo grant while Projects still works must be recoverable inside the review dialog.
+    const featurePath = `/projects/${project.id}/features/${feature}`
+    const connections = `/projects/${project.id}/connections?settings=1&provider=github`
+    await openBoardOnlySession(page, project.id)
+    await page.goto(`${featurePath}?tab=delivery`)
+    const openReview = page.getByRole('button', { name: 'Review changes and publish', exact: true })
+    const codeReview = page.getByRole('dialog', { name: 'Review tested changes' })
+    const push = codeReview.getByRole('button', { name: 'Push changes and open PR', exact: true })
+    await openReview.click()
+    const rejected = postResponse(page, `${deliveryPath}/publish`)
+    await push.click()
+    const denied = await rejected
+    assert.equal(denied.status(), 409)
+    assert.equal((await denied.json()).code, 'RepositoryAuthorization')
+    await codeReview.getByRole('button', { name: 'Authorize GitHub repository access', exact: true }).click()
+    await page.waitForURL(`**${featurePath}?tab=delivery&repositoryAuth=connected`)
+    await page.getByText('Repository access confirmed. Reopen the review', { exact: false }).waitFor()
+    assert.equal((await request(page, deliveryPath)).data.evidence.run.commit, head)
+    assert.equal((await request(page, deliveryPath)).data.publication, null)
+    assert.equal(git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'), 'refs/heads/main')
+
+    await openBoardOnlySession(page, project.id)
+    await page.goto(connections)
+    const repositoryAccess = page.getByRole('region', { name: 'Private repository access' })
+    await repositoryAccess.getByRole('button', { name: 'Authorize GitHub repository access', exact: true }).click()
+    await page.waitForURL(`**${connections}&repositoryAuth=connected`)
+    await repositoryAccess.getByText('Repository access confirmed.', { exact: false }).waitFor()
+    assert.equal((await request(page, '/api/v1/mcp/github/status')).data.connected, true)
+
+    await page.getByRole('link', { name: 'Back to project', exact: true }).click()
+    await page.waitForURL(`**${featurePath}?tab=delivery`)
+    await openReview.click()
+    const submitting = postResponse(page, `${deliveryPath}/publish`)
+    await push.click()
+    const response = await submitting
+    const published = { status: response.status(), data: await response.json() }
     assert.equal(published.status, 200, JSON.stringify(published.data))
     assert.equal(published.data.state, 'Published', published.data.publication?.message)
+    t.diagnostic('Recovered repository access from the blocked review and Connectivity without replaying publication. The explicit retry published the original tested head.')
     const { number } = published.data.publication.pullRequest
     assert.equal((await request(page, `${review}/start`, 'POST', { head })).status, 409)
     assert.equal((await request(page, `${review}/start`, 'POST', { number: number + 1, head })).status, 409)

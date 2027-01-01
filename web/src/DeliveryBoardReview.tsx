@@ -9,15 +9,15 @@ export type BoardReviewTarget = {
 }
 
 /** Shows the pinned target even if polling reports a newer delivery while the dialog is open. */
-export function DeliveryBoardReview({ target, changed, pending, error, onApprove, onDismiss, children }: {
-  target: BoardReviewTarget; changed: boolean; pending: boolean; error: Error | null
+export function DeliveryBoardReview({ target, changed, pending, authorizing, error, onApprove, onDismiss, children }: {
+  target: BoardReviewTarget; changed: boolean; pending: boolean; authorizing: boolean; error: Error | null
   onApprove: () => void; onDismiss: () => void; children?: ReactNode
 }) {
   return <CreateDialog title={`Move the linked issue to ${target.column}?`}
     description="Prism verifies the existing pull request and updates the linked issue on the displayed board."
-    submitLabel="Sync issue on board" pendingLabel="Syncing…" submitDisabled={changed}
+    submitLabel="Sync issue on board" pendingLabel="Syncing…" submitDisabled={changed || authorizing}
     pending={pending} error={error} onDismiss={onDismiss}
-    onSubmit={event => { event.preventDefault(); if (!changed && !pending) onApprove() }}>
+    onSubmit={event => { event.preventDefault(); if (!changed && !pending && !authorizing) onApprove() }}>
     {children}
     {changed && !pending ? <p className="notice error" role="alert">The board or tested delivery changed. Close this dialog and review the current update.</p> : null}
     <p>{target.repository} · <code>{target.branch}</code></p>

@@ -3,9 +3,10 @@ import { useId, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { githubApi, githubCardStatus, githubRequest as request, githubStatusKey as statusKey, type GitHubStatus, type useGitHubStatus } from './githubProjectsApi'
 import { ProviderSourceLinks } from './ProviderConnections'
-import { Icon, type ProjectOption } from './WorkspaceUi'
+import { Icon, Spinner, type ProjectOption } from './WorkspaceUi'
 import { credentialInputType } from './credentialInput'
 import { GitHubBoard, type Board } from './GitHubBoardView'
+import { authorizeRepositoryFromConnections } from './projectDeliverySetupApi'
 
 const callbackUrl = 'https://localhost:5081/oauth/mcp/github'
 type BoardRead = { status: string; board: Board | null; phase?: string | null }
@@ -41,9 +42,10 @@ function json(method: 'POST' | 'PUT', data: object): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
 }
 
-export function GitHubProjectsPanel({ status, projectId, projects, projectsLoading, expanded, canManageProject }: {
+export function GitHubProjectsPanel({ status, projectId, projects, projectsLoading, expanded, canManageProject, repositoryProject, repositoryAuth }: {
   status: ReturnType<typeof useGitHubStatus>; projectId?: string; projects?: ProjectOption[]; projectsLoading?: boolean; expanded: boolean;
   canManageProject?: boolean
+  repositoryProject?: { id: string; repository: string }; repositoryAuth: string | null
 }) {
   const client = useQueryClient()
   const setupId = useId()
@@ -79,7 +81,8 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
       if (result.status === 'SignInRequired') await client.invalidateQueries({ queryKey: statusKey })
     },
   })
-  const busy = saving || connection.isPending || read.isPending
+  const repository = useMutation({ mutationFn: authorizeRepositoryFromConnections })
+  const busy = saving || connection.isPending || read.isPending || repository.isPending
   const connected = githubCardStatus(status).tone === 'good'
   const sessionSaved = state?.sessionSaved ?? state?.connected ?? false
   const needsSignIn = state?.configured && (!sessionSaved || state.state === 'SignInRequired') && !status.isError
@@ -125,6 +128,7 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
     <p>{connected ? 'GitHub Projects MCP was verified. Access to a specific board is checked separately.'
       : needsSignIn ? 'Sign in to GitHub to verify your Projects connection.'
         : sessionSaved ? 'The GitHub session is saved. Prism will recheck MCP availability automatically.' : 'GitHub sign-in is not verified.'}</p>
+    <p className="secondary">Private repository access for publishing, merging, and previews is authorized separately.</p>
     {state?.checkedAt ? <p className="secondary">Last checked: {new Date(state.checkedAt).toLocaleString()}</p> : null}
     <p className="secondary"><strong>Cont comun pe acest PC.</strong> Global și This project folosesc aceeași autentificare GitHub. Doar linkurile către boarduri sunt specifice proiectului.</p>
     {!projectId ? <GitHubProjectPicker projects={projects} loading={projectsLoading} /> : null}
@@ -172,6 +176,16 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
     </div>
     {notice ? <p className={`notice${notice.error ? ' error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.text}</p> : null}
     {connection.error ? <p className="notice error" role="alert">{connection.error.message}</p> : null}
+    {repositoryProject ? <section className="form-divider" aria-labelledby={`${setupId}-repository`}>
+      <h3 id={`${setupId}-repository`}>Private repository access</h3>
+      <p><code>{repositoryProject.repository}</code></p>
+      {repositoryAuth ? <p role="status">{repositoryAuth === 'connected' ? 'Repository access confirmed. You can return to Delivery or App preview.'
+        : repositoryAuth === 'cancelled' ? 'Repository authorization was cancelled. You can try again.'
+          : 'GitHub did not confirm repository access. Sign in as the repository owner and try again.'}</p> : null}
+      <button type="button" className="button button-secondary" disabled={busy || state?.configured !== true} aria-busy={repository.isPending}
+        onClick={() => repository.mutate(repositoryProject.id)}>{repository.isPending ? <><Spinner small /> Opening GitHub authorization…</> : 'Authorize GitHub repository access'}</button>
+      {repository.error ? <p className="notice error" role="alert">{repository.error.message}</p> : null}
+    </section> : null}
     {projectId ? <>
         {canManageProject ? <div className="button-row"><Link className="button button-secondary" to={`/projects/${projectId}/features?view=tracker`}>
           <Icon name="plug" /> Tracker settings

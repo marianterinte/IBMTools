@@ -94,4 +94,6 @@ Destinația Penpot poate fi cerută cu `direct=true` (query pentru brief; câmp 
 
 **Verificare istorică după `c8ad3f7`:** cele 113 căi, operațiile și schemele din OpenAPI coincideau cu versiunea de dinaintea refactorului. Tabelul de mai sus include și rutele adăugate ulterior. Pentru preview-ul local, `number` a devenit opțional; vezi [probele în Chrome](livrare.md#app-preview-rulezi-aplicația-locală).
 
+`POST /api/v1/mcp/github/connect` cu `createRepository: true` folosește `returnToConnections` pentru reautorizarea repo-ului din Connectivity și `returnToSetup` cu `publicationFeature` pentru întoarcerea la **Delivery**. Callback-ul verifică accesul la repo-ul privat creat de Prism și identitatea repo-ului gestionat, fără a repeta publicarea sau merge-ul.
+
 **Puncte de intrare:** [ProjectWorkspace.tsx](../web/src/ProjectWorkspace.tsx), [Program.cs](../src/DevPrism.Api/Program.cs), [LocalWorkspace.cs](../src/DevPrism.Api/Local/LocalWorkspace.cs), [SyncRunRecovery.cs](../src/DevPrism.Api/Sync/SyncRunRecovery.cs), [FeatureWizardWorker.cs](../src/DevPrism.Api/Ai/FeatureWizardWorker.cs).

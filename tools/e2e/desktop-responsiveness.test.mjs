@@ -1018,6 +1018,39 @@ test('Delivery offers a new local preview and an explicit PR update for a tested
   })
 })
 
+test('The merge review offers repository reauthorization when GitHub access is lost', async () => {
+  const path = `${featureApi}/delivery`
+  const head = delivery.publication.pullRequest.head
+  const attempts = []
+  let authorized = true
+  let oauthRequest
+  await withPage(async page => {
+    await page.goto(`${origin}${featurePath}?tab=delivery`)
+    await page.getByRole('button', { name: 'Review and merge', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Review PR #1 before merging' })
+    await dialog.getByRole('button', { name: 'Merge into main', exact: true }).click()
+    await dialog.getByText('Repository access is required.', { exact: true }).waitFor()
+    await dialog.getByRole('button', { name: 'Authorize GitHub repository access', exact: true }).click()
+    await dialog.getByText('Fixture OAuth unavailable.', { exact: true }).waitFor()
+    assert.deepEqual(attempts, [{ approved: true, number: 1, base: delivery.base, head }])
+    assert.deepEqual(oauthRequest, { projectId, createRepository: true, returnToSetup: true, publicationFeature: featureId })
+  }, async (route, request) => {
+    if (route === path) return { json: { ...delivery, managed: true,
+      evidence: { diff: 'diff --git a/example b/example', run: { status: 'Passed', commit: head, branch: 'feature/rooms', message: 'Verified' } } } }
+    if (route === `${path}/pull/read`) return { json: authorized ? { status: 'ReadSucceeded', pull: { number: 1, state: 'open', head,
+      base: delivery.base, currentMain: delivery.base, mergeable: true, draft: false, observedAt: stamp } } : { status: 'SignInRequired' } }
+    if (route === `${path}/merge`) {
+      attempts.push(request.postDataJSON())
+      authorized = false
+      return { status: 409, json: { code: 'RepositoryAuthorization', title: 'Repository access is required.' } }
+    }
+    if (route === '/api/v1/mcp/github/connect') {
+      oauthRequest = request.postDataJSON()
+      return { status: 409, json: { title: 'Fixture OAuth unavailable.' } }
+    }
+  })
+})
+
 test('Project intelligence lets a manager turn semantic analysis off without disabling local discovery', async () => {
   let enabled = true
   let semanticCalls = 0

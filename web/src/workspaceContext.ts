@@ -5,6 +5,7 @@ const guid = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}'
 const projectPattern = new RegExp(`^${guid}$`, 'i')
 const routePattern = new RegExp(`^/projects/(${guid})/(?:features(?:/${guid})?|code|preview|chat|delivery|connections|sync)/?$`, 'i')
 const wizardPattern = new RegExp(`^/projects/(${guid})/features/(?:new|design)/?$`, 'i')
+const featurePattern = new RegExp(`/features/${guid}/?$`, 'i')
 export const projectsKey = ['operator-projects'] as const
 
 /** Forget only a deleted project; another tab may have already selected a different one. */
@@ -42,7 +43,7 @@ export function rememberProject(id: string, pathname: string, query: string) {
     sessionStorage.setItem(selectionKey, id)
     localStorage.setItem(selectionKey, id)
     // OAuth, project settings and the new-item wizard can select a project without replacing its working view.
-    if (!workRoute || current.has('githubAuth') || current.has('mcpAuth') || current.get('settings') === '1') return
+    if (!workRoute || current.has('githubAuth') || current.has('mcpAuth') || current.has('repositoryAuth') || current.get('settings') === '1') return
     const safe = new URLSearchParams()
     for (const [key, length] of [['view', 10], ['kind', 16], ['after', 80], ['search', 120], ['provider', 12]] as const) {
       const value = current.get(key)
@@ -50,6 +51,7 @@ export function rememberProject(id: string, pathname: string, query: string) {
     }
     const boardView = current.get('boardView')
     if (boardView === 'list' || boardView === 'github') safe.set('boardView', boardView)
+    if (featurePattern.test(pathname) && current.get('tab') === 'delivery') safe.set('tab', 'delivery')
     sessionStorage.setItem(returnKey, pathname + (safe.size ? `?${safe}` : ''))
   } catch { /* Navigation still works without browser storage. */ }
 }
