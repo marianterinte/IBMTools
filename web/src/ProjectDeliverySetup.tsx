@@ -45,16 +45,16 @@ export function ProjectDeliverySetup({ project, canManage }: { project: Delivery
     {!published && canManage ? <>
       <p>Resume setup to build and test the starter, add the initial application files to this repository’s README-only main, prepare the local runner and start the preview. Existing code is not replaced.</p>
       <div className="button-row">
-        <button className="button button-primary" type="button" disabled={resume.isPending || authorize.isPending} onClick={() => resume.mutate()}>
+        <button className="button button-primary" type="button" aria-busy={resume.isPending} disabled={resume.isPending || authorize.isPending} onClick={() => resume.mutate()}>
           {resume.isPending ? <><Spinner small /> Preparing delivery…</> : 'Resume setup'}</button>
-        {state.status === 'RepositoryAuthorization' ? <button className="button button-secondary" type="button" disabled={authorize.isPending}
+        {state.status === 'RepositoryAuthorization' ? <button className="button button-secondary" type="button" aria-busy={authorize.isPending} disabled={authorize.isPending}
           onClick={() => authorize.mutate()}>Authorize GitHub repository access</button> : null}
       </div>
     </> : null}
     {published ? <div className="button-row">
       {canManage ? <Link className="button button-primary" to={`/projects/${project.id}/features/new`}>New feature</Link> : null}
       <Link className="button button-secondary" to={`/projects/${project.id}/preview`}>App preview</Link>
-      {canManage ? <button className="button button-secondary" type="button" disabled={authorize.isPending}
+      {canManage ? <button className="button button-secondary" type="button" aria-busy={authorize.isPending} disabled={authorize.isPending}
         onClick={() => authorize.mutate()}>Authorize GitHub repository access</button> : null}
       {previewReady && appUrl ? <a className="text-link" href={appUrl} target="_blank" rel="noopener noreferrer">View live</a> : null}
     </div> : null}

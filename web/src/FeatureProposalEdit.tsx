@@ -21,7 +21,7 @@ export function FeatureProposalEdit({ projectId, feature }: { projectId: string;
     <div className="form-field"><label>Feature title <input value={name} onChange={event => setName(event.target.value)} maxLength={160} required /></label></div>
     <div className="form-field"><label>Expected behavior <textarea value={description} onChange={event => setDescription(event.target.value)} maxLength={2000} rows={4} /></label></div>
     <ProjectBrain projectId={projectId} exclude={feature.id} text={`${name}\n${description}`} />
-    <button className="button button-secondary" disabled={save.isPending || (name.trim() === feature.name && description.trim() === feature.description)}>Save proposal</button>
+    <button className="button button-secondary" aria-busy={save.isPending} disabled={save.isPending || (name.trim() === feature.name && description.trim() === feature.description)}>Save proposal</button>
     {save.error ? <p role="alert">{save.error.message}</p> : null}
   </form></details>
 }

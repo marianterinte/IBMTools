@@ -601,7 +601,7 @@ test('New feature previews Penpot design in the wizard and saves it without a ca
     await page.getByRole('button', { name: 'Next', exact: true }).click()
     await page.getByLabel('Design option').selectOption('penpot-ai')
     assert.equal(await page.getByRole('link', { name: 'Open Penpot project', exact: true }).getAttribute('href'), 'http://127.0.0.1:9001/')
-    await page.getByText('No Penpot editor tab is connected to MCP yet.').waitFor()
+    await page.getByText('Connect the Penpot editor to save.', { exact: false }).waitFor()
     await page.getByRole('button', { name: 'Check Penpot destination' }).click()
     await page.getByText('Check finished.', { exact: false }).waitFor()
     assert.equal(destinationChecks, 2)
@@ -749,10 +749,22 @@ test('A saved feature reopens Design, regenerates, and exposes the confirmed Pen
     assert.equal(await design.getByRole('link', { name: 'Open frame in Penpot', exact: true }).count(), 0)
     await design.getByLabel('Design notes (optional)').fill('Keep the heading visible.')
     await design.getByRole('button', { name: 'Regenerate design', exact: true }).click()
+    const generating = design.getByRole('button', { name: 'Generating…', exact: true })
+    await generating.waitFor()
+    assert.equal(await generating.getAttribute('aria-busy'), 'true')
+    assert.equal(await generating.isDisabled(), true)
+    assert.equal(await generating.evaluate(button => getComputedStyle(button, '::before').animationName), 'prism-spin')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    assert.equal(await generating.evaluate(button => getComputedStyle(button, '::before').animationName), 'none')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
     await design.getByRole('img', { name: 'Proposed feature design' }).getByText('Updated reservation design').waitFor()
     await design.getByRole('button', { name: 'Check destination', exact: true }).click()
     assert.equal(await design.getByRole('link', { name: 'Open destination in Penpot' }).getAttribute('href'), penpotPage)
     await design.getByRole('button', { name: 'Save design to Penpot', exact: true }).click()
+    const checking = design.getByRole('button', { name: 'Checking Penpot destination…', exact: true })
+    await checking.waitFor()
+    assert.equal(await checking.getAttribute('aria-busy'), 'true')
+    assert.equal(await design.getByRole('button', { name: 'Check destination' }).getAttribute('aria-busy'), 'false')
     assert.equal(writes.length, 0)
     await page.getByRole('dialog', { name: 'Create frame in Penpot?' }).getByRole('button', { name: 'Create or confirm frame', exact: true }).click()
     assert.equal(await design.getByRole('link', { name: 'Open frame in Penpot', exact: true }).getAttribute('href'), frameUrl)
@@ -769,9 +781,13 @@ test('A saved feature reopens Design, regenerates, and exposes the confirmed Pen
     if (path === visualPath) return { json: visual }
     if (path === `${visualPath}/generate`) {
       assert.equal(request.postDataJSON().notes, 'Keep the heading visible.')
+      await new Promise(resolve => setTimeout(resolve, 850))
       return { json: regenerated }
     }
-    if (path === `${visualPath}/destination`) return { json: { status: 'Ready', url: penpotPage, name: 'Homepage' } }
+    if (path === `${visualPath}/destination`) {
+      await new Promise(resolve => setTimeout(resolve, 650))
+      return { json: { status: 'Ready', url: penpotPage, name: 'Homepage' } }
+    }
     if (path === `${visualPath}/create`) {
       const body = request.postDataJSON()
       assert.equal(body.approved, true)
@@ -785,7 +801,7 @@ test('A saved feature reopens Design, regenerates, and exposes the confirmed Pen
   })
 })
 
-test('A saved preview automatically checks the shared Penpot file and opens the feature frame after confirmation', async () => {
+test('A saved preview uses the configured Penpot file and saves in one click without an editor session', async () => {
   const penpot = 'http://127.0.0.1:9001/'
   const space = `${penpot}?screen=dashboard-files&team-id=team&project-id=project`
   const file = `${penpot}?screen=workspace&file-id=file&team-id=team`
@@ -801,7 +817,8 @@ test('A saved preview automatically checks the shared Penpot file and opens the 
     const design = page.getByRole('region', { name: 'Visual design iterations' })
     assert.equal(await design.getByRole('link', { name: 'Open destination in Penpot' }).getAttribute('href'), destination)
     await design.getByRole('button', { name: 'Save design to Penpot', exact: true }).click()
-    await page.getByRole('dialog').getByRole('button', { name: 'Create or confirm frame' }).click()
+    await design.getByRole('link', { name: 'Open frame in Penpot', exact: true }).waitFor()
+    assert.equal(await page.getByRole('dialog').count(), 0)
     await page.reload()
     assert.equal(await design.getByRole('link', { name: 'Open frame in Penpot', exact: true }).getAttribute('href'), frame.url)
     await page.goto(`${origin}${projectPath}/connections?settings=1&provider=penpot`)
@@ -812,12 +829,13 @@ test('A saved preview automatically checks the shared Penpot file and opens the 
     if (path === api) return { json: { ...project, integrations: [{ provider: 'Penpot', state: 'Created', url: space, canvasUrl: file }] } }
     if (path === visualPath) return { json: visual }
     if (path === `${visualPath}/destination`) {
-      if (!visual.frame) assert.equal(request.postDataJSON().url, file)
-      return { json: { status: 'Ready', url: destination, name: 'Home' } }
+      if (!visual.frame) assert.deepEqual(request.postDataJSON(), { provider: 'PenpotLocal', url: file, direct: true })
+      return { json: { status: 'Ready', url: destination, name: 'Home', direct: true } }
     }
     if (path === `${visualPath}/create`) {
       assert.deepEqual(request.postDataJSON().layout, layout)
       assert.equal(request.postDataJSON().approved, true)
+      assert.equal(request.postDataJSON().direct, true)
       visual = { ...visual, frame, implementationPenpotUrl: frame.url }
       return { json: frame }
     }

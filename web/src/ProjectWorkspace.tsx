@@ -199,7 +199,7 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
   const penpotCanvasUrl = penpotSpace?.canvasUrl ?? undefined
   if (((wizard && (params.has('brief') || state?.boardCard)) || designer || section === 'delivery') && !active.canManage) return <Navigate to={`${base}/features`} replace />
   const projectWarning = project.isError ? <div className="notice workspace-project-warning" role="status">The project could not be refreshed. Your current work is still here.{' '}
-    <button type="button" className="button button-secondary" disabled={project.isFetching} onClick={() => void project.refetch()}>Refresh project</button></div> : null
+    <button type="button" className="button button-secondary" aria-busy={project.isFetching} disabled={project.isFetching} onClick={() => void project.refetch()}>Refresh project</button></div> : null
   if (wizard) return <>
     {projectWarning}
     <Suspense fallback={<main className="workspace-main"><p role="status">Opening the feature wizard…</p></main>}>

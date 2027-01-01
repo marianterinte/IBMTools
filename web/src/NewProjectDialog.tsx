@@ -209,7 +209,7 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
         checking={loadingGitHub}
         status={loadingGitHub ? undefined : owner ? { label: 'Ready to create', tone: 'good' }
           : { label: 'Authorization required', tone: 'warning' }}
-        action={!loadingGitHub && !owner ? <>{gitHubSettings}<button className="button button-secondary" type="button" onClick={() => authorize.mutate()}>Authorize GitHub setup</button></> : undefined}>
+         action={!loadingGitHub && !owner ? <>{gitHubSettings}<button className="button button-secondary" type="button" aria-busy={authorize.isPending} disabled={authorize.isPending} onClick={() => authorize.mutate()}>Authorize GitHub setup</button></> : undefined}>
         {owner ? <p className="secondary">Repository to create: <code>{owner}/{slug || 'project-slug'}</code>. The linked board becomes the active tracker.</p>
           : <p className="secondary">GitHub asks for permission to create the repository and its board.</p>}
         <ToggleSwitch checked={draft.githubAutoSync} onChange={githubAutoSync => update({ githubAutoSync })} describedBy="new-project-github-sync-note">
@@ -242,7 +242,7 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
           : fullSetup ? `Complete .NET + React setup: create the selected resources, test and publish the initial app to ${owner}/${slug} on main, prepare the local runner, and start App preview. Setup does not publish a feature or PR.`
           : external ? `The selected resources${initializeStarter ? ' and local starter' : ''} will be created when you confirm.`
             : initializeStarter ? 'Create a local Prism workspace with a .NET + React starter.' : 'Continue with a local Prism workspace.'}</p> : null}
-        {external ? <button className="button button-secondary" type="button" disabled={checkingConnections || busy}
+        {external ? <button className="button button-secondary" type="button" aria-busy={checkingConnections} disabled={checkingConnections || busy}
           onClick={() => {
             if (draft.github) { void github.refetch(); void githubConnection.refetch() }
             if (draft.penpot) void penpot.refetch()

@@ -58,7 +58,7 @@ export function BootstrapPublish({ projectId, path, version, repository, built, 
     <label className="form-field">GitHub branch<input value={branch} maxLength={80} disabled={publish.isPending}
       onChange={event => { setBranch(event.target.value); publish.reset() }} /></label>
     {!valid ? <p className="secondary">Use a new <code>prism/</code> or <code>feature/</code> branch.</p> : null}
-    <button type="button" className="button button-primary" disabled={disabled || publish.isPending || !valid || !board}
+    <button type="button" className="button button-primary" aria-busy={publish.isPending} disabled={disabled || publish.isPending || !valid || !board}
       onClick={() => setConfirming(true)}>{publish.isPending ? 'Publishing…' : delivery?.issueUrl ? 'Check / complete board delivery' : 'Publish branch and create issue'}</button>
     {!board ? <p className="secondary">Select an active GitHub project board before publishing.</p> : null}
     {publish.error ? <p className="notice error" role="alert">{publish.error.message}</p> : null}

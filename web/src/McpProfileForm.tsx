@@ -80,20 +80,20 @@ export function McpProfileForm({ profile, projectId, expanded }: { profile: Prof
       </div>
       <ToggleSwitch checked={enabled} disabled={busy} onChange={setEnabled}>Enable MCP profile</ToggleSwitch>
       <div className="button-row">
-        <button className="button button-primary" type="submit" disabled={busy}>{projectId ? 'Save project override' : 'Save global settings'}</button>
-        {profile.ownVersion ? <button className="button button-secondary" type="button" disabled={busy}
+        <button className="button button-primary" type="submit" aria-busy={change.isPending && change.variables === false} disabled={busy}>{projectId ? 'Save project override' : 'Save global settings'}</button>
+        {profile.ownVersion ? <button className="button button-secondary" type="button" aria-busy={change.isPending && change.variables === true} disabled={busy}
           onClick={() => { setMessage(''); change.mutate(true) }}>{projectId ? 'Use global profile' : 'Reset to defaults'}</button> : null}
       </div>
     </form>
     <div className="button-row" aria-label="MCP connection actions">
-      {!needsFigmaSetup ? <button type="button" className="button button-secondary" disabled={busy || unsaved || pendingAuthorization || !profile.enabled || !profile.endpoint || !profile.authorizationConfigured}
+      {!needsFigmaSetup ? <button type="button" className="button button-secondary" aria-busy={action.isPending && action.variables === 'connect'} disabled={busy || unsaved || pendingAuthorization || !profile.enabled || !profile.endpoint || !profile.authorizationConfigured}
         onClick={() => { setMessage(''); action.mutate('connect') }}>{action.isPending && action.variables === 'connect' ? 'Waiting for sign-in…' : 'Connect'}</button> : null}
       {figma && !projectId ? <button type="button" className="button button-secondary" disabled={busy} aria-expanded={showFigmaSetup} aria-controls={`${id}-oauth-setup`}
         onClick={() => setShowFigmaSetup(!showFigmaSetup)}>{needsFigmaSetup ? 'Set up Figma sign-in' : 'Manage Figma credentials'}</button> : null}
       {needsFigmaSetup && projectId ? <Link className="button button-secondary" to="/settings/mcp">Set up Figma sign-in in Connectivity</Link> : null}
-      <button type="button" className="button button-secondary" disabled={busy || unsaved || !profile.enabled || !profile.endpoint}
+      <button type="button" className="button button-secondary" aria-busy={action.isPending && action.variables === 'refresh'} disabled={busy || unsaved || !profile.enabled || !profile.endpoint}
         onClick={() => { setMessage(''); action.mutate('refresh') }}><Icon name="refresh" /> Refresh status</button>
-      {!needsFigmaSetup ? <button type="button" className="button button-secondary" disabled={busy || unsaved || !profile.endpoint}
+      {!needsFigmaSetup ? <button type="button" className="button button-secondary" aria-busy={action.isPending && action.variables === 'disconnect'} disabled={busy || unsaved || !profile.endpoint}
         onClick={() => { setMessage(''); action.mutate('disconnect') }}>Disconnect locally</button> : null}
     </div>
     {unsaved ? <p className="secondary">Save the profile before testing these settings.</p> : null}
@@ -125,7 +125,7 @@ export function McpReadCheck({ projectId, provider, profile, selectionId }: {
   const result = check.data
   const current = check.variables?.effectiveVersion === profile?.effectiveVersion && check.variables?.scope === profile?.scope
   return <>
-    <button type="button" className="button button-secondary" disabled={!profile || !['Connected', 'RateLimited'].includes(profile.status) || check.isPending}
+    <button type="button" className="button button-secondary" aria-busy={check.isPending} disabled={!profile || !['Connected', 'RateLimited'].includes(profile.status) || check.isPending}
       onClick={() => profile && check.mutate(profile)}>{check.isPending ? 'Checking…' : 'Check source'}</button>
     {current && result ? <p className="notice mcp-source-result" role="status">{result.sourceStatus ? sourceLabels[result.sourceStatus] : statusLabels[result.status]}
       {result.retryAfterSeconds ? ` · Wait ${result.retryAfterSeconds} s before retrying.` : ''}</p> : null}

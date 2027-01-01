@@ -184,7 +184,7 @@ function Conversation({ projectId, fullPage = false, focusFeatureId, monitoringP
          </> : <>OpenCode · {ibmModel}. {enabled ? 'Explanations may be sent to IBM. Prism answers supported factual questions directly.' : active
           ? 'Enable IBM AI near the message box to start chatting.' : 'Open a session to enable AI.'}</>}</p>
       </div>
-      <button type="button" className="button button-secondary" disabled={checkingAi || sending || change.isPending}
+      <button type="button" className="button button-secondary" aria-busy={checkingAi} disabled={checkingAi || sending || change.isPending}
         onClick={() => void settings.refetch()} title="Read the saved profile without contacting IBM">
         <Icon name="refresh" /> Refresh AI status
       </button>
@@ -194,8 +194,8 @@ function Conversation({ projectId, fullPage = false, focusFeatureId, monitoringP
         <select id={`${id}-session`} value={active?.id ?? ''} disabled={sending || change.isPending} onChange={(event) => choose(event.target.value)}>
           {list.data.items.map((session) => <option key={session.id} value={session.id}>{new Date(session.createdAt).toLocaleString()} · {session.turnCount} {session.turnCount === 1 ? 'exchange' : 'exchanges'}</option>)}
         </select></div> : null}
-      <div className="button-row"><button type="button" className="button button-primary" disabled={!list.isSuccess || change.isPending || sending} onClick={() => change.mutate({ create: true })}>New session</button>
-        {active ? <button type="button" className="button button-secondary" disabled={change.isPending || sending}
+      <div className="button-row"><button type="button" className="button button-primary" aria-busy={change.isPending && change.variables && 'create' in change.variables} disabled={!list.isSuccess || change.isPending || sending} onClick={() => change.mutate({ create: true })}>New session</button>
+        {active ? <button type="button" className="button button-secondary" aria-busy={change.isPending && change.variables && 'delete' in change.variables} disabled={change.isPending || sending}
           onClick={() => { if (window.confirm('Delete this local conversation? Saved features will not be deleted.')) change.mutate({ delete: active.id }) }}>Delete session</button> : null}</div>
     </div>
     {list.isPending ? <p role="status">Loading saved sessions…</p> : null}
@@ -400,7 +400,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
       </div>
       {!enabled ? <p id={`${id}-send-note`} className="secondary">Prism afișează dovezile feature-ului fără a trimite mesajul la IBM.</p> : null}
       <div className="button-row chat-composer-actions">
-         <button type="submit" className="button button-primary" disabled={!canSend}><Icon name="send" /> {send.isPending ? 'Sending…' : enabled ? 'Send' : 'Get feature facts'}</button>
+          <button type="submit" className="button button-primary" aria-busy={send.isPending} disabled={!canSend}><Icon name="send" /> {send.isPending ? 'Sending…' : enabled ? 'Send' : 'Get feature facts'}</button>
          {monitoring.data?.configured ? <button type="button" className="button button-secondary" disabled={!canSendRequest}
           onClick={() => submit(true)}><Icon name="monitoring" /> Verifică erorile Grafana</button> : null}
         <Link to={`/projects/${projectId}/features/new`} className="text-link">New feature</Link>

@@ -33,7 +33,7 @@ export function OpenPullRequests({ projectId, page }: { projectId: string; page:
       <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span>
         <div><h2 id="open-pulls-title">GitHub pull requests</h2>
           {pulls ? <p>Checked {new Date(query.dataUpdatedAt).toLocaleTimeString()}</p> : null}</div>
-        <button type="button" className="button button-secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>
+        <button type="button" className="button button-secondary" aria-busy={query.isFetching} disabled={query.isFetching} onClick={() => void query.refetch()}>
           <Icon name="refresh" /> Refresh pull requests
         </button>
       </div>

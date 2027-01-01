@@ -63,8 +63,8 @@ export function FeatureDesign({ projectId, featureId, canManage }: { projectId: 
     <div className="panel-heading"><div><h2>Design</h2><p>Read-only reference from Figma Remote MCP.</p></div><Badge tone="neutral">Figma frame</Badge></div>
     <div className="button-row">
       {reference.data ? <a href={reference.data.url} target="_blank" rel="noreferrer">Open in Figma</a> : null}
-      <button type="button" className="button button-secondary" disabled={!reference.data || read.isPending || !!retryAt} onClick={() => read.mutate(false)}>Read frame outline</button>
-      <button type="button" className="button button-secondary" disabled={!reference.data || read.isPending || !!retryAt} onClick={() => read.mutate(true)}>Load preview</button>
+      <button type="button" className="button button-secondary" aria-busy={read.isPending && read.variables === false} disabled={!reference.data || read.isPending || !!retryAt} onClick={() => read.mutate(false)}>Read frame outline</button>
+      <button type="button" className="button button-secondary" aria-busy={read.isPending && read.variables === true} disabled={!reference.data || read.isPending || !!retryAt} onClick={() => read.mutate(true)}>Load preview</button>
     </div>
     {read.error ? <p className="notice error" role="alert">{read.error.message}</p> : null}
     {read.isPending ? <p role="status">Reading Figma…</p> : null}
@@ -87,7 +87,7 @@ export function FeatureIssue({ projectId, featureId }: { projectId: string; feat
   const read = useLiveGitHubArtifact<Issue>(projectId, featureId, 'issue', true)
   const issue = read.isSuccess ? read.data.issue : undefined
   return <div className="form-divider">
-    <button type="button" className="button button-secondary" disabled={read.isFetching} onClick={() => void read.refetch()}>{read.isFetching ? 'Reading issue…' : 'Refresh issue'}</button>
+    <button type="button" className="button button-secondary" aria-busy={read.isFetching} disabled={read.isFetching} onClick={() => void read.refetch()}>{read.isFetching ? 'Reading issue…' : 'Refresh issue'}</button>
     {read.error ? <p className="notice error" role="alert">{read.error.message}</p> : null}
     {read.isSuccess && !issue ? <p role="status">Issue details unavailable ({read.data.status}).</p> : null}
     {issue ? <article className="delivery-artifact form-divider" aria-label="GitHub issue details">
@@ -101,7 +101,7 @@ export function FeatureIssue({ projectId, featureId }: { projectId: string; feat
 export function FeaturePull({ read, testedHead }: { read: ReturnType<typeof useLivePull>; testedHead?: string }) {
   const pull = read.isSuccess ? read.data.pull : undefined
   return <div className="form-divider">
-    <button type="button" className="button button-secondary" disabled={read.isFetching} onClick={() => void read.refetch()}>{read.isFetching ? 'Reading PR…' : 'Refresh PR'}</button>
+    <button type="button" className="button button-secondary" aria-busy={read.isFetching} disabled={read.isFetching} onClick={() => void read.refetch()}>{read.isFetching ? 'Reading PR…' : 'Refresh PR'}</button>
     {read.error ? <p className="notice error" role="alert">{read.error.message}</p> : null}
     {read.isSuccess && !pull ? <p role="status">PR details unavailable ({read.data.status}).</p> : null}
     {pull ? <article className="delivery-artifact form-divider" aria-label="GitHub pull request details">
@@ -126,7 +126,7 @@ export function FeatureBoardStatus({ projectId, featureId, lastColumn }: { proje
       : lastColumn ? `${lastColumn} · last recorded in Prism` : 'Not confirmed';
   return <>
     <p role="status">Board: {message}</p>
-    {connected ? <button className="button button-secondary" type="button" disabled={read.isFetching} onClick={() => void read.refetch()}>{read.isFetching ? 'Reading board…' : 'Refresh board status'}</button>
+    {connected ? <button className="button button-secondary" type="button" aria-busy={read.isFetching} disabled={read.isFetching} onClick={() => void read.refetch()}>{read.isFetching ? 'Reading board…' : 'Refresh board status'}</button>
       : !github.isPending ? <Link className="text-link" to={`/projects/${projectId}/connections?provider=github`}>GitHub connection</Link> : null}
     {connected && read.error ? <p role="alert">{read.error.message}</p> : null}
     {board ? <p className="secondary">Checked {new Date(board.observedAt).toLocaleString()}</p> : null}

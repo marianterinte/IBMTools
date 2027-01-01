@@ -134,13 +134,13 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
     <div className="button-row">
       {state?.canEdit ? <button type="button" className="button button-secondary" disabled={busy}
         aria-expanded={showSetup} aria-controls={setupId} onClick={() => setShowSetup(!showSetup)}>{state.configured ? 'Edit GitHub credentials' : 'Set up GitHub sign-in'}</button> : null}
-      {needsSignIn ? <button type="button" className="button button-primary" disabled={busy}
+      {needsSignIn ? <button type="button" className="button button-primary" aria-busy={connection.isPending && connection.variables === 'connect'} disabled={busy}
         onClick={() => { setNotice(undefined); connection.mutate('connect') }}>Connect GitHub</button> : null}
-      {sessionSaved && !needsSignIn ? <button type="button" className="button button-secondary" disabled={status.isFetching}
+      {sessionSaved && !needsSignIn ? <button type="button" className="button button-secondary" aria-busy={status.isFetching} disabled={status.isFetching}
         onClick={() => void status.refetch()}>Refresh GitHub status</button> : null}
-      {state?.configured && !state.canWriteProjects ? <button type="button" className="button button-secondary" disabled={busy || status.isError}
+      {state?.configured && !state.canWriteProjects ? <button type="button" className="button button-secondary" aria-busy={connection.isPending && connection.variables === 'connect-write'} disabled={busy || status.isError}
         onClick={() => { setNotice(undefined); connection.mutate('connect-write') }}>Authorize board writing</button> : null}
-      {sessionSaved ? <button type="button" className="button button-secondary" disabled={busy}
+      {sessionSaved ? <button type="button" className="button button-secondary" aria-busy={connection.isPending && connection.variables === 'disconnect'} disabled={busy}
         onClick={() => {
           if (!window.confirm('Deconectezi GitHub Projects pentru toate proiectele de pe acest PC? Linkurile salvate rămân intacte.')) return
           setNotice(undefined)
@@ -177,7 +177,7 @@ export function GitHubProjectsPanel({ status, projectId, projects, projectsLoadi
           <Icon name="plug" /> Tracker settings
         </Link></div> : null}
         <ProviderSourceLinks projectId={projectId} provider="GitHubProjects" active={expanded} onRemoved={(id) => { if (read.variables === id) read.reset() }}
-          renderReadCheck={(id) => <button type="button" className="button button-secondary" disabled={!canRequestBoard || busy}
+          renderReadCheck={(id) => <button type="button" className="button button-secondary" aria-busy={read.isPending && read.variables === id} disabled={!canRequestBoard || busy}
             onClick={() => read.mutate(id)}><Icon name="refresh" /> {read.isPending && read.variables === id ? 'Loading…' : read.data?.board && read.variables === id ? 'Refresh board' : 'Load board'}</button>} />
         {read.error ? <p className="notice error" role="alert">{read.error.message}</p> : null}
         {read.data && !read.data.board ? <p className="notice error" role="alert">{boardFailure(read.data)}</p> : null}

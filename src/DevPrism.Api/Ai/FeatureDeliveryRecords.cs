@@ -43,7 +43,7 @@ internal static class FeatureDeliveryRecords
                     && pull.Head == tested && pull.Base == target.Base);
         return new(row.State, target.Repo, target.Base, target.Board, target.Request, plan, evidence, publication?.Result, publication?.BoardStatus,
             row.UpdatedAt, target.DesignId is not null || target.BriefDesign is not null, row.FeatureId, target.CheckProfile, target.ManualBrief,
-            target.BriefDesign is { Provider: SourceSelection.Penpot, FrameId: not null, OperationId: not null, Direct: false },
+            target.BriefDesign is { Provider: SourceSelection.Penpot, FrameId: not null, OperationId: not null },
             CriterionCoverage(plan.AcceptanceCriteria, target.CheckProfile, evidence?.Run), Managed: target.ManagedWorkspace is not null,
             CanRequestRevision: canRevise, RevisionPendingPublication: target.Revision is not null
                 && !(publication?.Result.PullRequest is { } recorded && evidence?.Run is { Status: "Passed" } run && recorded.Head == run.Commit),

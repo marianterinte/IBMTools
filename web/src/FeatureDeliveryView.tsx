@@ -129,7 +129,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
     {delivery.managed && authResult ? <p role="status">{authResult === 'connected'
       ? 'GitHub was authorized. Review the current delivery before retrying any write.' : 'GitHub authorization was not confirmed.'}</p> : null}
     {delivery.managed && canManage && account?.account.canManageWorkstation && needsAuthorization ? <div className="button-row">
-      <button type="button" className="button button-secondary" disabled={authorize.isPending || active}
+      <button type="button" className="button button-secondary" aria-busy={authorize.isPending} disabled={authorize.isPending || active}
         onClick={() => authorize.mutate()}>Authorize GitHub repository access</button>
       {authorize.error ? <p role="alert">{authorize.error.message}</p> : null}
     </div> : null}
@@ -159,7 +159,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
       onClick={() => { adjust.reset(); setAdjustment({ base: delivery.base, head: adjustmentHead, feedback: '' }) }}>{delivery.canReplaceRevision ? 'Change feedback' : 'Request adjustment'}</button></div></div> : null}
      {canManage && ['PublishUnknown', 'PublishPartial'].includes(delivery.state) && !active ? <div className="delivery-next">
        <div><h3>Verify the publication outcome</h3><p>Some changes may already exist in GitHub. Check the original branch, issue and pull request before repeating a write.</p></div>
-       <button type="button" className="button button-primary" disabled={reconcile.isPending} onClick={() => reconcile.mutate()}>{reconcile.isPending ? <><Spinner small /> Checking GitHub…</> : 'Verify publication'}</button>
+        <button type="button" className="button button-primary" aria-busy={reconcile.isPending} disabled={reconcile.isPending} onClick={() => reconcile.mutate()}>{reconcile.isPending ? <><Spinner small /> Checking GitHub…</> : 'Verify publication'}</button>
       {canPublish && tested && reconcile.isSuccess && reconcile.data.updatedAt === delivery.updatedAt ?
           <button type="button" className="button button-secondary" onClick={() => { publish.reset(); setCodeReview({ ...tested, mode: 'publish' }) }}>{revisedLocal ? 'Review and retry PR update' : 'Review and retry publishing'}</button> : null}
      </div> : canManage && canPublish && tested ? <div className="delivery-next">
@@ -185,7 +185,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
      <div className="button-row form-divider">
        {tested && (!canManage || !canPublish) ? <button type="button" className="button button-secondary" aria-haspopup="dialog"
         onClick={() => setCodeReview({ ...tested, mode: 'inspect' })}><Icon name="code" /> View tested diff</button> : null}
-       {canManage && (delivery.state === 'Interrupted' || (canRetry && !canFix)) ? <button type="button" className="button button-primary" disabled={resume.isPending}
+        {canManage && (delivery.state === 'Interrupted' || (canRetry && !canFix)) ? <button type="button" className="button button-primary" aria-busy={resume.isPending} disabled={resume.isPending}
          onClick={() => resume.mutate(delivery.base)}>{resume.isPending ? 'Starting…' : canRetry ? 'Retry implementation' : 'Resume implementation'}</button> : null}
        {canManage && publication?.status === 'BoardPermissionRequired' ? <Link to={`/projects/${projectId}/connections?provider=github`}>Authorize board writing</Link> : null}
        {canManage && boardReviewTarget ? <button type="button" className="button button-secondary" disabled={active || review.isPending || merge.isPending}
@@ -195,7 +195,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
          }}>Update board to {boardReviewTarget.column}</button> : null}
        {linkedBoard && publication?.boardUrl && delivery.boardStatus !== 'Done'
         ? <a className="text-link" href={publication.boardUrl} target="_blank" rel="noreferrer">Open GitHub project</a> : null}
-       {canManage && checksPassed && !active && delivery.state !== 'Legacy' && !merged ? <button type="button" className="button button-secondary" disabled={review.isPending || publish.isPending || merge.isPending} onClick={() => review.mutate()}>
+        {canManage && checksPassed && !active && delivery.state !== 'Legacy' && !merged ? <button type="button" className="button button-secondary" aria-busy={review.isPending} disabled={review.isPending || publish.isPending || merge.isPending} onClick={() => review.mutate()}>
          {review.isPending ? 'Reviewing…' : 'Review with IBM AI'}</button> : null}
     </div>
      {!canFix && resume.error ? <p className="notice error" role="alert">{resume.error.message}</p> : null}

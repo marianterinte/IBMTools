@@ -9,6 +9,7 @@ import { Badge, BusyStatus, ContextCard, CreateDialog, Icon, PageIntro, Spinner,
 import { ToggleSwitch } from './ToggleSwitch'
 import { useWorkspaceSession } from './workspaceSessionContext'
 import { PenpotLayoutPreview, PenpotPreviewControls, type PenpotLayout } from './PenpotLayoutPreview'
+import { PenpotEditorHelp } from './PenpotEditorHelp'
 import { ProjectBrain } from './ProjectBrain'
 import { useTrackerSettings } from './projectTrackerApi'
 
@@ -18,9 +19,9 @@ type Selection = { id: string; provider: string; sourceUrl: string }
 type Specification = { title: string; description: string; criteria: string[] }
 type CreatedDesign = { designOperationId: string; url: string; frameId: string }
 type VisualDraft = { brief: Specification; layout: PenpotLayout; requestId: string; usageGroup?: string }
-type Recovery = { visual: VisualDraft; url: string; label?: string; created?: CreatedDesign; saveId?: string }
+type Recovery = { visual: VisualDraft; url: string; label?: string; created?: CreatedDesign; saveId?: string; direct?: boolean }
 type Revision = { featureId: string; expectedRevision: string; brief: Specification; previousUrl: string }
-type Destination = { status: string; url?: string; fileName?: string; pageName?: string }
+type Destination = { status: string; url?: string; fileName?: string; pageName?: string; direct?: boolean }
 type GenerationContext = { registry: string; repository: string; schema: string; commit?: string; limited: boolean;
   playbook?: string; pattern?: string; sources: { label: string; url?: string; revision?: string; evidenceId?: number }[] }
 type ProjectFit = { fit: 'fits' | 'overlap' | 'needsReview' | 'unverified'; summary: string; evidenceIds: number[]; assumptions: string[] }
@@ -33,13 +34,15 @@ type WizardDesignStep = { request: string; selection?: WizardDesign; recoveryKey
   onBack: () => void; onSkip: () => void; onContinue: (design: WizardDesign) => void }
 
 const penpotInstructions: Record<string, string> = {
-  PluginNotConnected: 'No Penpot editor tab is connected to MCP yet.',
+  PluginNotConnected: 'Connect the Penpot editor to save. The local bridge is running, but the plugin isn’t connected in an open Penpot file.',
   OutsideDesignSpace: 'Open a file in this project’s Penpot design space and connect the plugin there.',
   DifferentTarget: 'Open this project’s design file in Penpot and connect the plugin there.',
   MultipleSessions: 'More than one Penpot tab is connected to MCP. Leave only the destination tab connected.',
   EditorRequired: 'Open a design page in the connected Penpot tab.',
   ConnectPenpotAccount: 'MCP found the open page. Connect your Penpot account in Connectivity so Prism can verify its team and build the link.',
   TeamUnverified: 'Prism could not verify the team for the open file. Check that the connected Penpot account can read it.',
+  PenpotEditRequired: 'The saved Penpot account needs edit permission on the project’s design file.',
+  SignInRequired: 'Penpot no longer accepts the saved token. Check the Penpot account in Connectivity.',
   McpUnavailable: 'The local Penpot MCP server is not responding. Start infra/penpot-mcp-local.ps1 and check again.',
 }
 
@@ -115,9 +118,10 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, penpotCanvasUrl, wiza
   const [criteria, setCriteria] = useState((recovered?.visual.brief.criteria ?? revision?.brief.criteria ?? previous?.criteria)?.join('\n') ?? '')
   const [publish, setPublish] = useState(false)
   const [lockedUrl, setLockedUrl] = useState(recovered?.url ?? '')
+  const [lockedDirect, setLockedDirect] = useState(recovered?.direct ?? false)
   const [lockedLabel, setLockedLabel] = useState(recovered?.label)
-  const [manifestCopy, setManifestCopy] = useState('')
   const [manualCheck, setManualCheck] = useState(false)
+  const [usePenpotLibrary, setUsePenpotLibrary] = useState(false)
   const [context, setContext] = useState<GenerationContext>()
   const [assessment, setAssessment] = useState<{ fit: ProjectFit; idea: string; context?: GenerationContext }>()
   const [designStep, setDesignStep] = useState(() => recovered || previous?.designPreview || previous?.designOperationId || previous?.designUrl || previous?.designSelectionId ? 2 : 0)
@@ -141,10 +145,12 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, penpotCanvasUrl, wiza
   const saved = useQuery({ queryKey: ['project', projectId, 'source-selections'], enabled: (mode === 'existing' || mode === 'penpot-ai') && (wizard?.active ?? true), retry: false,
     queryFn: ({ signal }) => featureDeliveryRequest<{ items: Selection[]; truncated: boolean }>(`${api}/source-selections`, { signal }) })
   const links = saved.data?.items.filter(item => choices.some(source => source.id === item.provider)) ?? []
-  const target = useQuery({ queryKey: ['project', projectId, 'penpot-canvas-destination', recoveryKey, penpotCanvasUrl],
+  const linkedAssets = visual?.layout.layers.some(layer => layer.assetId || layer.colorToken)
+  const preferDirect = Boolean(penpotCanvasUrl) && !usePenpotLibrary && !linkedAssets
+  const target = useQuery({ queryKey: ['project', projectId, 'penpot-canvas-destination', recoveryKey, penpotCanvasUrl, preferDirect],
     enabled: mode === 'penpot-ai' && visualStep && !dispatched && (wizard?.active ?? true) && canWriteCanvas,
     retry: false, gcTime: 0, refetchOnWindowFocus: true, refetchOnReconnect: false,
-    queryFn: ({ signal }) => featureDeliveryRequest<Destination>(`${api}/feature-briefs/penpot/destination${!revision && penpotCanvasUrl ? `?fileUrl=${encodeURIComponent(penpotCanvasUrl)}` : ''}`, { method: 'POST', signal }) })
+    queryFn: ({ signal }) => featureDeliveryRequest<Destination>(`${api}/feature-briefs/penpot/destination${penpotCanvasUrl && (!revision || preferDirect) ? `?fileUrl=${encodeURIComponent(penpotCanvasUrl)}${preferDirect ? '&direct=true' : ''}` : ''}`, { method: 'POST', signal }) })
   const generation = useMutation({
     mutationFn: (input: { idea: string } | { brief: Specification; penpotUrl?: string }) => featureDeliveryRequest<{ specification?: Specification; layout?: PenpotLayout; context?: GenerationContext; assessment?: ProjectFit }>(
       `${api}/feature-briefs/generate`, deliveryPost('idea' in input ? { allowIbm: true, visual: false, idea: input.idea, usageGroup }
@@ -164,14 +170,14 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, penpotCanvasUrl, wiza
     },
   })
   const createDesign = useMutation({
-    mutationFn: ({ draft, url }: { draft: VisualDraft; url: string; label?: string }) => featureDeliveryRequest<CreatedDesign>(`${api}/feature-briefs/penpot`,
-      deliveryPost({ ...draft, approved: true, targetUrl: url, featureId: revision?.featureId, expectedRevision: revision?.expectedRevision })),
+    mutationFn: ({ draft, url, direct }: { draft: VisualDraft; url: string; label?: string; direct: boolean }) => featureDeliveryRequest<CreatedDesign>(`${api}/feature-briefs/penpot`,
+      deliveryPost({ ...draft, approved: true, targetUrl: url, direct, featureId: revision?.featureId, expectedRevision: revision?.expectedRevision })),
     onSuccess: (design, input) => {
       setCreated(design)
       const requestId = canvasSaveId ?? crypto.randomUUID()
       setCanvasSaveId(requestId)
       try { sessionStorage.setItem(recoveryKey, JSON.stringify({ visual: input.draft, url: input.url, created: design,
-        label: input.label, saveId: requestId })) } catch { /* The operation still has a server receipt. */ }
+        label: input.label, saveId: requestId, direct: input.direct })) } catch { /* The operation still has a server receipt. */ }
       if (!wizard) save.mutate({ ...input.draft.brief, requestId, designOperationId: design.designOperationId })
     },
   })
@@ -196,10 +202,10 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, penpotCanvasUrl, wiza
   const writing = save.isPending || createDesign.isPending
   const busy = writing || generation.isPending
   const destination = dispatched ? lockedUrl : target.data?.status === 'Ready' && !target.isError ? target.data.url : undefined
+  const direct = dispatched ? lockedDirect : target.data?.direct === true
   const destinationLabel = dispatched ? lockedLabel : target.data?.fileName && target.data.pageName ? `${target.data.fileName} / ${target.data.pageName}` : undefined
   const savedPenpot = links.filter(item => item.provider === 'PenpotLocal')
   const penpotEntry = destination ?? revision?.previousUrl ?? penpotCanvasUrl ?? penpotSpaceUrl ?? (savedPenpot.length === 1 ? savedPenpot[0].sourceUrl : localPenpot)
-  const manifestUrl = 'http://localhost:4400/manifest.json'
   const showSave = mode !== 'penpot-ai' || Boolean(currentVisual && (created || !dispatched && !revision))
   const saveLabel = wizard ? mode === 'none' ? 'Save specification' : 'Save design'
     : mode !== 'penpot-ai' ? 'Save feature' : created ? 'Retry saving feature' : 'Save feature and preview in Prism'
@@ -218,17 +224,18 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, penpotCanvasUrl, wiza
 
   useEffect(() => {
     if (!dispatched || !visual || !destination) return
-    try { sessionStorage.setItem(recoveryKey, JSON.stringify({ visual, url: destination, created, label: destinationLabel, saveId: canvasSaveId })) } catch { /* The operation still has a server receipt. */ }
-  }, [canvasSaveId, created, destination, destinationLabel, dispatched, recoveryKey, visual])
+    try { sessionStorage.setItem(recoveryKey, JSON.stringify({ visual, url: destination, created, label: destinationLabel, saveId: canvasSaveId, direct })) } catch { /* The operation still has a server receipt. */ }
+  }, [canvasSaveId, created, destination, destinationLabel, direct, dispatched, recoveryKey, visual])
 
   /** Preserves the destination of an ambiguous write until explicitly abandoning the association. */
   function createFrame(draft: VisualDraft) {
     if (!destination) return
-    try { sessionStorage.setItem(recoveryKey, JSON.stringify({ visual: draft, url: destination, label: destinationLabel })) } catch { /* Optional browser storage. */ }
+    try { sessionStorage.setItem(recoveryKey, JSON.stringify({ visual: draft, url: destination, label: destinationLabel, direct })) } catch { /* Optional browser storage. */ }
     setDispatched(true)
     setLockedUrl(destination)
+    setLockedDirect(direct)
     setLockedLabel(destinationLabel)
-    createDesign.mutate({ draft, url: destination, label: destinationLabel })
+    createDesign.mutate({ draft, url: destination, label: destinationLabel, direct })
   }
 
   /** Holds the request ID stable on unchanged retry when a save response was lost. */
@@ -292,7 +299,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, penpotCanvasUrl, wiza
          </section> : null}
           <section className="panel" aria-labelledby="design-brief-heading" hidden={Boolean(wizard && designStep !== 0)}>
            <div className="panel-heading"><span className="icon-tile"><Icon name="file" /></span><div><h2 id="design-brief-heading">Feature brief</h2><p>Describe the problem, the desired behavior, and how to recognize success.</p></div>
-             {canGenerate ? <div className="wizard-inline-actions"><button type="button" className="button" disabled={busy || !idea.trim() || (mode === 'penpot-ai' && dispatched)}
+              {canGenerate ? <div className="wizard-inline-actions"><button type="button" className="button" aria-busy={generation.isPending && generation.variables && 'idea' in generation.variables} disabled={busy || !idea.trim() || (mode === 'penpot-ai' && dispatched)}
                aria-describedby="design-idea-sharing" onClick={() => generation.mutate({ idea: idea.trim() })}>
                 {generation.isPending && generation.variables && 'idea' in generation.variables ? <><Spinner small /> Reviewing project and drafting…</> : 'Generate specification with AI'}</button></div> : null}
            </div>
@@ -348,11 +355,11 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, penpotCanvasUrl, wiza
           <div className="panel-heading"><span className="icon-tile"><Icon name="layers" /></span><div>
             {wizard ? <h3 id="design-provider-heading">{mode === 'penpot-ai' ? 'Penpot preview' : 'Design reference'}</h3>
               : <><h2 id="design-attachment-heading">Design</h2><p>Create a frame in Penpot or attach an existing design.</p></>}
-              {mode === 'penpot-ai' ? <p>IBM uses the reviewed specification and a sample of this project’s existing work and code.{destination && !dispatched
+              {mode === 'penpot-ai' ? <p>IBM uses the reviewed specification and a sample of this project’s existing work and code.{destination && !direct && !dispatched
                 ? ' It also receives available color tokens and references to components and images from the checked Penpot page.' : ''}</p> : null}
           </div>
-            {mode === 'penpot-ai' && !dispatched ? <div className="wizard-inline-actions"><button type="button" className="button" disabled={!readyBrief || busy}
-               onClick={() => generation.mutate({ brief, penpotUrl: destination })}>{generation.isPending && generation.variables && 'brief' in generation.variables
+             {mode === 'penpot-ai' && !dispatched ? <div className="wizard-inline-actions"><button type="button" className="button" aria-busy={generation.isPending && generation.variables && 'brief' in generation.variables} disabled={!readyBrief || busy}
+                onClick={() => generation.mutate({ brief, penpotUrl: direct ? undefined : destination })}>{generation.isPending && generation.variables && 'brief' in generation.variables
                 ? <><Spinner small /> Generating visual draft…</> : visual ? 'Regenerate preview with IBM' : 'Generate visual draft with IBM'}</button></div> : null}
           </div>
           <fieldset className="feature-design-fields" disabled={busy}>
@@ -376,40 +383,30 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, penpotCanvasUrl, wiza
                     : links.length === 0 ? <small>No design links saved for this project.</small> : null}
             </div> : null}
             {mode === 'penpot-ai' ? <>
-              <div className="form-field"><strong>Penpot MCP destination</strong>
+               <div className="form-field"><strong>Penpot destination</strong>
+                 {penpotCanvasUrl && !dispatched ? <label className="secondary"><input type="checkbox" checked={usePenpotLibrary}
+                   onChange={event => { setManualCheck(false); setUsePenpotLibrary(event.target.checked) }} /> Use the connected editor and its Penpot library</label> : null}
                 {destination ? <div>
                   <p><a href={destination} target="_blank" rel="noreferrer">{destinationLabel ?? 'Open the reviewed Penpot page'}</a></p>
                   <details><summary>Exact destination link</summary><p className="record-text"><code>{destination}</code></p></details>
                </div>
-                   : <div>{target.isFetching ? <BusyStatus>Checking the MCP editor connection…</BusyStatus>
+                    : <div>{target.isFetching ? <BusyStatus>Checking the Penpot destination…</BusyStatus>
                      : <p role="status">{target.error?.message ?? penpotInstructions[target.data?.status ?? ''] ?? 'Prism could not verify the Penpot destination.'}</p>}
                      {!dispatched && !revision ? <small>You can still save the preview and specification in Prism without Penpot.</small> : null}</div>}
                  <div className="button-row">
                    <a className="button button-secondary" href={created?.url ?? penpotEntry} target="_blank" rel="noreferrer">
                       {created ? 'Open frame in Penpot' : destination ? 'Open destination in Penpot' : penpotCanvasUrl ? 'Open design file in Penpot' : penpotSpaceUrl ? 'Open Penpot project' : 'Open Penpot'}
                    </a>
-                   {!dispatched ? <button type="button" className="button button-secondary" disabled={busy || target.isFetching} onClick={() => {
+                    {!dispatched ? <button type="button" className="button button-secondary" aria-busy={target.isFetching} disabled={busy || target.isFetching} onClick={() => {
                      setManualCheck(false)
                      void target.refetch().then(() => setManualCheck(true))
                    }}>{target.isFetching ? 'Checking Penpot…' : 'Check Penpot destination'}</button> : null}
                  </div>
                  {manualCheck && !target.isFetching && !dispatched ? <small role="status">{destination ? 'Penpot page verified. Use Open destination in Penpot to open it.' : 'Check finished. Open Penpot and connect the plugin in the page where you want the frame.'}</small> : null}
-                {!dispatched && !destination ? <details open={target.data?.status === 'PluginNotConnected' || undefined}>
-                  <summary>How to connect the Penpot MCP plugin</summary>
-                  <ol className="compact-list">
-                    <li>Open the file and page where you want the design. If the project is empty, click <strong>New file</strong> in Penpot.</li>
-                    <li>In the editor, open <strong>Plugins (Ctrl+Alt+P)</strong>. If the plugin is not installed, paste <code>{manifestUrl}</code> into <strong>Write a plugin URL</strong>, then choose <strong>Install → Allow</strong>.</li>
-                    <li>On <strong>Penpot MCP Plugin</strong>, choose <strong>Open → Connect MCP Server</strong>. Leave only that tab connected, then return to Prism.</li>
-                  </ol>
-                  <button type="button" className="button button-secondary" onClick={() => {
-                    void navigator.clipboard.writeText(manifestUrl).then(() => setManifestCopy('Plugin URL copied.'), () => setManifestCopy('Could not copy. Select the URL above.'))
-                  }}>Copy plugin URL</button>
-                  {manifestCopy ? <small role="status">{manifestCopy}</small> : null}
-                  <p>The saved Penpot token verifies your API account. The MCP canvas connection is authorized in the editor.</p>
-                </details> : null}
+                 {!dispatched && !destination && !direct ? <PenpotEditorHelp url={penpotEntry} open={target.data?.status === 'PluginNotConnected'} retry="Check Penpot destination" /> : null}
                 {!dispatched && (target.data?.status === 'ConnectPenpotAccount' || target.data?.status === 'TeamUnverified')
                   ? <Link to={`${base}/connections?provider=penpot&settings=1`}>Open Penpot settings</Link> : null}
-                {!dispatched && destination ? <small>Prism uses this connected tab to create the frame. Keep it open on this page and make sure your Penpot account can edit the file.</small> : null}
+                 {!dispatched && destination ? <small>{direct ? 'Prism saves directly to this file using the saved Penpot account. The editor can stay closed.' : 'Prism uses this connected tab to create the frame. Keep it open and make sure your account can edit the file.'}</small> : null}
               </div>
                {generation.error && generation.variables && 'brief' in generation.variables ? <p className="notice error" role="alert">{generation.error.message}</p> : null}
               {!dispatched && !readyBrief ? <small>Generate a specification or fill in the feature name and specification above first.</small> : null}
@@ -420,9 +417,9 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, penpotCanvasUrl, wiza
                      : 'Opening the Penpot project won’t copy this preview. Open or create a file there, connect the plugin, then use Check Penpot destination to enable saving.'}</p> : null}
                    <PenpotLayoutPreview layout={currentVisual.layout} label="Proposed Penpot frame" />
                    {generation.variables && 'brief' in generation.variables && generation.variables.penpotUrl ? <p>Generated using the checked Penpot page and its libraries.</p>
-                     : destination && !created && !dispatched ? <p>Regenerate now to include the checked Penpot page’s tokens and assets.</p> : null}
+                      : destination && !direct && !created && !dispatched ? <p>Regenerate now to include the checked Penpot page’s tokens and assets.</p> : null}
                    <div className="button-row">
-                     {!created && (destination || dispatched) ? <button type="button" className="button button-primary" disabled={busy || target.isFetching}
+                      {!created && (destination || dispatched) ? <button type="button" className="button button-primary" aria-busy={createDesign.isPending} disabled={busy || target.isFetching}
                        onClick={() => createFrame(currentVisual)}>{createDesign.isPending ? <><Spinner small /> Creating Penpot frame…</>
                         : dispatched ? 'Retry / check Penpot frame' : wizard ? 'Save this preview in Penpot' : 'Create in Penpot and save feature'}</button> : null}
                      <PenpotPreviewControls layout={currentVisual.layout} title="Penpot design preview" url={created?.url} />
@@ -464,7 +461,7 @@ function DesignForm({ projectId, revision, penpotSpaceUrl, penpotCanvasUrl, wiza
               if (dispatched && !window.confirm('Continue without this design? Any frame already created will stay in Penpot.')) return
               wizard.onSkip()
             }}>Skip design</button> : null}
-              {showSave || !visualStep ? <button type="submit" className="button button-primary" disabled={busy || Boolean(wizard && !readyBrief)}>
+               {showSave || !visualStep ? <button type="submit" className="button button-primary" aria-busy={save.isPending} disabled={busy || Boolean(wizard && !readyBrief)}>
                {save.isPending ? <><Spinner small /> Saving…</> : <><Icon name={wizard ? 'arrow' : 'check'} /> {visualStep ? saveLabel : 'Next'}</>}</button> : null}
          </div>
       </form>

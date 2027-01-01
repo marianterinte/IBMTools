@@ -116,7 +116,7 @@ export function FeatureCodeReview({ title, description, tested, branch, checksPa
         <p className="delivery-action-note">{action?.note ?? 'Compare the patch with the approved acceptance criteria.'}</p>
         <div className="wizard-bar-actions">
           <button type="button" className="button button-secondary" disabled={pending} onClick={onDismiss}>{action ? 'Back to delivery' : 'Close review'}</button>
-          {action ? <button type="submit" className="button button-primary" disabled={pending || action.disabled}>
+          {action ? <button type="submit" className="button button-primary" aria-busy={pending} disabled={pending || action.disabled}>
             {pending ? <><Spinner small /> {action.pendingLabel}</> : <>{action.label} <Icon name="arrow" /></>}
           </button> : null}
         </div>

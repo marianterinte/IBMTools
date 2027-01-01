@@ -39,7 +39,7 @@ export function TeamActivity({ projectId, canManage }: { projectId: string; canM
       <label>Period <select value={days} onChange={event => setDays(Number(event.target.value))}>{[7, 30, 90].map(value => <option key={value} value={value}>{value} days</option>)}</select></label>
       {canManage ? <label>Scope <select value={portfolio ? 'portfolio' : 'project'} onChange={event => { setPortfolio(event.target.value === 'portfolio'); setProject(''); setMember('') }}>
         <option value="project">This project</option><option value="portfolio">Managed projects</option></select></label> : null}
-      <button className="button button-secondary" type="button" onClick={() => void result.refetch()} disabled={result.isFetching}>Refresh report</button>
+      <button className="button button-secondary" type="button" onClick={() => void result.refetch()} aria-busy={result.isFetching} disabled={result.isFetching}>Refresh report</button>
     </div>
     {portfolio ? <label>Project <select value={project} onChange={event => { setProject(event.target.value); setMember(''); setKind('') }}><option value="">All managed projects</option>
       {query.data?.projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label> : null}
@@ -97,14 +97,14 @@ function ActivitySettings({ projectId }: { projectId: string }) {
     {settings.isError ? <p role="alert">{settings.error.message}</p> : !settings.data ? <p role="status">Loading settings…</p> : <>
       <form onSubmit={event => submit(event)} key={settings.data.version}>
         <label>Allowed PR target branch <input name="branch" maxLength={150} defaultValue={settings.data.branch} placeholder="Any branch when empty" /></label>{' '}
-        <button className="button button-secondary" disabled={save.isPending}>Save branch</button>
+        <button className="button button-secondary" aria-busy={save.isPending && save.variables?.path === 'target-branch'} disabled={save.isPending}>Save branch</button>
       </form>
       <p>Confirm each member's GitHub login to attribute recorded pull requests. An empty login removes the association.</p>
       {members.data?.map(member => {
         const login = settings.data?.identities.find(item => item.userId === member.id)?.login
         return <form key={`${member.id}:${login ?? ''}`} onSubmit={event => submit(event, member.id)}>
           <label>{member.name} · GitHub login <input name="login" maxLength={39} defaultValue={login} /></label>{' '}
-          <button className="button button-secondary" disabled={save.isPending}>Save identity</button>
+          <button className="button button-secondary" aria-busy={save.isPending && save.variables?.path === `github-identity/${member.id}`} disabled={save.isPending}>Save identity</button>
         </form>
       })}
     </>}

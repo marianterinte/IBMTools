@@ -47,7 +47,7 @@ export function FeatureCollaboration({ projectId, featureId }: { projectId: stri
       {comments.data?.truncated ? <p className="notice">Showing the latest 50 comments.</p> : null}
       <form className="form-divider" onSubmit={post}>
         <div className="form-field"><label htmlFor="feature-comment">Comment</label><textarea id="feature-comment" required maxLength={2000} rows={3} value={text} onChange={event => setText(event.target.value)} /></div>
-        <button className="button button-primary" type="submit" disabled={add.isPending || !text.trim()}>{add.isPending ? 'Posting…' : 'Post comment'}</button>
+        <button className="button button-primary" type="submit" aria-busy={add.isPending} disabled={add.isPending || !text.trim()}>{add.isPending ? 'Posting…' : 'Post comment'}</button>
         {add.error ? <p role="alert">{add.error.message}</p> : null}
       </form>
     </section>
@@ -65,7 +65,7 @@ function RatingRuleCheck({ path }: { path: string }) {
   const verdict = review.data ?? result?.review
   return <section className="panel" aria-labelledby="rating-check-title">
     <div className="panel-heading"><span className="icon-tile"><Icon name="book" /></span><div><h2 id="rating-check-title">Business rule check</h2><p>Demo coverage: half-star ratings only. No AI call.</p></div></div>
-    <div className="button-row">{(['requirement', 'repository'] as const).map(source => <button key={source} type="button" className="button button-secondary" disabled={pending}
+    <div className="button-row">{(['requirement', 'repository'] as const).map(source => <button key={source} type="button" className="button button-secondary" aria-busy={check.isPending && check.variables === source} disabled={pending}
       onClick={() => { review.reset(); check.mutate(source) }}>{source === 'requirement' ? 'Check local requirement' : 'Check GitHub main'}</button>)}</div>
     {check.isPending ? <p role="status">Checking sources…</p> : null}
     {check.error ? <p role="alert">{check.error.message}</p> : null}
@@ -76,7 +76,7 @@ function RatingRuleCheck({ path }: { path: string }) {
       {result.compared ? <><p><strong>{result.compared.url ? <a href={result.compared.url} target="_blank" rel="noreferrer">{result.compared.source}</a> : result.compared.source}</strong> · <code>{result.compared.revision}</code></p>
         <p className="record-text">{result.compared.text}</p></> : null}
       {verdict ? <p role="status"><strong>{verdict.confirmed ? 'Confirmed conflict' : 'Dismissed'}</strong> by {verdict.reviewer} · <time dateTime={verdict.reviewedAt}>{new Date(verdict.reviewedAt).toLocaleString()}</time></p> : null}
-      {result.fingerprint && check.variables && !verdict ? <div className="button-row">{[true, false].map(confirmed => <button key={String(confirmed)} type="button" className="button button-secondary" disabled={pending}
+      {result.fingerprint && check.variables && !verdict ? <div className="button-row">{[true, false].map(confirmed => <button key={String(confirmed)} type="button" className="button button-secondary" aria-busy={review.isPending && review.variables?.confirmed === confirmed} disabled={pending}
         onClick={() => result.fingerprint && check.variables && review.mutate({ source: check.variables, fingerprint: result.fingerprint, confirmed })}>{confirmed ? 'Confirm conflict' : 'Dismiss candidate'}</button>)}</div> : null}
       {review.error ? <p role="alert">{review.error.message}</p> : null}
     </div> : null}

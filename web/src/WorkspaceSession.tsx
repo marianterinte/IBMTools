@@ -93,12 +93,12 @@ export function WorkspaceSession({ children, availability }: { children: ReactNo
   return <main className="workspace-main sign-in-shell"><section className="panel sign-in-panel" aria-labelledby="sign-in-title">
     <div className="panel-heading"><span className="icon-tile"><Icon name="prism" /></span><div><h1 id="sign-in-title">Sign in to Prism</h1><p>Use your provisioned workspace account.</p></div></div>
     {session.isPending ? <p role="status">Checking session…</p> : session.isError ? <>
-      <p role="alert">{session.error.message}</p><button className="button button-secondary" onClick={() => void session.refetch()}>Retry</button>
+      <p role="alert">{session.error.message}</p><button className="button button-secondary" aria-busy={session.isFetching} disabled={session.isFetching} onClick={() => void session.refetch()}>Retry</button>
     </> : <form className="field-grid" onSubmit={submit}>
       <div className="form-field"><label htmlFor="workspace-email">Email</label><input id="workspace-email" name="email" type="email" autoComplete="username" maxLength={254} required /></div>
       <div className="form-field"><label htmlFor="workspace-password">Password</label><input id="workspace-password" name="password" type="password" autoComplete="current-password" maxLength={256} required /></div>
       {loginError ? <p className="notice error" role="alert">{loginError}</p> : null}
-      <button className="button button-primary" type="submit" disabled={login.isPending}>{login.isPending ? 'Signing in…' : 'Sign in'}</button>
+      <button className="button button-primary" type="submit" aria-busy={login.isPending} disabled={login.isPending}>{login.isPending ? 'Signing in…' : 'Sign in'}</button>
     </form>}
   </section></main>
 }
@@ -125,7 +125,7 @@ function WorkspaceContinuity({ issue, children }: { issue?: { message: string; r
     {children}
     {issue ? <dialog className="panel workspace-interruption" ref={dialog} aria-label="Workspace temporarily unavailable" onCancel={event => event.preventDefault()}>
       <p role="status">{issue.message} Your place is kept. Check again to continue working.</p>
-      <button className="button button-secondary" type="button" disabled={issue.checking} onClick={issue.retry}>{issue.checking ? 'Checking…' : 'Check again'}</button>
+      <button className="button button-secondary" type="button" aria-busy={issue.checking} disabled={issue.checking} onClick={issue.retry}>{issue.checking ? 'Checking…' : 'Check again'}</button>
     </dialog> : null}
   </>
 }

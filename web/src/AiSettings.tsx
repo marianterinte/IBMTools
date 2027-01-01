@@ -196,9 +196,9 @@ function ProfilePanel({ profile }: { profile: Profile }) {
           : 'The selected model ID is saved locally. Live model testing is unavailable for this profile.'}</small>
       </div>
       <div className="form-actions ai-actions">
-        <button type="submit" className="button button-primary" disabled={busy}>{pending ? 'Updating…' : 'Save profile'}</button>
+        <button type="submit" className="button button-primary" aria-busy={pending} disabled={busy}>{pending ? 'Updating…' : 'Save profile'}</button>
         <button type="button" className="button button-secondary" disabled={busy || (!profile.keyStored && !profile.unreadable)} onClick={() => void change('DELETE')}>Remove local key</button>
-        <button type="button" className="button button-secondary" disabled={busy || !openCode || profile.testStatus !== 'Ready'} aria-describedby={`${id}-test`}
+        <button type="button" className="button button-secondary" aria-busy={testing} disabled={busy || !openCode || profile.testStatus !== 'Ready'} aria-describedby={`${id}-test`}
           onClick={() => void test()}>{testing ? 'Testing…' : 'Test model'}</button>
       </div>
     </form> : <p className="notice">Editing requires Windows current-user storage.</p>}

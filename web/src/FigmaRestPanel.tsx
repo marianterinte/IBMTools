@@ -152,7 +152,7 @@ function FigmaRestRead({ projectId, selectionId, configured, hasNode, tokenReaso
         <button className="button button-secondary" type="button" aria-expanded={expanded} aria-controls={detailsId}
           onClick={() => setExpanded(!expanded)}>Details</button>
         <button className="icon-button" type="button" title="Verify again" aria-label="Verify Figma frame again" onClick={refresh}><Icon name="refresh" /></button>
-      </> : hasNode ? configured ? <button className="button button-secondary" type="button" disabled={read.isPending} onClick={refresh}>
+      </> : hasNode ? configured ? <button className="button button-secondary" type="button" aria-busy={read.isPending} disabled={read.isPending} onClick={refresh}>
         {read.isPending ? 'Connecting…' : 'Connect'}
       </button> : <FigmaConnectBlocked reason={tokenReason} /> : <span className="secondary">Frame link needed</span>}
     </div>

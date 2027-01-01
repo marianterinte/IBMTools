@@ -391,13 +391,13 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
                 {reviewStep && !briefId && !reviewing ? <button className="button button-secondary" type="button" disabled={pending}
                   onClick={() => { backToDescription(); setFields(current => ({ ...current, stage: 'design' })) }}><Icon name="back" /> Back</button> : null}
                  {reviewing ? <button className="button button-secondary" type="button" disabled={pending} onClick={backToDescription}><Icon name="back" /> {briefId ? 'Back to brief' : 'Back to request'}</button> : null}
-                {reviewStep && !briefId ? <button className={`button ${reviewing || enabled ? 'button-secondary' : 'button-primary'}`} type="button" disabled={pending}
-                  onClick={() => design ? persistDesign(false) : setLocal(true)}>{saveDesign.isPending ? 'Saving…' : 'Save feature'}</button> : null}
-                {reviewStep && design && enabled && !briefId ? <button className="button button-primary" type="button" disabled={pending}
-                  onClick={() => persistDesign(true)}>Save and prepare implementation <Icon name="arrow" /></button> : null}
-               {reviewStep && !design && canManage && (enabled || reviewing) ? <button className="button button-primary" type="submit" aria-describedby={`${id}-sharing`} disabled={!canSubmit}>
+                  {reviewStep && !briefId ? <button className={`button ${reviewing || enabled ? 'button-secondary' : 'button-primary'}`} type="button" aria-busy={saveDesign.isPending && saveDesign.variables?.implement === false} disabled={pending}
+                   onClick={() => design ? persistDesign(false) : setLocal(true)}>{saveDesign.isPending && saveDesign.variables?.implement === false ? 'Saving…' : 'Save feature'}</button> : null}
+                 {reviewStep && design && enabled && !briefId ? <button className="button button-primary" type="button" aria-busy={saveDesign.isPending && saveDesign.variables?.implement === true} disabled={pending}
+                   onClick={() => persistDesign(true)}>{saveDesign.isPending && saveDesign.variables?.implement === true ? 'Saving…' : <>Save and prepare implementation <Icon name="arrow" /></>}</button> : null}
+                {reviewStep && !design && canManage && (enabled || reviewing) ? <button className="button button-primary" type="submit" aria-describedby={`${id}-sharing`} aria-busy={reviewing ? execute.isPending : draft.isPending} disabled={!canSubmit}>
                  {reviewing ? execute.isPending ? 'Submitting…' : 'Start implementation' : draft.isPending ? 'Preparing plan…' : 'Review plan'}
-                {pending ? <Spinner small /> : <Icon name={reviewing ? 'play' : 'arrow'} />}
+                 {(reviewing ? execute.isPending : draft.isPending) ? <Spinner small /> : <Icon name={reviewing ? 'play' : 'arrow'} />}
                </button> : null}
             </div>
           </div>

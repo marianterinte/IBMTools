@@ -125,7 +125,7 @@ export function DecisionMemory({ projectId, featureId, canManage }: {
               <h3 id="decision-review-title">Approve {review.draft.key} v{review.draft.revision} locally</h3>
               <p className="record-text">{review.draft.statement}</p><p className="record-text secondary">{review.draft.rationale}</p>
               {review.baseline ? <p>Replaces v{review.baseline.revision}: {review.baseline.statement}</p> : <p>No previous approved version in the versions shown.</p>}
-              <div className="button-row"><button className="button button-primary" type="button" disabled={approve.isPending} onClick={() => approve.mutate(review)}>Confirm local approval</button>
+              <div className="button-row"><button className="button button-primary" type="button" aria-busy={approve.isPending} disabled={approve.isPending} onClick={() => approve.mutate(review)}>Confirm local approval</button>
                 <button className="button button-secondary" type="button" disabled={approve.isPending} onClick={() => setReview(null)}>Cancel</button></div>
             </section>
           ) : null}
@@ -135,7 +135,7 @@ export function DecisionMemory({ projectId, featureId, canManage }: {
             <div className="form-field"><label htmlFor="decision-key">Decision key</label><input id="decision-key" required maxLength={80} placeholder="e.g. BR-006" value={draftKey} onChange={(e) => setDraftKey(e.target.value)} /></div>
             <div className="form-field"><label htmlFor="decision-statement">Statement</label><textarea id="decision-statement" rows={3} required maxLength={2000} value={statement} onChange={(e) => setStatement(e.target.value)} /></div>
             <div className="form-field"><label htmlFor="decision-rationale">Rationale</label><textarea id="decision-rationale" rows={3} required maxLength={2000} value={rationale} onChange={(e) => setRationale(e.target.value)} /></div>
-            <button className="button button-primary" type="submit" disabled={draft.isPending}><Icon name="plus" />{draft.isPending ? 'Saving draft…' : 'Save draft'}</button>
+            <button className="button button-primary" type="submit" aria-busy={draft.isPending} disabled={draft.isPending}><Icon name="plus" />{draft.isPending ? 'Saving draft…' : 'Save draft'}</button>
             {draft.isError ? <p className="notice error" role="alert">{draft.error.message}</p> : null}
            </form>
         </>

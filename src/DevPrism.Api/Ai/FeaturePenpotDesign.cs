@@ -13,9 +13,15 @@ using static OpenCodeModelProbe;
 internal static partial class ProjectChatEndpoints
 {
     /// <summary>Shows the destination for review without editing Penpot or calling IBM.</summary>
-    private static Task<IResult> DiscoverPenpotDestination(Guid projectId, string? fileUrl, DevPrismDbContext db, IConfiguration configuration,
+    private static Task<IResult> DiscoverPenpotDestination(Guid projectId, string? fileUrl, bool? direct, DevPrismDbContext db, IConfiguration configuration,
         PenpotLocalSession penpot, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
         {
+            if (direct == true)
+            {
+                var saved = await ProjectEndpoints.DirectPenpotTarget(projectId, fileUrl, db, penpot.Token, ct);
+                if (saved.Status != "NoPenpotDesignFile") return Results.Ok(new PenpotCanvas.Destination(saved.Status,
+                    saved.Target?.Url, saved.FileName, saved.PageName, Direct: true));
+            }
             var found = await DiscoverProjectPenpot(projectId, db, penpot, ct);
             if (fileUrl is not null && found.Status == "Ready" &&
                 (!SourceSelection.TryPenpotLink(fileUrl, out var expected, out _, out _)
@@ -47,6 +53,7 @@ internal static partial class ProjectChatEndpoints
         var proposal = ApprovedDesignBrief(input.Brief?.Title, input.Brief?.Description, input.Brief?.Criteria);
         if (!input.Approved || input.RequestId == Guid.Empty || proposal is null || !ValidCanvas(input.Layout))
             return Invalid("design", "Approve the complete specification and a valid visual draft before writing to Penpot.");
+        if (input.Direct && !PenpotLocal.SupportsDirectCanvas(input.Layout!)) return PenpotDesignProblem("PenpotLibraryRequiresEditor");
         if (!PenpotCanvas.TryTarget(input.TargetUrl, out var target) || target is null)
             return Invalid("destination", "Detect and review the connected Penpot destination first.");
         // Share the delivery gate so demo reset cannot remove an operation while Penpot is saving it.
@@ -56,33 +63,43 @@ internal static partial class ProjectChatEndpoints
             var actor = db.WorkspaceUserId;
             if (actor is null) return Results.Unauthorized();
             var layout = input.Layout!;
+            var pat = penpot.Token;
+            PenpotLocal.DirectCanvas? directTarget = null;
             var approved = JsonSerializer.Serialize(proposal);
             var row = await db.FeatureDeliveryPlans.SingleOrDefaultAsync(row => row.ProjectId == projectId && row.Id == input.RequestId, ct);
             var existing = row is not null;
             if (row is not null)
             {
                 if (row.State is not ("DesignWriteStarted" or "DesignConfirmed") || ReadWizardSnapshot(row).PenpotAttempt is not { } previous
-                    || previous.Actor != actor || previous.TargetUrl != target.Url || previous.RevisionFeatureId != input.FeatureId
+                    || previous.Actor != actor || previous.TargetUrl != target.Url || previous.Direct != input.Direct || previous.RevisionFeatureId != input.FeatureId
                     || previous.RevisionAt != input.ExpectedRevision || !SameApproval(row.ApprovedPlan, approved)
                     || JsonSerializer.Serialize(previous.Layout) != JsonSerializer.Serialize(layout))
                     return Conflict("This operation ID belongs to a different review.");
                 if (previous.FrameId is Guid frame) return Results.Ok(new PenpotCreated(row.Id, target.FrameUrl(frame), frame));
-                if (previous.Direct) return Conflict("This earlier API write could not be confirmed. Check the page in Penpot before starting a new MCP review.");
             }
-            else
+            if (input.Direct)
+            {
+                directTarget = await ProjectEndpoints.DirectPenpotTarget(projectId, target.Url, db, pat, ct);
+                if (directTarget is not { Status: "Ready", Target: { } actual }) return PenpotDesignProblem(directTarget.Status);
+                if (actual != target || pat != penpot.Token) return PenpotDesignProblem("DifferentTarget");
+            }
+            if (!existing)
             {
                 // Recheck the displayed destination before recording a write attempt.
                 if (input.SelectionId is not null) return Conflict("Choose the destination through the Penpot MCP plugin, then start a new review.");
                 if (input.FeatureId is Guid featureId && await EditableDesignBrief(projectId, featureId, input.ExpectedRevision, db, ct) is null)
                     return Conflict("The brief changed or delivery has begun. Open the current feature before creating another frame.");
-                var destination = await DiscoverProjectPenpot(projectId, db, penpot, ct);
-                if (destination.Status != "Ready") return PenpotDesignProblem(destination.Status);
-                if (!string.Equals(destination.Url, target.Url, StringComparison.Ordinal)) return PenpotDesignProblem("DifferentTarget");
-                var checkedTarget = await PenpotCanvas.Observe(target, input.RequestId, null, null, ct);
-                if (checkedTarget.Status != "FrameMissing") return PenpotDesignProblem(checkedTarget.Status);
+                if (!input.Direct)
+                {
+                    var destination = await DiscoverProjectPenpot(projectId, db, penpot, ct);
+                    if (destination.Status != "Ready") return PenpotDesignProblem(destination.Status);
+                    if (destination.Url != target.Url) return PenpotDesignProblem("DifferentTarget");
+                    var checkedTarget = await PenpotCanvas.Observe(target, input.RequestId, null, null, ct);
+                    if (checkedTarget.Status != "FrameMissing") return PenpotDesignProblem(checkedTarget.Status);
+                }
                 var version = await db.Projects.Where(item => item.Id == projectId).Select(item => item.Version).SingleAsync(ct);
                 var snapshot = new WizardSnapshot(proposal.Description, "", "", Guid.Empty, "", version, "", [], false, proposal,
-                    PenpotAttempt: new(actor.Value, target.Url, layout, RevisionFeatureId: input.FeatureId, RevisionAt: input.ExpectedRevision));
+                    PenpotAttempt: new(actor.Value, target.Url, layout, Direct: input.Direct, RevisionFeatureId: input.FeatureId, RevisionAt: input.ExpectedRevision));
                 row = new FeatureDeliveryPlanRecord { ProjectId = projectId, Id = input.RequestId, State = "DesignWriteStarted",
                     Snapshot = JsonSerializer.Serialize(snapshot), ApprovedPlan = approved, UpdatedAt = DatabaseTime(clock) };
                 db.FeatureDeliveryPlans.Add(row);
@@ -90,13 +107,16 @@ internal static partial class ProjectChatEndpoints
             }
 
             // Once admitted, finish readback even if the browser navigates away. A replay only reads the existing marker.
-            var result = await PenpotCanvas.Observe(target, row.Id, null, existing ? null : layout, CancellationToken.None, proposal.Title);
-            if (result is { Status: "Confirmed", FrameId: { } created } && !existing)
-                result = await PenpotCanvas.Observe(target, row.Id, created, null, CancellationToken.None);
+            var result = directTarget is null
+                ? await PenpotCanvas.Observe(target, row!.Id, null, existing ? null : layout, CancellationToken.None, proposal.Title)
+                : await PenpotLocal.SaveDirectFrame(directTarget, row!.Id, layout, proposal.Title, pat!, existing, CancellationToken.None);
+            if (directTarget is null && result is { Status: "Confirmed", FrameId: { } created } && !existing)
+                result = await PenpotCanvas.Observe(target, row!.Id, created, null, CancellationToken.None);
             if (result.Status == "LibraryChanged") return PenpotDesignProblem(result.Status);
+            if (result.Status is "SignInRequired" or "NotAccessible") return PenpotDesignProblem(result.Status);
             if (result is not { Status: "Confirmed", FrameId: { } confirmed })
                 return Conflict($"Penpot creation was not confirmed ({result.Status}). Keep the same destination and retry to check for the existing frame. Prism will not create a second frame for this operation.");
-            var saved = ReadWizardSnapshot(row);
+            var saved = ReadWizardSnapshot(row!);
             row.Snapshot = JsonSerializer.Serialize(saved with { PenpotAttempt = saved.PenpotAttempt! with { FrameId = confirmed, ConfirmedLayout = result.Layout } });
             using var saveDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             await SaveWizardStage(db, row, "DesignConfirmed", clock, saveDeadline.Token);
@@ -113,6 +133,10 @@ internal static partial class ProjectChatEndpoints
         "PluginNotConnected" or "EditorRequired" => Conflict("Open the target page in Penpot and connect the Penpot MCP plugin there."),
         "MultipleSessions" => Conflict("More than one Penpot MCP session is connected. Leave only the target tab connected and retry."),
         "ConnectPenpotAccount" => Conflict("Connect the local Penpot account in Connectivity to resolve the editor link."),
+        "SignInRequired" => Conflict("Penpot no longer accepts the saved token. Check the Penpot account in Connectivity."),
+        "NotAccessible" or "PenpotEditRequired" => Conflict("The saved Penpot account cannot edit the design file. Check its permissions in Penpot."),
+        "NoPenpotDesignFile" => Conflict("Choose or prepare the project's design file in Connectivity → Penpot."),
+        "PenpotLibraryRequiresEditor" => Conflict("This preview uses linked Penpot components, images or tokens. Connect the editor to preserve them, or regenerate for direct saving."),
         "TeamUnverified" => Conflict("Prism could not verify the Penpot team for the connected file. Check the account's access in Connectivity."),
         "FrameMissing" => Conflict("The linked Penpot frame was not found on this page. Check its link or implement from the specification alone."),
         "UnsupportedLayout" or "UnverifiedResponse" => Conflict("Prism could not verify the frame data through Penpot MCP. Check the editor or choose the specification alone."),
@@ -123,7 +147,7 @@ internal static partial class ProjectChatEndpoints
     };
 
     internal sealed record PenpotCreateInput(Guid RequestId, bool Approved, FeatureSpecification? Brief, CanvasLayout? Layout, string? TargetUrl,
-        Guid? SelectionId = null, Guid? FeatureId = null, DateTimeOffset? ExpectedRevision = null);
+        Guid? SelectionId = null, Guid? FeatureId = null, DateTimeOffset? ExpectedRevision = null, bool Direct = false);
     internal sealed record PenpotCreated(Guid DesignOperationId, string Url, Guid FrameId);
     internal sealed record PenpotAttempt(Guid Actor, string TargetUrl, CanvasLayout Layout, Guid? FrameId = null, Guid? SavedFeatureId = null,
         bool Direct = false, Guid? RevisionFeatureId = null, DateTimeOffset? RevisionAt = null, CanvasLayout? ConfirmedLayout = null);
@@ -135,7 +159,7 @@ internal static partial class ProjectChatEndpoints
     {
         var attempt = visual?.VisualAttempt;
         (string Url, Guid Frame, Guid? Marker)? iteration = attempt is { Provider: SourceSelection.Penpot, Result.Url: var url }
-            && SourceSelection.TryPenpotBoard(url, out var frame) ? (url, frame, attempt.CanvasOperation) : null;
+            && SourceSelection.TryPenpotBoard(url, out var frame) ? (url, frame, attempt.Direct ? null : attempt.CanvasOperation) : null;
         var reference = ReadLink(visual?.BriefDesign);
         // Saving a local preview does not change which confirmed link takes precedence.
         var linkOperation = visual?.VisualPreviewBaseOperation ?? operation;

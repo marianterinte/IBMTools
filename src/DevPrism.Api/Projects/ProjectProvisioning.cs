@@ -317,6 +317,22 @@ internal static partial class ProjectEndpoints
         return token is not null && journal.Approved.PenpotTeam == target.Team && saved.ResourceId is Guid penpotProject
             && await PenpotLocal.DesignProjectContainsFile(penpotProject, target.File, token, ct) && token == session.Token;
     }
+
+    /// <summary>Direct writes may only use the provisioned project's saved default file.</summary>
+    internal static async Task<PenpotLocal.DirectCanvas> DirectPenpotTarget(Guid projectId, string? url, DevPrismDbContext db, string? token, CancellationToken ct)
+    {
+        var row = await db.Projects.AsNoTracking().SingleAsync(item => item.Id == projectId, ct);
+        if (Journal(row) is not { Cleanup: null } journal || journal.Approved.PenpotTeam is not Guid team
+            || journal.Links.FirstOrDefault(link => link.Provider == "Penpot") is not { State: "Created", ResourceId: Guid space, CanvasUrl: { } canvas }
+            || !SourceSelection.TryPenpotLink(canvas, out var file, out var defaultPage, out _)) return new("NoPenpotDesignFile");
+        var page = defaultPage;
+        if (!string.IsNullOrWhiteSpace(url))
+        {
+            if (!SourceSelection.TryPenpotLink(url, out var selected, out var selectedPage, out _) || selected != file) return new("DifferentTarget");
+            page = selectedPage ?? defaultPage;
+        }
+        return token is null ? new("ConnectPenpotAccount") : await PenpotLocal.ReadDirectCanvas(space, team, file, page, token, ct);
+    }
     /// <summary>Keeps provisioned names within both providers' limits without splitting a surrogate pair.</summary>
     private static string ProvisionedTitle(string name, Guid id, int limit = 140)
     {

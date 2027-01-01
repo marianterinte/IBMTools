@@ -12,12 +12,13 @@ export function GrafanaLocalPanel({ status }: { status: ReturnType<typeof useGra
   const session = useWorkspaceSession()
   const cache = useQueryClient()
   const [editing, setEditing] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [pendingAction, setPendingAction] = useState<'credentials' | 'refresh' | 'disconnect'>()
+  const busy = pendingAction !== undefined
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>()
   const current = status.data
 
   async function run(action: 'credentials' | 'refresh' | 'disconnect', token?: string) {
-    setBusy(true)
+    setPendingAction(action)
     setNotice(undefined)
     try {
       const key = [...grafanaStatusKey, session?.account.id]
@@ -32,7 +33,7 @@ export function GrafanaLocalPanel({ status }: { status: ReturnType<typeof useGra
           error: next.state !== 'Connected' })
     } catch (error) {
       setNotice({ text: error instanceof Error ? error.message : 'The Grafana connection could not be updated.', error: true })
-    } finally { setBusy(false) }
+    } finally { setPendingAction(undefined) }
   }
 
   function saveToken(event: FormEvent<HTMLFormElement>) {
@@ -50,8 +51,8 @@ export function GrafanaLocalPanel({ status }: { status: ReturnType<typeof useGra
       <a className="button button-secondary" href="http://127.0.0.1:3000/" target="_blank" rel="noreferrer">Open local Grafana</a>
       {current?.canEdit ? <button type="button" className="button button-primary" aria-expanded={editing} aria-controls={id} disabled={busy}
         onClick={() => setEditing(!editing)}>{current.configured ? 'Replace token' : 'Set up Grafana token'}</button> : null}
-      {current?.configured ? <button type="button" className="button button-secondary" disabled={busy} onClick={() => void run('refresh')}>Check Grafana MCP</button> : null}
-      {current?.canEdit && (current.configured || current.state === 'StorageUnreadable') ? <button type="button" className="button button-secondary" disabled={busy}
+      {current?.configured ? <button type="button" className="button button-secondary" aria-busy={pendingAction === 'refresh'} disabled={busy} onClick={() => void run('refresh')}>Check Grafana MCP</button> : null}
+      {current?.canEdit && (current.configured || current.state === 'StorageUnreadable') ? <button type="button" className="button button-secondary" aria-busy={pendingAction === 'disconnect'} disabled={busy}
         onClick={() => { if (window.confirm('Remove the Grafana token from Prism on this workstation?')) void run('disconnect') }}>Disconnect</button> : null}
     </div>
     <div id={id} hidden={!editing}>
@@ -59,7 +60,7 @@ export function GrafanaLocalPanel({ status }: { status: ReturnType<typeof useGra
         <div className="form-field"><label htmlFor={`${id}-token`}>Grafana service account token</label>
           <input id={`${id}-token`} name="token" className="masked-credential" type={credentialInputType()} autoComplete="off"
             autoCapitalize="off" spellCheck={false} minLength={16} maxLength={512} required disabled={busy} /></div>
-        <button type="submit" className="button button-primary" disabled={busy}>{busy ? 'Verifying…' : 'Verify and save token'}</button>
+        <button type="submit" className="button button-primary" aria-busy={pendingAction === 'credentials'} disabled={busy}>{pendingAction === 'credentials' ? 'Verifying…' : 'Verify and save token'}</button>
       </form> : null}
     </div>
     {current?.checkedAt ? <p className="secondary">Last checked: {new Date(current.checkedAt).toLocaleString()}</p> : null}

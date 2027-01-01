@@ -61,7 +61,7 @@ export function DevelopmentCosts({ projectId, days: selectedDays, onDaysChange, 
         <label>Period{' '}<select value={days} onChange={event => onDaysChange(Number(event.target.value))}>
           {[7, 30, 90].map(value => <option key={value} value={value}>Last {value} days</option>)}
         </select></label>
-        <button type="button" className="button button-secondary" onClick={() => void query.refetch()} disabled={query.isFetching}>Refresh usage</button>
+        <button type="button" className="button button-secondary" onClick={() => void query.refetch()} aria-busy={query.isFetching} disabled={query.isFetching}>Refresh usage</button>
       </div>
       {query.isPending ? <p role="status">Loading usage…</p> : null}
       {query.error ? <p role="alert" className="notice error">{query.error.message}</p> : null}
@@ -96,7 +96,7 @@ export function DevelopmentCosts({ projectId, days: selectedDays, onDaysChange, 
           <label className="form-field">Input · USD / million tokens<input type="number" required name="input" min="0" max="100000" step="0.000001" defaultValue={rate?.inputUsdPerMillion ?? reference?.inputUsdPerMillion} /></label>
           <label className="form-field">Output · USD / million tokens<input type="number" required name="output" min="0" max="100000" step="0.000001" defaultValue={rate?.outputUsdPerMillion ?? reference?.outputUsdPerMillion} /></label>
         </div>
-        <button type="submit" className="button button-primary" disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save rates'}</button>
+        <button type="submit" className="button button-primary" aria-busy={save.isPending} disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save rates'}</button>
       </form>
       {save.isSuccess ? <p role="status">Model rates saved.</p> : null}
       {save.error ? <p role="alert" className="notice error">{save.error.message}</p> : null}

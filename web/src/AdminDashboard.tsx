@@ -98,7 +98,7 @@ function ProjectMembers({ project }: { project: { id: string; name: string } }) 
       <form className="field-grid" onSubmit={create}>
         <div className="form-field"><label htmlFor={`${id}-name`}>Display name</label><input id={`${id}-name`} name="name" maxLength={100} required disabled={pending || !!receipt} /></div>
         <div className="form-field"><label htmlFor={`${id}-email`}>Email</label><input id={`${id}-email`} name="email" type="email" maxLength={254} required disabled={pending || !!receipt} /></div>
-        <button className="button button-primary" type="submit" disabled={pending || !!receipt}>{pending ? 'Creating…' : 'Create developer'}</button>
+        <button className="button button-primary" type="submit" aria-busy={pending} disabled={pending || !!receipt}>{pending ? 'Creating…' : 'Create developer'}</button>
       </form>
       <details className="form-divider"><summary>Assign an existing developer</summary>
         <form className="button-row" onSubmit={assign}>
@@ -116,7 +116,7 @@ function ProjectMembers({ project }: { project: { id: string; name: string } }) 
       </section> : null}
     </section>
     <section className="panel" aria-label="Project members">
-      <div className="panel-heading"><h2>Project members</h2><button type="button" className="button button-secondary" disabled={members.isFetching} onClick={() => void members.refetch()}>Refresh members</button></div>
+      <div className="panel-heading"><h2>Project members</h2><button type="button" className="button button-secondary" aria-busy={members.isFetching} disabled={members.isFetching} onClick={() => void members.refetch()}>Refresh members</button></div>
       {members.isPending ? <p role="status">Loading members…</p> : null}
       {members.error ? <p className="notice error" role="alert">{members.error.message}</p> : null}
       {members.data?.items.length ? <ul className="decision-list">{members.data.items.map(member => <li className="decision-item" key={member.id}>

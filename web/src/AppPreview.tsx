@@ -75,17 +75,17 @@ export function AppPreview({ projectId, projectName, canManage }: { projectId: s
       <div className="button-row">
         {canManage && change.error instanceof FeatureRequestError && change.error.code === 'RepositoryAuthorization'
           ? <Link className="button button-secondary" to={`/projects/${projectId}/details`}>Open GitHub authorization</Link> : null}
-        {canManage && data?.canInitialize ? <button type="button" className="button button-primary" disabled={active}
+        {canManage && data?.canInitialize ? <button type="button" className="button button-primary" aria-busy={change.isPending && change.variables === 'initialize'} disabled={active}
           onClick={() => change.mutate('initialize')}>{change.isPending ? 'Initializing…' : 'Initialize starter app'}</button> : null}
         {canManage && (data?.state === 'PodmanStopped' || data?.state === 'StartingPodman') ? <button type="button" className="button button-primary"
-          disabled={active} onClick={() => change.mutate('podman/start')}>{active ? <><Spinner small /> Starting Podman…</> : <><Icon name="play" /> Start Podman</>}</button> : null}
-        {canManage && data?.canStart ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('start')}>
+           aria-busy={data.state === 'StartingPodman' || change.isPending && change.variables === 'podman/start'} disabled={active} onClick={() => change.mutate('podman/start')}>{active ? <><Spinner small /> Starting Podman…</> : <><Icon name="play" /> Start Podman</>}</button> : null}
+        {canManage && data?.canStart ? <button type="button" className="button button-secondary" aria-busy={data.state === 'Starting' || change.isPending && change.variables === 'start'} disabled={active} onClick={() => change.mutate('start')}>
           <Icon name="play" /> {starter ? 'Start preview' : 'Start from checkout'}</button> : null}
         {appUrl ? <a className="button button-primary" href={appUrl} target="_blank" rel="noopener noreferrer">{data?.refreshFailed ? 'View previous build' : 'View live'} <Icon name="arrow" /></a> : null}
-        {canManage && data?.canRestartFromMain ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('restart')}>Restart from main</button> : null}
-        {canManage && data?.canStop ? <button type="button" className="button button-secondary" disabled={active} onClick={() => change.mutate('stop')}>Stop preview</button> : null}
+        {canManage && data?.canRestartFromMain ? <button type="button" className="button button-secondary" aria-busy={data.state === 'Restarting' || change.isPending && change.variables === 'restart'} disabled={active} onClick={() => change.mutate('restart')}>Restart from main</button> : null}
+        {canManage && data?.canStop ? <button type="button" className="button button-secondary" aria-busy={data.state === 'Stopping' || change.isPending && change.variables === 'stop'} disabled={active} onClick={() => change.mutate('stop')}>Stop preview</button> : null}
         {starter ? <a className="button button-secondary" href={`/api/v1/projects/${projectId}/app-preview/starter.zip`}>Download starter code</a> : null}
-        {!active ? <button type="button" className="button button-secondary" disabled={status.isFetching || change.isPending}
+        {!active ? <button type="button" className="button button-secondary" aria-busy={status.isFetching} disabled={status.isFetching || change.isPending}
           onClick={() => { change.reset(); void status.refetch() }}>{status.isFetching ? <><Spinner small /> Checking status…</> : <><Icon name="refresh" /> Check status</>}</button> : null}
       </div>
     </section>

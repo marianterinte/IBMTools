@@ -76,7 +76,7 @@ export function FeatureBriefPublication({ projectId, featureId, delivery, openRe
         <p className="notice" role="status">{review.data.reason}</p>
         {callback && callback !== 'connected' ? <p role="status">GitHub authorization did not complete. You can try again here.</p> : null}
         <div className="button-row">{review.data.blocker === 'RepositoryAuthorization' || review.data.blocker === 'BoardAuthorization' ? <>
-          <button className="button button-primary" type="button" disabled={authorize.isPending} onClick={() => authorize.mutate(review.data.blocker)}>
+          <button className="button button-primary" type="button" aria-busy={authorize.isPending} disabled={authorize.isPending} onClick={() => authorize.mutate(review.data.blocker)}>
             {review.data.blocker === 'RepositoryAuthorization' ? 'Authorize GitHub repository access' : 'Authorize GitHub Projects writing'}</button>
           <Link to={`/projects/${projectId}/connections?provider=github&settings=1`}>GitHub connection</Link></>
           : review.data.blocker === 'RepositorySettings' ? <Link to={`/projects/${projectId}/delivery`}>Delivery settings</Link>

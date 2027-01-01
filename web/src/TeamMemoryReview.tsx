@@ -17,7 +17,7 @@ export function TeamMemoryReview({ projectId, featureId, version, relationships,
   return <section className="form-divider" aria-label="Project memory review">
     <h3>Project memory</h3>
     {memory.isPending ? <p role="status">Checking related features…</p> : memory.isError ? <p role="alert">Could not read project memory.{' '}
-      <button type="button" className="button button-secondary" onClick={() => void memory.refetch()}>Retry</button></p> : <>
+      <button type="button" className="button button-secondary" aria-busy={memory.isFetching} disabled={memory.isFetching} onClick={() => void memory.refetch()}>Retry</button></p> : <>
       {memory.data.coverage === 'Partial' ? <p>Only part of the project memory was checked.</p> : null}
       {!memory.data.matches.length ? <p>No candidates in the checked records.</p> : <ul className="compact-list">{memory.data.matches.map(match => {
         const verdict = relationships?.findLast(item => item.evidenceKey === match.evidenceKey)

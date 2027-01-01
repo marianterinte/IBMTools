@@ -50,7 +50,7 @@ export function ChatCodingPilot({ path, projectId, version, target, model, disab
   return <div className="form-divider">
     <h3>{target ? 'Repository coding run' : 'Coding pilot'}</h3>
     <p className="secondary">{target ? target.repository : 'Local rating demo'} · isolated checks. Base: <code>{(target?.commit ?? status.data?.baseCommit)?.slice(0, 12)}</code></p>
-    <button type="button" className="button button-secondary" disabled={disabled || !model || run.isPending} onClick={() => setConfirming(true)}>
+    <button type="button" className="button button-secondary" aria-busy={run.isPending} disabled={disabled || !model || run.isPending} onClick={() => setConfirming(true)}>
       {run.isPending ? 'Running checks…' : target ? 'Run on repository' : 'Run coding pilot'}
     </button>
     {!model ? <p className="secondary">Enable IBM AI in this conversation to run the pilot.</p> : null}
@@ -58,7 +58,7 @@ export function ChatCodingPilot({ path, projectId, version, target, model, disab
     {run.data ? <section aria-label="Coding pilot result">
       <p><Badge tone={run.data.status === 'Passed' ? 'good' : 'warning'}>{run.data.status === 'Passed' ? 'Tests passed' : run.data.status}</Badge> {run.data.check}</p>
       {run.data.diff ? <details open><summary>{target ? 'Repository diff' : 'Proposed diff · rating.mjs'}</summary><pre className="record-text">{run.data.diff}</pre></details> : null}
-      {run.data.runId && !branch.data ? <button className="button button-secondary" type="button" disabled={disabled || branch.isPending}
+      {run.data.runId && !branch.data ? <button className="button button-secondary" type="button" aria-busy={branch.isPending} disabled={disabled || branch.isPending}
         onClick={() => setConfirmingBranch(true)}>{branch.isPending ? 'Creating branch…' : 'Create local branch'}</button> : null}
       {branch.data ? <p role="status">Local branch: <code>{branch.data.branch}</code> · commit <code>{branch.data.commit.slice(0, 12)}</code></p> : null}
       {branch.error ? <p role="alert" className="notice error">{branch.error.message}</p> : null}

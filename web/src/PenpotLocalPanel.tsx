@@ -17,7 +17,7 @@ type CanvasDestination = { status: string; url?: string; fileName?: string; page
 function canvasStatus(status: string) {
   switch (status) {
     case 'Ready': return 'Plugin conectat la pagina din editor.'
-    case 'PluginNotConnected': return 'Serverul MCP răspunde, dar niciun editor Penpot nu este conectat.'
+    case 'PluginNotConnected': return 'Contul și editorul se verifică separat. Serviciul local răspunde, dar pluginul nu e conectat într-un fișier Penpot deschis. Urmează pașii de mai sus pentru a permite salvarea unui frame.'
     case 'MultipleSessions': return 'Lasă conectat prin MCP doar tabul cu pagina dorită.'
     case 'EditorRequired': return 'Deschide un fișier de design în tabul Penpot conectat.'
     case 'OutsideDesignSpace': return 'Editorul conectat are deschis un fișier din alt proiect Penpot.'
@@ -109,9 +109,9 @@ export function PenpotLocalPanel({ status, projectId, projects, projectsLoading,
     <div className="button-row">
       {state?.canEdit ? <button type="button" className={`button ${state.configured ? 'button-secondary' : 'button-primary'}`} disabled={busy}
         aria-expanded={editing} aria-controls={`${id}-setup`} onClick={() => setEditing(!editing)}>{state.configured ? 'Înlocuiește tokenul' : 'Conectează Penpot'}</button> : null}
-      {state?.configured ? <button type="button" className="button button-secondary" disabled={busy}
+      {state?.configured ? <button type="button" className="button button-secondary" aria-busy={connection.isPending && connection.variables === 'refresh'} disabled={busy}
         onClick={() => { setNotice(undefined); connection.mutate('refresh') }}><Icon name="refresh" /> Verifică conexiunea</button> : null}
-      {state?.canEdit && (state.configured || state.unreadable) ? <button type="button" className="button button-secondary" disabled={busy}
+      {state?.canEdit && (state.configured || state.unreadable) ? <button type="button" className="button button-secondary" aria-busy={connection.isPending && connection.variables === 'disconnect'} disabled={busy}
         onClick={() => {
           if (!window.confirm('Deconectezi Penpot pentru toate proiectele de pe acest PC? Linkurile salvate nu vor fi șterse.')) return
           setNotice(undefined)
@@ -130,16 +130,17 @@ export function PenpotLocalPanel({ status, projectId, projects, projectsLoading,
           <input id={`${id}-token`} name="token" className="masked-credential" type={credentialInputType()} autoComplete="off"
             autoCapitalize="off" spellCheck={false} required minLength={16} maxLength={4096} disabled={busy} />
         </div>
-        <button type="submit" className="button button-primary" disabled={busy}>{saving ? 'Se verifică…' : 'Salvează și conectează'}</button>
+        <button type="submit" className="button button-primary" aria-busy={saving} disabled={busy}>{saving ? 'Se verifică…' : 'Salvează și conectează'}</button>
       </form> : null}
     </div>
     {status.error || connection.error ? <p className="notice error" role="alert">{(connection.error ?? status.error)?.message}</p> : null}
     {notice ? <p className={`notice${notice.error ? ' error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.text}</p> : null}
     {projectId && expanded && space?.url ? <PenpotProjectCanvas projectId={projectId} space={space} canManage={canManageProject === true} /> : null}
-    {projectId && expanded ? <section className="form-divider" aria-label="Conexiune Penpot MCP">
-      <h3>Penpot MCP · canvas</h3>
+    {projectId && expanded ? <details className="form-divider" open={!space?.canvasUrl || undefined}>
+      <summary>Penpot MCP · conexiunea opțională la editor</summary>
+      {space?.canvasUrl ? <p>Salvarea unui frame generat în fișierul de design al proiectului folosește tokenul deja salvat. Pluginul este necesar doar pentru citirea designului din editor sau pentru schițe care folosesc componente, imagini ori tokeni din biblioteca Penpot.</p> : null}
       <p className="secondary">Deschide fișierul și pagina în editorul Penpot, apoi alege <strong>Plugins (Ctrl+Alt+P)</strong>. Dacă pluginul lipsește, introdu <code>http://localhost:4400/manifest.json</code> în <strong>Write a plugin URL</strong> și alege <strong>Install → Allow</strong>. În <strong>Penpot MCP Plugin</strong>, apasă <strong>Open → Connect MCP Server</strong>. Prism detectează automat pagina când e conectat un singur tab.</p>
-      <button type="button" className="button button-secondary" disabled={canvas.isPending} onClick={() => canvas.mutate(projectId)}>
+      <button type="button" className="button button-secondary" aria-busy={canvas.isPending} disabled={canvas.isPending} onClick={() => canvas.mutate(projectId)}>
         <Icon name="refresh" /> {canvas.isPending ? 'Se verifică…' : 'Verifică pluginul MCP'}
       </button>
       {canvas.error ? <p className="notice error" role="alert">{canvas.error.message}</p> : null}
@@ -150,13 +151,13 @@ export function PenpotLocalPanel({ status, projectId, projects, projectsLoading,
           <p>Dreptul de editare se verifică atunci când aprobi crearea unui frame.</p>
         </> : null}
       </div> : null}
-    </section> : null}
+    </details> : null}
     {!projectId && expanded ? <PenpotProjectPicker projects={projects} loading={projectsLoading} /> : null}
     {projectId && expanded ? <details className="form-divider" open={!space?.url || undefined}>
       <summary>Fișiere de referință suplimentare</summary>
       <ProviderSourceLinks projectId={projectId} provider="PenpotLocal" active={expanded}
         onRemoved={selectionId => { if (read.variables?.selectionId === selectionId) read.reset() }}
-         renderReadCheck={selectionId => <button type="button" className="button button-secondary" disabled={busy || !canCheckFile}
+         renderReadCheck={selectionId => <button type="button" className="button button-secondary" aria-busy={read.isPending && read.variables?.selectionId === selectionId} disabled={busy || !canCheckFile}
           onClick={() => { if (state) read.mutate({ selectionId, credentialVersion: state.version }) }}>
           <Icon name="refresh" /> {read.isPending && read.variables?.selectionId === selectionId ? 'Se citește…' : 'Verifică fișierul'}</button>} />
        {!canCheckFile ? <p className="secondary">Poți salva un link oricând. Pentru verificarea fișierului, Prism are nevoie de un token Penpot acceptat.</p> : null}
@@ -190,13 +191,13 @@ function PenpotProjectCanvas({ projectId, space, canManage }: {
     <h3 id={`${id}-title`}>Spațiul Penpot al proiectului</h3>
     <p className="record-text"><a href={space.url ?? undefined} target="_blank" rel="noreferrer">{space.url}</a></p>
     {space.canvasUrl ? <p className="record-text"><a href={space.canvasUrl} target="_blank" rel="noreferrer">Deschide fișierul de design</a></p>
-      : canManage ? <button type="button" className="button button-primary" disabled={save.isPending} onClick={() => save.mutate(undefined)}>Pregătește fișierul de design</button> : null}
+      : canManage ? <button type="button" className="button button-primary" aria-busy={save.isPending && save.variables === undefined} disabled={save.isPending} onClick={() => save.mutate(undefined)}>Pregătește fișierul de design</button> : null}
     <p className="secondary">Acesta este spațiul comun. Fiecare feature salvat în Penpot are propriul link către frame. Schimbarea fișierului implicit nu mută frame-urile deja salvate.</p>
     {canManage ? <details><summary>Alege alt fișier din acest proiect Penpot</summary>
       <form onSubmit={event => { event.preventDefault(); if (fileUrl.trim() && !save.isPending) save.mutate(fileUrl.trim()) }}>
         <div className="form-field"><label htmlFor={id}>Link fișier Penpot implicit</label>
           <input id={id} type="url" required maxLength={2048} value={fileUrl} onChange={event => setFileUrl(event.target.value)} disabled={save.isPending} /></div>
-        <button className="button button-secondary" type="submit" disabled={save.isPending}>Salvează fișierul implicit</button>
+        <button className="button button-secondary" type="submit" aria-busy={save.isPending && save.variables !== undefined} disabled={save.isPending}>Salvează fișierul implicit</button>
       </form>
     </details> : null}
     {save.error ? <p className="notice error" role="alert">{save.error.message}</p> : null}

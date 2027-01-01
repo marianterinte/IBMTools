@@ -58,10 +58,10 @@ export function FeatureTrackerSync({ projectId, featureId, canManage, archived }
     <div className="button-row">
       {data?.issueUrl ? <a href={data.issueUrl} target="_blank" rel="noreferrer">Open GitHub issue</a> : null}
       {session?.account.canManageWorkstation && canManage && outcome === 'RepositoryAuthorization'
-        ? <button type="button" className="button button-secondary" disabled={authorize.isPending} onClick={() => authorize.mutate()}>Authorize GitHub repository access</button> : null}
+        ? <button type="button" className="button button-secondary" aria-busy={authorize.isPending} disabled={authorize.isPending} onClick={() => authorize.mutate()}>Authorize GitHub repository access</button> : null}
       {outcome === 'BoardAuthorization' || outcome === 'AccessDenied'
         ? <Link to={`/projects/${projectId}/connections?provider=github`}>Open GitHub connection settings</Link> : null}
-      {canManage && outcome && outcome !== 'Pending' ? <button type="button" className="button button-secondary" disabled={retry.isPending}
+      {canManage && outcome && outcome !== 'Pending' ? <button type="button" className="button button-secondary" aria-busy={retry.isPending} disabled={retry.isPending}
         onClick={() => retry.mutate()}>{outcome === 'NotRequested' || outcome === 'Paused' ? 'Sync to GitHub' : outcome === 'Synced' ? 'Sync again' : 'Retry tracker sync'}</button> : null}
     </div>
     {retry.error ? <p role="alert">{retry.error.message}</p> : null}

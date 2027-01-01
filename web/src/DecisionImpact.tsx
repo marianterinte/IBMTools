@@ -23,7 +23,7 @@ export function DecisionImpact({ projectId, featureId, decisionId }: { projectId
     <button type="button" className="button button-secondary" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Hide impact' : 'Analyze impact'}</button>
     {open ? <section className="review-panel" aria-label="Decision impact">
       {view.isPending ? <p role="status">Reading linked criteria and evidence…</p> : view.isError ? <p role="alert">{view.error.message}{' '}
-        <button type="button" className="button button-secondary" onClick={() => void view.refetch()}>Retry</button></p> : <>
+        <button type="button" className="button button-secondary" aria-busy={view.isFetching} disabled={view.isFetching} onClick={() => void view.refetch()}>Retry</button></p> : <>
         <p><strong>{view.data.decision.key} · v{view.data.decision.revision}</strong>{view.data.current ? ` · active v${view.data.current.revision}` : ''}. This reads local records; it does not update approvals or call providers.</p>
         {view.data.partial ? <p>Partial coverage: some records or suggestions are not shown.</p> : null}
         {view.data.rows.length ? <ul className="compact-list">{view.data.rows.map(row => <li key={`${row.featureId}:${row.criterionId}`}>

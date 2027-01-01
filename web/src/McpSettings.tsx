@@ -211,7 +211,7 @@ function FigmaDesktopPanel({ check }: { check: ReturnType<typeof useDesktopCheck
   return <>
     <p>Enable the MCP server in <strong>Dev Mode</strong> and leave Figma Desktop open on this PC.</p>
     <div className="button-row">
-      <button type="button" className="button button-primary" disabled={check.isPending} onClick={() => check.mutate()}>
+      <button type="button" className="button button-primary" aria-busy={check.isPending} disabled={check.isPending} onClick={() => check.mutate()}>
         <Icon name="refresh" /> Check Desktop connection
       </button>
       <a className="text-link" href="https://developers.figma.com/docs/figma-mcp-server/local-server-installation/" target="_blank" rel="noopener noreferrer">Figma Desktop setup <Icon name="arrow" /></a>

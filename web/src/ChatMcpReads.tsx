@@ -68,7 +68,7 @@ export function ChatMcpReads({ projectId, sessionPath, disabled }: { projectId: 
           <option value="">Choose a source</option>
           {selections.data.items.map((item) => <option key={item.id} value={item.id}>{providerName[item.provider]} · {item.sourceUrl}</option>)}
         </select></div>
-      <button className="button button-secondary" type="button" disabled={!source || disabled || read.isPending}
+      <button className="button button-secondary" type="button" aria-busy={read.isPending} disabled={!source || disabled || read.isPending}
         onClick={() => { if (source) read.mutate(source.id) }}>{read.isPending ? 'Reading source…' : 'Read source'}</button>
     </> : selections.isSuccess ? <p>No saved sources in this project.</p> : null}
     {selections.data?.truncated ? <p className="secondary">Only the first 100 saved sources are listed.</p> : null}

@@ -164,7 +164,7 @@ function ProfileMenu({ session, health }: { session: NonNullable<ReturnType<type
         <button className="icon-button" type="button" aria-label="Refresh workspace status" title="Refresh workspace status"
           disabled={health.checking} onClick={health.refresh}><Icon name="refresh" /></button>
       </div>
-      <button className="profile-sign-out" type="button" disabled={session.pending} onClick={session.signOut}>
+      <button className="profile-sign-out" type="button" aria-busy={session.pending} disabled={session.pending} onClick={session.signOut}>
         <Icon name="signOut" />{session.pending ? 'Signing out…' : 'Sign out'}
       </button>
     </div>
@@ -278,7 +278,7 @@ export function CreateDialog({ title, description, submitLabel, cancelLabel = 'C
         <div className="create-dialog-actions">
           <button type="button" className="button button-secondary" disabled={pending} onClick={onDismiss}>{cancelLabel}</button>
           {actions}
-          <button type="submit" className={`button ${destructive ? 'button-danger' : 'button-primary'}`} disabled={pending || submitDisabled}>
+          <button type="submit" className={`button ${destructive ? 'button-danger' : 'button-primary'}`} aria-busy={pending} disabled={pending || submitDisabled}>
             {pending ? <Spinner small /> : !destructive && submitIcon ? <Icon name={submitIcon} /> : null}
             <span>{pending ? pendingLabel : submitLabel}</span>
           </button>

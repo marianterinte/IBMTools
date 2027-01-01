@@ -27,7 +27,7 @@ export function DeliveryFailure({ run, hasPull, canFix, pending, error, onRetry 
     </details> : null}
     {!hasPull ? <p>Prism did not open a pull request for this run.</p> : null}
     {canFix ? <div className="button-row">
-      <button type="button" className="button button-primary" disabled={pending}
+      <button type="button" className="button button-primary" aria-busy={pending} disabled={pending}
         onClick={onRetry}>{pending ? 'Queuing fix…' : 'Fix and rerun checks'}</button>
       <span>Uses the failed check and approved plan to guide the fix. The same checks run again before publishing is available.</span>
     </div> : null}

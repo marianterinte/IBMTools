@@ -54,7 +54,7 @@ export function SemanticMemory({ projectId, featureId, text, exclude, canManage,
     onSuccess: (data, reviewed) => setResult({ analysis: data, input: reviewed.input }) })
   const pending = stage.isPending || run.isPending
   return <div className="form-divider" aria-label="Semantic project memory">
-    {off ? <p className="secondary">Semantic analysis is off. Local discovery remains available. <Link to={`/projects/${projectId}/details`}>Project settings</Link></p> : <div className="wizard-inline-actions"><button type="button" className="button wizard-blue" disabled={pending || disabled} onClick={() => {
+    {off ? <p className="secondary">Semantic analysis is off. Local discovery remains available. <Link to={`/projects/${projectId}/details`}>Project settings</Link></p> : <div className="wizard-inline-actions"><button type="button" className="button wizard-blue" aria-busy={stage.isPending} disabled={pending || disabled} onClick={() => {
       setPreview(undefined); setResult(undefined); run.reset(); stage.mutate(input)
     }}>{stage.isPending ? 'Preparing excerpts…' : 'Analyze conflicts with AI'}</button>
       <small>Preview relevant excerpts first. IBM compares them only after you confirm.</small></div>}
@@ -66,7 +66,7 @@ export function SemanticMemory({ projectId, featureId, text, exclude, canManage,
          <details><summary>{source.kind} · {source.title} · revision {source.revision}</summary><p className="record-text">{source.text}</p></details>
        </li>)}</ul> : <p>No relevant excerpts found. Nothing was sent to IBM.</p>}
       {batch.partial ? <p>Partial coverage: only the excerpts shown are checked.</p> : null}
-      {batch.sources.length && !analysis ? <div className="wizard-inline-actions"><button type="button" className="button wizard-blue" disabled={pending || disabled}
+      {batch.sources.length && !analysis ? <div className="wizard-inline-actions"><button type="button" className="button wizard-blue" aria-busy={run.isPending} disabled={pending || disabled}
         onClick={() => run.mutate({ batch, input })}>{run.isPending ? 'Comparing reviewed excerpts…' : 'Send these excerpts to IBM'}</button></div> : null}
     </div> : null}
     {analysis ? <div aria-label="Semantic candidates">

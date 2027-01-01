@@ -216,6 +216,6 @@ internal static partial class PenpotCanvas
         internal string FrameUrl(Guid id) => Url + $"&board-id={id:D}";
     }
     internal sealed record Observation(string Status, Guid? FrameId = null, CanvasLayout? Layout = null, long? Revision = null);
-    internal sealed record Destination(string Status, string? Url = null, string? FileName = null, string? PageName = null);
+    internal sealed record Destination(string Status, string? Url = null, string? FileName = null, string? PageName = null, bool Direct = false);
     private sealed record Workspace(string Status, Guid? File, Guid? Page, Guid? Team, string? FileName, string? PageName);
 }

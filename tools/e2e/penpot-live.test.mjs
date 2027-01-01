@@ -199,7 +199,7 @@ test('Live Penpot provisions the project file and retains feature frames and des
     assert.ok(handoff.layers.some(layer => layer.name === title))
     assert.ok(plan.data.designContext.assetCount >= 2, 'Both icon and photo were exported for the approved handoff')
 
-    // Existing feature: report the disconnected editor, save offline, reopen the saved preview, then save to the real editor.
+    // Existing feature: recover a local preview, then save directly with the editor closed.
     const existingTitle = `Prism E2E existing feature ${suffix}`
     const existing = await request(`${root}/feature-briefs`, { ...brief, title: existingTitle, requestId: randomUUID() })
     assert.equal(existing.status, 201, JSON.stringify(existing.data))
@@ -215,9 +215,6 @@ test('Live Penpot provisions the project file and retains feature frames and des
     const generatedDraft = await generation
     assert.equal(generatedDraft.status(), 200, await generatedDraft.text())
     await design.getByRole('img', { name: 'Proposed feature design' }).getByText('Editable product heading').waitFor()
-    await design.getByRole('button', { name: 'Save design to Penpot', exact: true }).click()
-    await design.getByText('Penpot MCP is running, but no editor is connected.', { exact: false }).waitFor()
-    assert.equal(await app.getByRole('dialog').count(), 0)
     const prior = (await request(visualPath)).data
     assert.equal(prior.frame, null)
     await design.getByRole('button', { name: 'Save preview in Prism', exact: true }).click()
@@ -229,13 +226,17 @@ test('Live Penpot provisions the project file and retains feature frames and des
     assert.notEqual(savedPreview.operation, prior.operation)
     const stale = await request(`${visualPath}/preview`, { version: prior.version, lifecycleRevision: prior.lifecycleRevision, layout: savedPreview.layout })
     assert.equal(stale.status, 409)
-    await connectPlugin(reopened)
-    await design.getByRole('button', { name: 'Save design to Penpot', exact: true }).click()
-    const review = app.getByRole('dialog', { name: 'Create frame in Penpot?' })
-    assert.equal(await review.getByRole('link', { name: 'Open reviewed destination' }).getAttribute('href'), destination.data.url)
-    await review.getByRole('img', { name: 'Reviewed frame' }).getByText('Editable product heading').waitFor()
+    await reopened.close()
     assert.equal((await request(visualPath)).data.frame, null)
-    await review.getByRole('button', { name: 'Create or confirm frame', exact: true }).click()
+    const directDestination = await request(`${visualPath}/destination`, { provider: 'PenpotLocal', url: canvasUrl.href, direct: true })
+    assert.equal(directDestination.data.status, 'Ready', JSON.stringify(directDestination.data))
+    assert.equal(directDestination.data.direct, true)
+    const writingFrame = app.waitForResponse(response => new URL(response.url()).pathname === `${visualPath}/create`)
+    await design.getByRole('button', { name: 'Save design to Penpot', exact: true }).click()
+    const writtenFrame = await writingFrame
+    assert.equal(writtenFrame.request().postDataJSON().direct, true)
+    assert.equal(writtenFrame.status(), 200, await writtenFrame.text())
+    assert.deepEqual(await request(`${visualPath}/create`, writtenFrame.request().postDataJSON()), { status: 200, data: await writtenFrame.json() })
     const link = design.getByRole('link', { name: 'Open frame in Penpot', exact: true })
     await link.waitFor({ timeout: 35_000 })
     const confirmed = (await request(visualPath)).data
@@ -246,9 +247,18 @@ test('Live Penpot provisions the project file and retains feature frames and des
     assert.ok(boardId && boardId !== write.data.frameId && boardId !== secondWrite.data.frameId)
     assert.equal(confirmed.implementationPenpotUrl, exact.href)
     assert.deepEqual(await request(`${feature}/delivery`), delivery)
+    const briefDestination = await request(`${root}/feature-briefs/penpot/destination?direct=true&fileUrl=${encodeURIComponent(canvasUrl.href)}`, {})
+    assert.equal(briefDestination.data.direct, true)
+    assert.equal(briefDestination.data.status, 'Ready')
+    const directBrief = { ...brief, title: `Prism direct new feature ${suffix}` }
+    const directApproval = { ...approval, requestId: randomUUID(), brief: directBrief, targetUrl: briefDestination.data.url, layout: savedPreview.layout, direct: true }
+    const newFrame = await request(`${root}/feature-briefs/penpot`, directApproval)
+    assert.equal(newFrame.status, 200, JSON.stringify(newFrame.data))
+    const newFeature = await request(`${root}/feature-briefs`, { ...directBrief, requestId: randomUUID(), designOperationId: newFrame.data.designOperationId })
+    assert.equal(newFeature.status, 201, JSON.stringify(newFeature.data))
+    assert.equal((await request(`${root}/features/${newFeature.data.featureId}/delivery/design`)).data.url, newFrame.data.url)
     await app.reload()
     assert.equal(await link.getAttribute('href'), exact.href)
-    await reopened.close()
     const popup = app.waitForEvent('popup')
     await link.click()
     const existingEditor = await popup
@@ -273,6 +283,6 @@ test('Live Penpot provisions the project file and retains feature frames and des
     assert.deepEqual(afterPreview.frame, confirmed.frame)
     assert.equal(afterPreview.implementationPenpotUrl, exact.href)
     assert.deepEqual(afterPreview.savedPreview, replacement)
-    console.log('Confirmed in Chrome and real Penpot: existing feature saved while disconnected, recovered its preview, and reopened the exact editable frame.')
+    console.log('Confirmed in Chrome and real Penpot: existing feature saved using the account token with the editor closed and reopened the exact editable frame.')
   } finally { await browser.close() }
 })

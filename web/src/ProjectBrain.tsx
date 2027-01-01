@@ -27,7 +27,7 @@ export function ProjectBrain({ projectId, text, exclude }: { projectId: string; 
     <h3 id={heading}>What already exists</h3>
     {input !== settled || result.isPending ? <p role="status">Checking project memory…</p>
       : result.isError ? <p role="status">Project memory is unavailable. You can still save this draft.{' '}
-        <button type="button" className="button button-secondary" onClick={() => void result.refetch()}>Retry</button></p>
+        <button type="button" className="button button-secondary" aria-busy={result.isFetching} disabled={result.isFetching} onClick={() => void result.refetch()}>Retry</button></p>
       : <><p className="secondary">{result.data.coverage === 'Empty' ? 'No feature records yet.' :
           `${result.data.coverage === 'Partial' ? 'Partial coverage · ' : ''}${result.data.sources} feature records checked locally.`}
         {result.data.coverage !== 'Empty' && !result.data.matches.length ? ' No match in the checked records.' : ''}</p>

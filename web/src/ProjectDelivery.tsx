@@ -57,7 +57,7 @@ export function ProjectDelivery({ project }: { project: DeliveryProject }) {
         <div className="form-field"><label htmlFor={`${id}-repo`}>Delivery repository</label>
           <input id={`${id}-repo`} disabled={save.isPending} value={gitHubRepository} maxLength={170} placeholder="owner/repo or local:alias"
             autoComplete="off" spellCheck={false} onChange={event => { setRepository(event.target.value); save.reset() }} /></div>
-        <button className="button button-primary" type="submit" disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save delivery settings'}</button>
+        <button className="button button-primary" type="submit" aria-busy={save.isPending} disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save delivery settings'}</button>
         {save.isSuccess ? <p role="status">Project settings saved.</p> : null}
         {save.error ? <p className="notice error" role="alert">{save.error.message}</p> : null}
       </form>

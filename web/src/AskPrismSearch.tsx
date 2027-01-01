@@ -25,7 +25,7 @@ export function AskPrismSearch({ projectId }: { projectId: string }) {
     <form className="wizard-fields" onSubmit={submit} role="search" aria-label="Search local features">
       <label htmlFor={id}>Name, key or description</label>
       <input id={id} type="search" value={term} maxLength={120} onChange={event => setTerm(event.target.value)} />
-      <button className="button button-secondary" type="submit" disabled={!term.trim() || results.isFetching}>Search features</button>
+      <button className="button button-secondary" type="submit" aria-busy={results.isFetching} disabled={!term.trim() || results.isFetching}>Search features</button>
     </form>
     {results.isFetching ? <p role="status">Searching…</p> : null}
     {results.isError ? <p role="alert">{results.error.message}</p> : null}

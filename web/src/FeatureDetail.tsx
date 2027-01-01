@@ -85,7 +85,7 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, githubBoa
       </> : undefined}>
         {feature.isPending ? <p className="panel" role="status">Loading feature…</p> : null}
         {feature.isError ? <p className="notice error" role="alert">{feature.error.message}</p> : null}
-        {delivery.error ? <p className="notice error" role="alert">{delivery.error.message} <button type="button" className="button button-secondary" onClick={() => void delivery.refetch()}>Retry loading delivery</button></p> : null}
+        {delivery.error ? <p className="notice error" role="alert">{delivery.error.message} <button type="button" className="button button-secondary" aria-busy={delivery.isFetching} disabled={delivery.isFetching} onClick={() => void delivery.refetch()}>Retry loading delivery</button></p> : null}
          {featureData ? <>
            <FeatureTrackerSync key={featureId} projectId={projectId} featureId={featureId} canManage={canManage} archived={!!featureData.archivedAt} />
           {!workOpen ? <p className="notice">{featureData.archivedAt ? 'This item is archived in Prism. Restore it to continue working.' : 'This item is marked done in Prism. Reopen it to continue working.'}</p> : null}

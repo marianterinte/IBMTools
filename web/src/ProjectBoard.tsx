@@ -68,7 +68,7 @@ export function ProjectBoard({ projectId, canManage }: { projectId: string; canM
     {settings.isPending ? <p role="status">Loading the project board…</p> : null}
     {settings.isError ? <>
       <p className="notice error" role="alert">{settings.error.message}</p>
-      <div className="button-row"><button type="button" className="button button-secondary" disabled={settings.isFetching}
+      <div className="button-row"><button type="button" className="button button-secondary" aria-busy={settings.isFetching} disabled={settings.isFetching}
         onClick={() => void settings.refetch()}><Icon name="refresh" /> Retry</button></div>
     </> : null}
     {settings.isSuccess && !active ? <>
@@ -116,7 +116,7 @@ export function ProjectTrackerSettings({ projectId }: { projectId: string }) {
   const syncSupported = candidates.find(item => item.id === selection)?.provider === 'GitHubProjects'
     || selection === active?.selectionId && active?.provider === 'GitHubProjects'
   const canChooseTracker = settings.isSuccess && sources.isSuccess && (candidates.length > 0 || Boolean(active))
-  const reloadButton = <button type="button" className="button button-secondary" disabled={settings.isFetching || sources.isFetching || save.isPending}
+  const reloadButton = <button type="button" className="button button-secondary" aria-busy={settings.isFetching || sources.isFetching} disabled={settings.isFetching || sources.isFetching || save.isPending}
     onClick={() => { save.reset(); void settings.refetch(); void sources.refetch() }}>Reload settings</button>
 
   /** Deliberately activates one saved source, or selects none, without changing external state. */
@@ -149,7 +149,7 @@ export function ProjectTrackerSettings({ projectId }: { projectId: string }) {
         disabled={!syncSupported || save.isPending} /> Automatically sync Prism features to GitHub Projects</label>
       <p className="secondary">For the selected GitHub board, saving a feature shares its title and brief. Mark done and Reopen set the board status to Done and Todo. This setting only supports GitHub Projects.</p>
       <div className="button-row">
-        <button className="button button-primary" type="submit" disabled={settings.isFetching || save.isPending}>{save.isPending ? 'Saving…' : 'Save tracker'}</button>
+        <button className="button button-primary" type="submit" aria-busy={save.isPending} disabled={settings.isFetching || save.isPending}>{save.isPending ? 'Saving…' : 'Save tracker'}</button>
         {reloadButton}
       </div>
     </form> : <div className="button-row">{reloadButton}</div>}
@@ -277,7 +277,7 @@ function ConnectedBoard({ projectId, version, canManage }: { projectId: string; 
   }
   return <div className="project-board-content">
     <div className="button-row project-board-toolbar">
-      <button type="button" className="button button-secondary" disabled={busy || board.isFetching} onClick={() => {
+      <button type="button" className="button button-secondary" aria-busy={board.isFetching} disabled={busy || board.isFetching} onClick={() => {
         if (github.isError) void github.refetch()
         void board.refetch()
       }}>
@@ -285,7 +285,7 @@ function ConnectedBoard({ projectId, version, canManage }: { projectId: string; 
       </button>
       {board.isFetching ? <p className="secondary" role="status">{board.data ? 'Refreshing the GitHub board…' : 'Loading the active GitHub board…'}</p>
         : snapshot ? <p className="secondary">Last confirmed at {new Date(board.dataUpdatedAt).toLocaleTimeString()}.</p> : null}
-      {canManage && snapshot ? <button type="button" className="button button-secondary" disabled={busy || writesPaused}
+      {canManage && snapshot ? <button type="button" className="button button-secondary" aria-busy={importIssues.isPending} disabled={busy || writesPaused}
         onClick={() => importIssues.mutate()}>{importIssues.isPending ? 'Importing issues…' : 'Import issues into Prism'}</button> : null}
     </div>
     {importIssues.data ? <p role="status">{importIssues.data.imported} imported · {importIssues.data.linked} linked to existing features.

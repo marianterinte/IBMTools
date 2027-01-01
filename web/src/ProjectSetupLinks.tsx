@@ -49,7 +49,7 @@ export function ProjectSetupLinks({ project, canRecheck, onUpdated, inline = fal
           : item.provider === 'Penpot' && item.url && canRecheck ? <Link className="text-link" to={`/projects/${project.id}/connections?settings=1&provider=penpot`}>Set up design file</Link> : null}
       </li>
     })}</ul>
-    {canRecheck && project.integrations.some(item => item.state !== 'Created') ? <button type="button" className="button button-secondary" disabled={recheck.isPending}
+    {canRecheck && project.integrations.some(item => item.state !== 'Created') ? <button type="button" className="button button-secondary" aria-busy={recheck.isPending} disabled={recheck.isPending}
       onClick={() => recheck.mutate()}>{recheck.isPending ? <><Spinner small /> Checking integration results…</> : 'Check integration results'}</button> : null}
     {recheck.error ? <p role="alert">{recheck.error.message}</p> : null}
   </section>

@@ -42,7 +42,7 @@ function MonitoringLogs({ projectId }: { projectId: string }) {
         <a className="button button-primary" href={target.dashboardUrl} target="_blank" rel="noreferrer">Open Grafana dashboard</a>
         <a className="button button-secondary" href={target.previewUrl} target="_blank" rel="noreferrer">Open DishRating preview</a>
         <Link className="button button-secondary" to={`/projects/${projectId}/chat?monitoring=1`}>Investigate in Ask Prism</Link>
-        <button className="button button-secondary" type="button" disabled={logs.isPending} onClick={() => logs.mutate()}>{logs.isPending ? 'Reading errors…' : 'Check recent errors'}</button>
+        <button className="button button-secondary" type="button" aria-busy={logs.isPending} disabled={logs.isPending} onClick={() => logs.mutate()}>{logs.isPending ? 'Reading errors…' : 'Check recent errors'}</button>
       </div>
       {logs.isError ? <p role="alert" className="notice error">{logs.error.message}</p> : null}
       {result ? <div className="form-divider" role="status">

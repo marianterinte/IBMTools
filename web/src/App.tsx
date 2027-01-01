@@ -57,7 +57,7 @@ export default function App() {
         <section className="panel">
           <div className="panel-heading"><span className="icon-tile"><Icon name="database" /></span><div><h2>Database readiness</h2><p>{health.label}</p></div></div>
           {!packagedOrigin ? <a className="button button-primary" href="https://localhost:5081">Open local workspace <Icon name="arrow" /></a> :
-            <button className="button button-secondary" type="button" onClick={health.refresh} disabled={health.checking}><Icon name="refresh" /> Check status</button>}
+            <button className="button button-secondary" type="button" onClick={health.refresh} aria-busy={health.checking} disabled={health.checking}><Icon name="refresh" /> Check status</button>}
         </section>
       </WorkspaceColumns>
     </WorkspaceFrame>

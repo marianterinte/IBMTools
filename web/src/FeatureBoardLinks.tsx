@@ -85,7 +85,7 @@ export function FeatureBoardLinks({ projectId, featureId, canManage }: { project
         <strong className="record-text">{link.title}</strong>
         <small>Card {link.itemId} · observed {new Date(link.observedAt).toLocaleString()}</small>
         {link.sourceUrl ? <a className="button button-secondary" href={link.sourceUrl} target="_blank" rel="noopener noreferrer">Open source <Icon name="arrow" /></a> : null}
-         {canManage ? <button className="button button-secondary" type="button" disabled={remove.isPending} aria-label={`Unlink ${link.title}`}
+          {canManage ? <button className="button button-secondary" type="button" aria-busy={remove.isPending && remove.variables === link.id} disabled={remove.isPending} aria-label={`Unlink ${link.title}`}
            onClick={() => { if (window.confirm('Remove the local link? The remote card and local feature will not change.')) remove.mutate(link.id) }}>Unlink</button> : null}
       </li>)}
     </ul> : null}

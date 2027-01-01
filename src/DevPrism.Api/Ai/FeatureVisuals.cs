@@ -149,6 +149,12 @@ internal static partial class ProjectChatEndpoints
                 var hasSelection = !string.IsNullOrWhiteSpace(input.Url);
                 if (hasSelection && !SourceSelection.TryPenpotLink(input.Url, out _, out _, out _))
                     return Invalid("destination", "Select a local Penpot file link.");
+                if (input.Direct)
+                {
+                    var saved = await ProjectEndpoints.DirectPenpotTarget(projectId, input.Url, db, penpot.Token, ct);
+                    if (saved.Status is not ("DifferentTarget" or "NoPenpotDesignFile"))
+                        return Results.Ok(new VisualDestination(saved.Status, saved.Target?.Url, Name: saved.PageName, FileName: saved.FileName, Direct: true));
+                }
                 var found = await DiscoverProjectPenpot(projectId, db, penpot, ct);
                 if (hasSelection && found.Status == "Ready"
                     && SourceSelection.TryPenpotLink(input.Url, out var expectedFile, out var expectedPage, out _)
@@ -178,6 +184,8 @@ internal static partial class ProjectChatEndpoints
             profiles.Find(IbmProfiles.CodingAgents)?.PrepareTest(out credential);
             if (!input.Approved || input.Operation == Guid.Empty || !ValidCanvas(input.Layout, credential?.ApiKey))
                 return Invalid("design", "Approve a valid visual draft without credentials first.");
+            if (input.Direct && (input.Provider != SourceSelection.Penpot || !PenpotLocal.SupportsDirectCanvas(input.Layout!)))
+                return PenpotDesignProblem("PenpotLibraryRequiresEditor");
             PenpotCanvas.Target? penpotTarget = null;
             string? figmaKey = null;
             if (input.Provider == SourceSelection.Penpot && PenpotCanvas.TryTarget(input.Url, out penpotTarget) && penpotTarget is not null) { }
@@ -193,9 +201,11 @@ internal static partial class ProjectChatEndpoints
                 var item = await VisualFeature(projectId, featureId, db, ct);
                 if (item is null) return Results.NotFound();
                 var destination = penpotTarget?.Url ?? FigmaUrl(figmaKey!, input.PageId!);
+                var pat = penpot.Token;
+                PenpotLocal.DirectCanvas? directTarget = null;
                 var receipt = await db.FeatureDeliveryPlans.SingleOrDefaultAsync(row => row.ProjectId == projectId && row.Id == input.Operation, ct);
                 var attempt = new FeatureVisualAttempt(featureId, actor, input.Provider!, destination, input.PageId, input.Layout!,
-                    input.Version, input.LifecycleRevision, input.PreviousOperation);
+                    input.Version, input.LifecycleRevision, input.PreviousOperation, Direct: input.Direct);
                 var replay = receipt is not null;
                 if (receipt is not null)
                 {
@@ -205,9 +215,15 @@ internal static partial class ProjectChatEndpoints
                     if (saved.Result is { } result) return Results.Ok(result);
                 }
                 if (!MatchesVisualRevision(item, input.Version, input.LifecycleRevision, input.PreviousOperation)) return VisualChanged();
+                if (input.Direct)
+                {
+                    directTarget = await ProjectEndpoints.DirectPenpotTarget(projectId, destination, db, pat, ct);
+                    if (directTarget is not { Status: "Ready", Target: { } actual }) return PenpotDesignProblem(directTarget.Status);
+                    if (actual != penpotTarget || pat != penpot.Token) return PenpotDesignProblem("DifferentTarget");
+                }
                 if (!replay)
                 {
-                    if (penpotTarget is not null)
+                    if (penpotTarget is not null && directTarget is null)
                     {
                         var active = await DiscoverProjectPenpot(projectId, db, penpot, ct);
                         if (active.Status != "Ready") return PenpotDesignProblem(active.Status);
@@ -215,7 +231,7 @@ internal static partial class ProjectChatEndpoints
                         var existingFrame = await PenpotCanvas.Observe(penpotTarget, input.Operation, null, null, ct);
                         if (existingFrame.Status != "FrameMissing") return VisualProviderProblem(existingFrame.Status);
                     }
-                    else
+                    else if (figmaKey is not null)
                     {
                         var active = await ObserveFigma(projectId, figmaKey!, input.PageId, input.Operation, null, db, sessions, ct);
                         if (active.Status != "FrameMissing") return VisualProviderProblem(active.Status);
@@ -236,11 +252,13 @@ internal static partial class ProjectChatEndpoints
                 VisualFrame frame;
                 if (penpotTarget is not null)
                 {
-                    var result = await PenpotCanvas.Observe(penpotTarget, input.Operation, null, replay ? null : input.Layout, CancellationToken.None,
-                        Sensitive(item.Name, credential?.ApiKey) ? null : item.Name);
-                    if (result is { Status: "Confirmed", FrameId: { } created } && !replay)
+                    var title = Sensitive(item.Name, credential?.ApiKey) ? null : item.Name;
+                    var result = directTarget is null
+                        ? await PenpotCanvas.Observe(penpotTarget, input.Operation, null, replay ? null : input.Layout, CancellationToken.None, title)
+                        : await PenpotLocal.SaveDirectFrame(directTarget, input.Operation, input.Layout!, title, pat!, replay, CancellationToken.None);
+                    if (directTarget is null && result is { Status: "Confirmed", FrameId: { } created } && !replay)
                         result = await PenpotCanvas.Observe(penpotTarget, input.Operation, created, null, CancellationToken.None);
-                    if (result.Status == "LibraryChanged") return PenpotDesignProblem(result.Status);
+                    if (result.Status is "LibraryChanged" or "NotAccessible" or "SignInRequired") return PenpotDesignProblem(result.Status);
                     if (result is not { Status: "Confirmed", FrameId: { } id }) return VisualProviderProblem(result.Status);
                     frame = new(input.Provider!, penpotTarget.FrameUrl(id));
                 }
@@ -320,15 +338,15 @@ internal static partial class ProjectChatEndpoints
     });
 
     internal sealed record VisualDraftInput(bool AllowIbm, string? Provider, string? Notes, long Version, long LifecycleRevision, Guid? PreviousOperation, string? PenpotUrl = null);
-    internal sealed record VisualTargetInput(string? Provider, string? Url);
-    internal sealed record VisualDestination(string Status, string? Url = null, string? PageId = null, string? Name = null, string? FileName = null);
+    internal sealed record VisualTargetInput(string? Provider, string? Url, bool Direct = false);
+    internal sealed record VisualDestination(string Status, string? Url = null, string? PageId = null, string? Name = null, string? FileName = null, bool Direct = false);
     internal sealed record VisualCreateInput(Guid Operation, bool Approved, string? Provider, string? Url, string? PageId, CanvasLayout? Layout,
-        long Version, long LifecycleRevision, Guid? PreviousOperation);
+        long Version, long LifecycleRevision, Guid? PreviousOperation, bool Direct = false);
     internal sealed record VisualFrame(string Provider, string Url);
     internal sealed record FeatureVisual(long Version, long LifecycleRevision, Guid? Operation, VisualFrame? Frame, CanvasLayout? Layout, VisualFrame? Reference = null,
         string? ImplementationPenpotUrl = null, CanvasLayout? SavedPreview = null);
     internal sealed record VisualPreviewInput(long Version, long LifecycleRevision, Guid? PreviousOperation, CanvasLayout? Layout);
     internal sealed record VisualReferenceInput(long Version, long LifecycleRevision, Guid? PreviousOperation, Guid? SelectionId, string? Provider, string? Url);
     internal sealed record FeatureVisualAttempt(Guid FeatureId, Guid Actor, string Provider, string Url, string? PageId, CanvasLayout Layout,
-        long Version, long LifecycleRevision, Guid? PreviousOperation, VisualFrame? Result = null, Guid? CanvasOperation = null);
+        long Version, long LifecycleRevision, Guid? PreviousOperation, VisualFrame? Result = null, Guid? CanvasOperation = null, bool Direct = false);
 }

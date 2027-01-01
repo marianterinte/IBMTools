@@ -42,15 +42,15 @@ export function FeatureBranchPreview({ projectId, featureId, number, branch, hea
       {change.error ? <p className="notice error" role="alert">{change.error.message}</p> : null}
     </div>
     <div className="wizard-inline-actions">
-      {head && data?.canStart && !ready ? <button type="button" className="button wizard-blue" disabled={active || !canStart}
+      {head && data?.canStart && !ready ? <button type="button" className="button wizard-blue" aria-busy={change.isPending && change.variables === 'start'} disabled={active || !canStart}
         onClick={() => change.mutate('start')}><Icon name="play" /> Test local feature</button> : null}
       {ready && !active ? <a className="button wizard-blue" href={url} target="_blank" rel="noopener noreferrer">Open local preview <Icon name="arrow" /></a> : null}
       {authorizationRequired && onAuthorize ? <button type="button" className="button wizard-blue" onClick={onAuthorize}>Reconnect GitHub</button> : null}
       {data?.state === 'PodmanStopped' ? <a className="button wizard-blue" href={`/projects/${projectId}/preview`}>Open App preview</a> : null}
-      {data?.canStop ? <button type="button" className="button wizard-blue" disabled={active}
+      {data?.canStop ? <button type="button" className="button wizard-blue" aria-busy={change.isPending && change.variables === 'stop'} disabled={active}
         onClick={() => change.mutate('stop')}>Stop preview</button> : null}
       {status.isError || data?.state === 'Unavailable' && !data.canStart ? <button type="button" className="button wizard-blue"
-        disabled={status.isFetching} onClick={() => void status.refetch()}>{status.isFetching ? <><Spinner small /> Checking preview…</> : 'Check preview status'}</button> : null}
+        aria-busy={status.isFetching} disabled={status.isFetching} onClick={() => void status.refetch()}>{status.isFetching ? <><Spinner small /> Checking preview…</> : 'Check preview status'}</button> : null}
     </div>
   </section>
 }

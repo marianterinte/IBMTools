@@ -61,7 +61,7 @@ export function TeamReview({ projectId, featureId, closed, canManage, localPropo
   const actor = useWorkspaceSession()?.account.id
   const members = useTeamMembers(projectId)
   const query = useQuery({ queryKey: key, queryFn: ({ signal }) => featureDeliveryRequest<View>(api, { signal }) })
-  const command = useMutation({ mutationFn: ({ path, method, body }: { path: string; method?: string; body: object }) =>
+  const command = useMutation({ mutationFn: ({ path, method, body }: { path: string; method?: string; body: object; refreshPull?: boolean }) =>
     featureDeliveryRequest<View>(`${api}/${path}`, { ...deliveryPost(body), method: method ?? 'POST' }),
     onSuccess: data => {
       cache.setQueryData(key, data)
@@ -100,12 +100,12 @@ export function TeamReview({ projectId, featureId, closed, canManage, localPropo
     {localProposal && data.canEdit && !closed ? <FeatureProposalEdit key={localProposal.version} projectId={projectId} feature={localProposal} /> : null}
     {pull ? <div className="form-divider"><a href={pull.url} target="_blank" rel="noreferrer">PR #{pull.number}</a> · {pull.state} · {pull.branch} · <code>{pull.head.slice(0, 12)}</code>
       <p>Observed {new Date(pull.observedAt).toLocaleString()} · CI: {pull.checkCoverage}{!data.observationCurrent ? ' · refresh before relying on these results' : ''}.</p>
-      {data.canEdit || data.canReview ? <button type="button" className="button button-secondary" disabled={running}
-        onClick={() => command.mutate({ path: 'pull', body: { version: data.version, number: pull.number } })}>Refresh PR and checks</button> : null}
+       {data.canEdit || data.canReview ? <button type="button" className="button button-secondary" aria-busy={command.isPending && command.variables?.refreshPull === true} disabled={running}
+         onClick={() => command.mutate({ path: 'pull', refreshPull: true, body: { version: data.version, number: pull.number } })}>Refresh PR and checks</button> : null}
     </div> : <p>No PR attached. Manual verification here is recorded as a local observation, without a Git commit.</p>}
     {data.canEdit && data.repo ? <form className="form-divider" onSubmit={event => submit(event, 'pull', form => ({ number: Number(form.get('number')) }))}>
       <label>Pull request number in {data.repo} <input type="number" name="number" min="1" max="2147483647" required defaultValue={pull?.number} /></label>{' '}
-      <button className="button button-secondary" disabled={running}>Verify and attach PR</button>
+       <button className="button button-secondary" aria-busy={command.isPending && command.variables?.path === 'pull' && !command.variables.refreshPull} disabled={running}>Verify and attach PR</button>
     </form> : null}
     {data.canEdit || data.canReview ? <form className="form-divider" onSubmit={event => {
       event.preventDefault()
@@ -125,7 +125,7 @@ export function TeamReview({ projectId, featureId, closed, canManage, localPropo
       </fieldset>)}
       <div className="button-row">{data.canEdit ? <button type="button" className="button button-secondary" disabled={running || draft.length >= 12}
         onClick={() => setEdit({ version: data.version, criteria: [...draft, { text: '', mode: 'manual' }] })}>Add criterion</button> : null}
-        <button className="button button-primary" disabled={running || edit?.version !== data.version}>Save criteria</button></div>
+        <button className="button button-primary" aria-busy={command.isPending && command.variables?.path === 'criteria'} disabled={running || edit?.version !== data.version}>Save criteria</button></div>
     </form> : null}
     <TeamMemoryReview projectId={projectId} featureId={featureId} version={data.version} relationships={work.relationships}
       canRecord={!running && (data.canEdit || data.canReview)} canManage={canManage}
@@ -139,7 +139,7 @@ export function TeamReview({ projectId, featureId, closed, canManage, localPropo
     {data.canEdit && work.criteria.length ? <form className="form-divider" onSubmit={event => submit(event, 'request', form => ({ reviewer: form.get('reviewer') }))}>
       <label>Reviewer <select name="reviewer" key={work.reviewer} required defaultValue={work.reviewer ?? ''}><option value="">Select project member</option>
         {members.data?.filter(member => member.id !== data.author && member.id !== actor).map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
-      </select></label>{' '}<button className="button button-secondary" disabled={running}>Request review</button>
+       </select></label>{' '}<button className="button button-secondary" aria-busy={command.isPending && command.variables?.path === 'request'} disabled={running}>Request review</button>
     </form> : null}
     <div className="form-divider"><h3>Evidence on this target</h3>
       {!work.criteria.length ? <p>No criteria recorded for team review.</p> : <ul className="compact-list">{work.criteria.map(criterion => {
@@ -154,11 +154,11 @@ export function TeamReview({ projectId, featureId, closed, canManage, localPropo
             <label>Review note <input name="note" required maxLength={500} defaultValue={evidence?.verdict?.note} /></label>{' '}
             <label>Verdict <select name="verdict" defaultValue="" required><option value="" disabled>Select a verdict</option>
               <option value="pass">Passed</option><option value="fail">Failed</option></select></label>{' '}
-            <button className="button button-secondary" disabled={running}>Record verification</button>
+             <button className="button button-secondary" aria-busy={command.isPending && command.variables?.path === 'verdict' && (command.variables.body as { criterion?: string }).criterion === criterion.id} disabled={running}>Record verification</button>
           </form> : null}
         </li>
       })}</ul>}
-      {data.canReview ? <button type="button" className="button button-primary" disabled={running || data.ready || !work.criteria.length || data.coverage.some(item => !item.passed)}
+       {data.canReview ? <button type="button" className="button button-primary" aria-busy={command.isPending && command.variables?.path === 'approve'} disabled={running || data.ready || !work.criteria.length || data.coverage.some(item => !item.passed)}
         onClick={() => command.mutate({ path: 'approve', body: { version: data.version, head: pull?.head } })}>Approve evidence in Prism</button> : null}
     </div>
     {work.verdicts.length || work.priorPulls.length || work.reviews?.length ? <details className="form-divider"><summary>Recorded history</summary><ul className="compact-list">
@@ -170,7 +170,7 @@ export function TeamReview({ projectId, featureId, closed, canManage, localPropo
     </ul></details> : null}
     {command.error ? <p role="alert" className="notice error">{command.error.message}{' '}<button type="button" className="button button-secondary" onClick={() => { command.reset(); void query.refetch() }}>Reload review</button></p> : null}
     {canManage && command.error instanceof FeatureRequestError && command.error.code === 'RepositoryAuthorization' ?
-      <button type="button" className="button button-primary" disabled={authorize.isPending} onClick={() => authorize.mutate()}>Authorize GitHub repository access</button> : null}
+       <button type="button" className="button button-primary" aria-busy={authorize.isPending} disabled={authorize.isPending} onClick={() => authorize.mutate()}>Authorize GitHub repository access</button> : null}
     {authorize.error ? <p role="alert">{authorize.error.message} <Link to={`/projects/${projectId}/connections?provider=github&settings=1`}>GitHub connection</Link></p> : null}
   </section>
 }

@@ -13,6 +13,10 @@ internal static partial class PenpotLocal
     {
         UseProxy = false, UseCookies = false, AllowAutoRedirect = false,
     }) { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 128 * 1024 };
+    private static readonly HttpClient CanvasHttp = new(new SocketsHttpHandler
+    {
+        UseProxy = false, UseCookies = false, AllowAutoRedirect = false,
+    }) { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 8 * 1024 * 1024 };
 
     internal static bool ValidToken(string? token) => token is { Length: >= 16 and <= 4096 }
         && token.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '.');
@@ -71,7 +75,8 @@ internal static partial class PenpotLocal
             };
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Token", token);
-            using var response = await Http.SendAsync(request, ct);
+            var canvas = command is "get-file" or "get-page" or "update-file";
+            using var response = await (canvas ? CanvasHttp : Http).SendAsync(request, ct);
             if (response.StatusCode != HttpStatusCode.OK) return (response.StatusCode switch
             {
                 HttpStatusCode.Unauthorized => "SignInRequired",
@@ -80,7 +85,7 @@ internal static partial class PenpotLocal
                 _ => "Unavailable",
             }, default);
             if (response.Content.Headers.ContentType?.MediaType != "application/json") return ("InvalidResponse", default);
-            using var result = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(ct), new JsonDocumentOptions { MaxDepth = 32 });
+            using var result = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(ct), new JsonDocumentOptions { MaxDepth = canvas ? 64 : 32 });
             return result.RootElement.ValueKind == (array ? JsonValueKind.Array : JsonValueKind.Object)
                 ? ("Ready", result.RootElement.Clone()) : ("InvalidResponse", default);
         }

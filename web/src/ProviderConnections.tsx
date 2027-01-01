@@ -100,7 +100,7 @@ export function ProviderSourceLinks({ projectId, provider, active, renderReadChe
           placeholder={placeholder} aria-describedby={`${fieldId}-hint`} disabled={change.isPending} autoComplete="off" spellCheck={false} />
         <small id={`${fieldId}-hint`} className="secondary">{linkHint ?? hint}</small>
       </div>
-      <button className="button button-primary" type="submit" disabled={change.isPending}>
+      <button className="button button-primary" type="submit" aria-busy={change.isPending && change.variables && 'url' in change.variables} disabled={change.isPending}>
         {change.isPending && change.variables && 'url' in change.variables ? 'Saving link…' : testProjectName ? 'Save link to project' : 'Save link'}
       </button>
     </form>
@@ -114,7 +114,7 @@ export function ProviderSourceLinks({ projectId, provider, active, renderReadChe
       {links.map(({ id, sourceUrl }) => <li key={id}>
         <a className="text-link" href={sourceUrl} target="_blank" rel="noopener noreferrer">{sourceUrl}</a>
         {renderReadCheck(id, sourceUrl)}
-        {!testProjectName ? <button className="button button-secondary" type="button" disabled={change.isPending}
+        {!testProjectName ? <button className="button button-secondary" type="button" aria-busy={change.isPending && change.variables && 'remove' in change.variables && change.variables.remove === id} disabled={change.isPending}
           aria-label={`Remove link ${sourceUrl}`} onClick={() => { setStatus(''); change.mutate({ remove: id }) }}>
           {change.isPending && change.variables && 'remove' in change.variables && change.variables.remove === id ? 'Removing…' : 'Remove'}
         </button> : null}

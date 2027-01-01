@@ -8,7 +8,8 @@ export function VisualFrameReview({ review, pending, error, onApprove, onDismiss
   review: VisualReview; pending: boolean; error: Error | null; onApprove: () => void; onDismiss: () => void
 }) {
   return <CreateDialog title={`Create frame in ${review.provider === 'Figma' ? 'Figma' : 'Penpot'}?`}
-    description="Confirm the destination and the new editable frame. The feature's saved delivery is kept."
+    description={review.direct ? 'Save the editable frame to the reviewed Penpot file using the saved account.'
+      : "Confirm the destination and the new editable frame. The feature's saved delivery is kept."}
     submitLabel="Create or confirm frame" pendingLabel="Confirming frame…" pending={pending} error={error}
     onDismiss={onDismiss} onSubmit={event => { event.preventDefault(); onApprove() }}>
     <p><a href={review.url} target="_blank" rel="noreferrer">Open reviewed destination</a></p>
