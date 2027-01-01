@@ -13,9 +13,16 @@ using static OpenCodeModelProbe;
 internal static partial class ProjectChatEndpoints
 {
     /// <summary>Shows the destination for review without editing Penpot or calling IBM.</summary>
-    private static Task<IResult> DiscoverPenpotDestination(Guid projectId, DevPrismDbContext db, IConfiguration configuration,
-        PenpotLocalSession penpot, CancellationToken ct) => InProject(projectId, db, configuration, ct,
-        async () => Results.Ok(await DiscoverProjectPenpot(projectId, db, penpot, ct)));
+    private static Task<IResult> DiscoverPenpotDestination(Guid projectId, string? fileUrl, DevPrismDbContext db, IConfiguration configuration,
+        PenpotLocalSession penpot, CancellationToken ct) => InProject(projectId, db, configuration, ct, async () =>
+        {
+            var found = await DiscoverProjectPenpot(projectId, db, penpot, ct);
+            if (fileUrl is not null && found.Status == "Ready" &&
+                (!SourceSelection.TryPenpotLink(fileUrl, out var expected, out _, out _)
+                    || !SourceSelection.TryPenpotLink(found.Url, out var actual, out _, out _) || actual != expected))
+                return Results.Ok(new PenpotCanvas.Destination("DifferentTarget"));
+            return Results.Ok(found);
+        });
 
     private static async Task<PenpotCanvas.Destination> DiscoverProjectPenpot(Guid projectId, DevPrismDbContext db, PenpotLocalSession penpot, CancellationToken ct)
     {
@@ -130,7 +137,9 @@ internal static partial class ProjectChatEndpoints
         (string Url, Guid Frame, Guid? Marker)? iteration = attempt is { Provider: SourceSelection.Penpot, Result.Url: var url }
             && SourceSelection.TryPenpotBoard(url, out var frame) ? (url, frame, attempt.CanvasOperation) : null;
         var reference = ReadLink(visual?.BriefDesign);
-        return attempt?.CanvasOperation == operation ? iteration ?? reference ?? ReadLink(brief?.BriefDesign)
+        // Saving a local preview does not change which confirmed link takes precedence.
+        var linkOperation = visual?.VisualPreviewBaseOperation ?? operation;
+        return attempt?.CanvasOperation == linkOperation ? iteration ?? reference ?? ReadLink(brief?.BriefDesign)
             : reference ?? iteration ?? ReadLink(brief?.BriefDesign);
 
         static (string Url, Guid Frame, Guid? Marker)? ReadLink(BriefDesignReference? link)

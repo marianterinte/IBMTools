@@ -32,7 +32,7 @@ export function ProjectBrain({ projectId, text, exclude }: { projectId: string; 
           `${result.data.coverage === 'Partial' ? 'Partial coverage · ' : ''}${result.data.sources} feature records checked locally.`}
         {result.data.coverage !== 'Empty' && !result.data.matches.length ? ' No match in the checked records.' : ''}</p>
         {result.data.matches.length ? <ul className="compact-list">{result.data.matches.map(match => <li key={`${match.featureId}:${match.kind}`}>
-          <strong>{match.kind}</strong> · <Link to={`/projects/${projectId}/features/${match.featureId}`} target="_blank" rel="noreferrer">{match.key}: {match.title}</Link>
+           <strong>{match.kind}</strong> · <Link to={`/projects/${projectId}/features/${match.featureId}`} target="_blank" rel="noreferrer">{match.title}</Link>
           {match.kind === 'Possible conflict' ? <p><strong>Proposed:</strong> {match.proposedExcerpt}</p> : null}
           {' · '}{match.status}<p>{match.excerpt}</p><small>{match.source} · rev. {match.revision}{match.shared.length ? ` · shared terms: ${match.shared.join(', ')}` : ''}</small>
           {match.pull ? <p><a href={match.pull.url} target="_blank" rel="noreferrer">PR #{match.pull.number}</a> · {match.pull.state} (recorded {new Date(match.pull.observedAt).toLocaleString()})

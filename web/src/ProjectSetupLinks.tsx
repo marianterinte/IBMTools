@@ -45,6 +45,8 @@ export function ProjectSetupLinks({ project, canRecheck, onUpdated, inline = fal
         <Badge tone={item.state === 'Created' ? 'good' : 'warning'}>{states[item.state] ?? 'Not confirmed'}</Badge>
         {item.url ? <a className="text-link" href={item.boardViewUrl ?? item.url} target="_blank" rel="noreferrer" aria-label={`Open ${title}`}>Open <Icon name="arrow" /></a>
           : canRecheck && provider ? <Link className="text-link" to={provider.connection} target="_blank" rel="noopener">{item.provider.startsWith('GitHub') ? 'Authorize GitHub' : `Connect ${item.provider}`}</Link> : null}
+        {item.provider === 'Penpot' && item.canvasUrl ? <a className="text-link" href={item.canvasUrl} target="_blank" rel="noreferrer">Open design file in Penpot</a>
+          : item.provider === 'Penpot' && item.url && canRecheck ? <Link className="text-link" to={`/projects/${project.id}/connections?settings=1&provider=penpot`}>Set up design file</Link> : null}
       </li>
     })}</ul>
     {canRecheck && project.integrations.some(item => item.state !== 'Created') ? <button type="button" className="button button-secondary" disabled={recheck.isPending}

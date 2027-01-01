@@ -70,8 +70,9 @@ function desktopCardStatus(check: ReturnType<typeof useDesktopCheck>): CardStatu
   return check.isError ? { label: 'Check failed', tone: 'warning' } : { label: 'Not checked', tone: 'neutral' }
 }
 
-export function McpProfilesPanel({ projectId, projects, projectsLoading, canManageProject }: {
+export function McpProfilesPanel({ projectId, projects, projectsLoading, canManageProject, penpotSpace }: {
   projectId?: string; projects?: ProjectOption[]; projectsLoading?: boolean; canManageProject?: boolean
+  penpotSpace?: { url?: string | null; canvasUrl?: string | null }
 }) {
   const profiles = useMcpProfiles(projectId)
   const cache = useQueryClient()
@@ -159,7 +160,7 @@ export function McpProfilesPanel({ projectId, projects, projectsLoading, canMana
       {card.id === 'GitHubProjects' ? <GitHubProjectsPanel status={github} projectId={projectId} canManageProject={canManageProject}
           projects={projects} projectsLoading={projectsLoading} expanded={expanded === card.id} />
         : card.id === 'PenpotLocal' ? <PenpotLocalPanel status={penpot} projectId={projectId}
-          projects={projects} projectsLoading={projectsLoading} expanded={expanded === card.id} />
+           projects={projects} projectsLoading={projectsLoading} expanded={expanded === card.id} space={penpotSpace} canManageProject={canManageProject} />
         : card.id === 'GrafanaLocal' ? expanded === card.id ? <GrafanaLocalPanel status={grafana} /> : null
         : card.id === 'Figma' ? <>
           <div className="provider-tabs" role="tablist" aria-label="Figma connection type">

@@ -17,6 +17,7 @@ internal static partial class ProjectChatEndpoints
         var visual = project.MapGroup("/features/{featureId:guid}/visual-design");
         visual.MapGet("", ReadFeatureVisual).Produces<FeatureVisual>().Produces(404);
         visual.MapPost("/reference", AttachVisualReference).Produces<VisualFrame>().ProducesValidationProblem().Produces(404).ProducesProblem(409);
+        visual.MapPost("/preview", SaveVisualPreview).WorkstationOnly().Produces(204).ProducesValidationProblem().Produces(404).ProducesProblem(409);
         visual.MapPost("/generate", GenerateFeatureVisual).WorkstationOnly().Produces<CanvasLayout>().ProducesValidationProblem().ProducesProblem(409);
         visual.MapPost("/destination", CheckVisualDestination).WorkstationOnly().Produces<VisualDestination>().ProducesValidationProblem().ProducesProblem(409);
         visual.MapPost("/create", CreateFeatureVisual).WorkstationOnly().Produces<VisualFrame>().ProducesValidationProblem().ProducesProblem(409);
@@ -34,11 +35,38 @@ internal static partial class ProjectChatEndpoints
             var deliveryRow = await db.FeatureDeliveryPlans.AsNoTracking()
                 .SingleOrDefaultAsync(row => row.ProjectId == projectId && row.FeatureId == featureId, ct);
             var deliverySnapshot = deliveryRow is null ? null : ReadWizardSnapshot(deliveryRow);
-            var preview = deliverySnapshot?.DesignPreview;
+            var preview = snapshot?.DesignPreview ?? deliverySnapshot?.DesignPreview;
             var reference = snapshot?.BriefFeatureId == featureId && snapshot.BriefDesign is { } link
                 && TryBriefDesign(link.Provider, link.ScopeKey, out var selection) ? new VisualFrame(selection.Provider, selection.SourceUrl) : null;
             return Results.Ok(new FeatureVisual(item.Version, item.LifecycleRevision ?? 0, item.DesignOperationId, confirmed?.Result,
-                confirmed?.Layout ?? preview, reference, ImplementationPenpotFrame(snapshot, deliverySnapshot, item.DesignOperationId)?.Url));
+                confirmed?.Layout ?? preview, reference, ImplementationPenpotFrame(snapshot, deliverySnapshot, item.DesignOperationId)?.Url,
+                confirmed is not null ? snapshot?.DesignPreview : null));
+        });
+
+    /// <summary>Saves a local preview without replacing a confirmed frame or changing the delivery.</summary>
+    private static Task<IResult> SaveVisualPreview(Guid projectId, Guid featureId, VisualPreviewInput input, DevPrismDbContext db,
+        IConfiguration config, IbmProfiles profiles, TimeProvider clock, CancellationToken ct) => InProject(projectId, db, config, ct, async () =>
+        {
+            IbmProfiles.ProbeCredential? credential = null;
+            profiles.Find(IbmProfiles.CodingAgents)?.PrepareTest(out credential);
+            if (!ValidCanvas(input.Layout, credential?.ApiKey)) return Invalid("design", "Review a valid visual draft without credentials before saving.");
+            var item = await VisualFeature(projectId, featureId, db, ct);
+            if (item is null) return Results.NotFound();
+            if (!MatchesVisualRevision(item, input.Version, input.LifecycleRevision, input.PreviousOperation)) return VisualChanged();
+
+            var prior = await ReadVisualSnapshot(item, db, ct);
+            var operation = Guid.NewGuid();
+            var proposal = new PlanningProposal(item.Kind, item.Name, item.Description, [], [], []);
+            var snapshot = new WizardSnapshot(item.Description, "", "", Guid.Empty, "", 0, "", [], false, proposal,
+                BriefFeatureId: featureId, BriefDesign: prior?.BriefDesign, VisualAttempt: prior?.VisualAttempt,
+                DesignPreview: input.Layout, VisualPreviewBaseOperation: prior?.VisualPreviewBaseOperation ?? item.DesignOperationId);
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            if (await SetVisualOperation(item, operation, db, ct) != 1) return VisualChanged();
+            db.FeatureDeliveryPlans.Add(new() { Id = operation, ProjectId = projectId, State = "VisualPreview",
+                Snapshot = JsonSerializer.Serialize(snapshot), UpdatedAt = DatabaseTime(clock) });
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return Results.NoContent();
         });
 
     /// <summary>Attaches one local reference to the current feature revision without calling either design provider.</summary>
@@ -61,13 +89,11 @@ internal static partial class ProjectChatEndpoints
             var operation = Guid.NewGuid();
             var prior = await ReadVisualSnapshot(item, db, ct);
             await using var tx = await db.Database.BeginTransactionAsync(ct);
-            var updated = await db.Features.Where(row => row.ProjectId == projectId && row.Id == featureId && row.Version == input.Version
-                && (row.LifecycleRevision ?? 0) == input.LifecycleRevision && row.DoneAt == null && row.ArchivedAt == null
-                && row.DesignOperationId == input.PreviousOperation).ExecuteUpdateAsync(update => update.SetProperty(row => row.DesignOperationId, operation), ct);
-            if (updated != 1) return VisualChanged();
+            if (await SetVisualOperation(item, operation, db, ct) != 1) return VisualChanged();
             var proposal = new PlanningProposal(item.Kind, item.Name, item.Description, [], [], []);
             var snapshot = new WizardSnapshot(item.Description, "", "", Guid.Empty, "", 0, "", [], false, proposal,
-                BriefFeatureId: featureId, BriefDesign: new(selection.Provider, selection.ScopeKey), VisualAttempt: prior?.VisualAttempt);
+                BriefFeatureId: featureId, BriefDesign: new(selection.Provider, selection.ScopeKey), VisualAttempt: prior?.VisualAttempt,
+                DesignPreview: prior?.DesignPreview);
             db.FeatureDeliveryPlans.Add(new() { Id = operation, ProjectId = projectId, State = "VisualReference",
                 Snapshot = JsonSerializer.Serialize(snapshot), UpdatedAt = DatabaseTime(clock) });
             await db.SaveChangesAsync(ct);
@@ -109,7 +135,7 @@ internal static partial class ProjectChatEndpoints
                 || !MatchesVisualRevision(latest, input.Version, input.LifecycleRevision, input.PreviousOperation)) return VisualChanged();
             var prompt = JsonSerializer.Serialize(new { request, context, penpotLibrary = library }, DesignPromptJson);
             var result = await model.GenerateFeatureDesign(credential, prompt, visual: true, ct,
-                new(projectId, "Visual design", Feature: featureId, Actor: db.WorkspaceUserId), library);
+                new(projectId, "Visual design", Feature: featureId, Actor: db.WorkspaceUserId), context.Pattern, library);
             return result is { State: TestState.Succeeded, Layout: { } layout } ? Results.Ok(layout) : DesignDraftProblem(result, true);
         });
 
@@ -227,10 +253,7 @@ internal static partial class ProjectChatEndpoints
                 using var save = new CancellationTokenSource(TimeSpan.FromSeconds(12));
                 var token = save.Token;
                 await using var transaction = await db.Database.BeginTransactionAsync(token);
-                var attached = await db.Features.Where(row => row.ProjectId == projectId && row.Id == featureId && row.Version == input.Version
-                    && (row.LifecycleRevision ?? 0) == input.LifecycleRevision && row.DoneAt == null && row.ArchivedAt == null
-                    && row.DesignOperationId == input.PreviousOperation).ExecuteUpdateAsync(update =>
-                        update.SetProperty(row => row.DesignOperationId, input.Operation), token);
+                var attached = await SetVisualOperation(item, input.Operation, db, token);
                 if (attached != 1) return Conflict("The frame was created, but the feature changed. Review the current feature before attaching a new design.");
                 receipt!.Snapshot = JsonSerializer.Serialize(ReadWizardSnapshot(receipt) with { VisualAttempt = attempt with { Result = frame, CanvasOperation = input.Operation } });
                 await SaveWizardStage(db, receipt, "VisualConfirmed", clock, token);
@@ -258,12 +281,12 @@ internal static partial class ProjectChatEndpoints
     private static Task<FeatureRecord?> VisualFeature(Guid projectId, Guid featureId, DevPrismDbContext db, CancellationToken ct) =>
         db.Features.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId && row.Id == featureId, ct);
 
-    /// <summary>Reads the latest confirmed visual receipt, which can carry both a frame and an independent link.</summary>
+    /// <summary>Reads the latest saved visual state independently of the delivery plan.</summary>
     private static async Task<WizardSnapshot?> ReadVisualSnapshot(FeatureRecord item, DevPrismDbContext db, CancellationToken ct)
     {
         if (item.DesignOperationId is not Guid operation) return null;
         var receipt = await db.FeatureDeliveryPlans.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == item.ProjectId && row.Id == operation
-            && (row.State == "VisualConfirmed" || row.State == "VisualReference"), ct);
+            && (row.State == "VisualConfirmed" || row.State == "VisualReference" || row.State == "VisualPreview"), ct);
         if (receipt is null) return null;
         var snapshot = ReadWizardSnapshot(receipt);
         // Old confirmed operations stored the marker in the receipt ID, not in the visual attempt.
@@ -274,6 +297,12 @@ internal static partial class ProjectChatEndpoints
     private static bool MatchesVisualRevision(FeatureRecord item, long version, long lifecycle, Guid? previous) =>
         item.ArchivedAt is null && item.DoneAt is null && item.Version == version && (item.LifecycleRevision ?? 0) == lifecycle
         && item.DesignOperationId == previous;
+
+    private static Task<int> SetVisualOperation(FeatureRecord item, Guid operation, DevPrismDbContext db, CancellationToken ct) =>
+        db.Features.Where(row => row.ProjectId == item.ProjectId && row.Id == item.Id && row.Version == item.Version
+            && (row.LifecycleRevision ?? 0) == (item.LifecycleRevision ?? 0) && row.DoneAt == null && row.ArchivedAt == null
+            && row.DesignOperationId == item.DesignOperationId)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.DesignOperationId, operation), ct);
 
     private static string FigmaUrl(string key, string node) => $"https://www.figma.com/design/{key}?node-id={node.Replace(':', '-')}";
 
@@ -297,7 +326,8 @@ internal static partial class ProjectChatEndpoints
         long Version, long LifecycleRevision, Guid? PreviousOperation);
     internal sealed record VisualFrame(string Provider, string Url);
     internal sealed record FeatureVisual(long Version, long LifecycleRevision, Guid? Operation, VisualFrame? Frame, CanvasLayout? Layout, VisualFrame? Reference = null,
-        string? ImplementationPenpotUrl = null);
+        string? ImplementationPenpotUrl = null, CanvasLayout? SavedPreview = null);
+    internal sealed record VisualPreviewInput(long Version, long LifecycleRevision, Guid? PreviousOperation, CanvasLayout? Layout);
     internal sealed record VisualReferenceInput(long Version, long LifecycleRevision, Guid? PreviousOperation, Guid? SelectionId, string? Provider, string? Url);
     internal sealed record FeatureVisualAttempt(Guid FeatureId, Guid Actor, string Provider, string Url, string? PageId, CanvasLayout Layout,
         long Version, long LifecycleRevision, Guid? PreviousOperation, VisualFrame? Result = null, Guid? CanvasOperation = null);

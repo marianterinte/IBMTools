@@ -34,6 +34,10 @@
 .wizard-context details > summary { cursor: pointer; font-weight: 650; }
 .wizard-context details > .button { margin-top: .7rem; }
 .feature-wizard .feature-design-actions { padding-bottom: var(--delivery-gap); }
+.feature-wizard .feature-designer > [hidden] { display: none; }
+.design-substeps { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 12px 0; list-style: none; }
+.design-substeps li { border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; color: var(--muted); }
+.design-substeps li[aria-current='step'] { border-color: var(--delivery-edge); background: var(--delivery-tint); color: var(--text); font-weight: 650; }
 .wizard-card { padding: clamp(14px, 2vw, 24px); min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); overflow-wrap: anywhere; }
 .wizard-card h2, .wizard-card h3, .wizard-card p { margin: 0; }
 .wizard-card > p + p { margin-top: 10px; }

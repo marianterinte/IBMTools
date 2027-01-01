@@ -8,9 +8,9 @@ Deschide sursa separat pentru a păstra draftul. Poți salva propunerea înainte
 
 - **No feature records yet.** Proiectul nu are fișe de comparat în această căutare. Poți salva cererea și începe să construiești memoria proiectului.
 - **No match in the checked records.** Căutarea a rulat. Dacă apare și **Partial coverage**, o parte din surse sau rezultate a fost omisă din cauza limitelor.
-- **Possible duplicate**, **Overlap** sau **Possible conflict**. Citește fragmentul sursă și revizia înainte să decizi dacă adaptezi o cerință existentă, adaugi una nouă sau ceri clarificări. Dacă apare un PR, verifică și data observației.
+- **Similar feature**, **Possible duplicate**, **Overlap** sau **Possible conflict**. Citește fragmentul sursă și revizia înainte să decizi dacă adaptezi o cerință existentă, adaugi una nouă sau ceri clarificări. Dacă apare un PR, verifică și data observației.
 
-[Componenta de căutare](../web/src/ProjectBrain.tsx) așteaptă aproximativ 550 ms după tastare și începe de la 8 caractere. [Backendul](../src/DevPrism.Api/Features/ProjectBrain.cs) compară cu până la 300 de feature-uri recente și un set limitat de decizii aprobate; afișează cel mult cinci potriviri. Folosește asemănarea termenilor și indicii de negație pentru conflictele posibile. Căutarea citește datele disponibile local, inclusiv observațiile despre PR deja înregistrate.
+[Componenta de căutare](../web/src/ProjectBrain.tsx) așteaptă aproximativ 550 ms după tastare și începe de la 8 caractere. [Backendul](../src/DevPrism.Api/Features/ProjectBrain.cs) compară cu până la 300 de feature-uri recente și un set limitat de decizii aprobate; afișează cel mult cinci potriviri. Normalizează diacriticele și folosește echivalențe RO/EN, de exemplu „adăuga un produs” și „add product”. Aceeași acțiune și același obiect contează mai mult decât cuvintele comune dintre „adăugare produs” și „căutare produse”. Căutarea citește și observațiile despre PR deja înregistrate.
 
 La **Generate specification with AI** și **Generate visual draft with IBM**, Prism adaugă și numele proiectului, un eșantion din registru și fragmente de cod de la un commit verificat. Această citire are loc la generare, cu acord; nu este o indexare continuă. Vezi [contextul folosit la generare](design.md#contextul-folosit-la-generare).
 

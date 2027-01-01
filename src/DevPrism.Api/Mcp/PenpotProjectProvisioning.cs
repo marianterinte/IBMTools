@@ -41,6 +41,26 @@ internal static partial class PenpotLocal
     internal static string DesignProjectUrl(Guid team, Guid project) =>
         $"{SourceSelection.PenpotOrigin}/?screen=dashboard-files&team-id={team:D}&project-id={project:D}";
 
+    internal static async Task CreateDesignFile(Guid project, string name, string token, CancellationToken ct) =>
+        await Read("create-file", new { projectId = project, name }, token, ct);
+
+    internal static async Task<(string Status, Guid? File)> FindDesignFile(Guid project, string name, string token, CancellationToken ct)
+    {
+        var (status, files) = await Read("get-project-files", new { projectId = project }, token, ct, array: true);
+        if (status != "Ready") return (status, null);
+        var matches = files.EnumerateArray().Where(item => McpJson.Text(item, "name") == name)
+            .Select(item => Guid.TryParse(McpJson.Text(item, "id"), out var id) ? id : Guid.Empty).Take(2).ToArray();
+        return matches switch
+        {
+            [] => ("Missing", null),
+            [var id] when id != Guid.Empty => ("Ready", id),
+            _ => ("Unverified", null),
+        };
+    }
+
+    internal static string DesignFileUrl(Guid team, Guid file) =>
+        $"{SourceSelection.PenpotOrigin}/?screen=workspace&file-id={file:D}&team-id={team:D}";
+
     internal static async Task<bool> DesignProjectContainsFile(Guid project, Guid file, string token, CancellationToken ct)
     {
         var (status, files) = await Read("get-project-files", new { projectId = project }, token, ct, array: true);

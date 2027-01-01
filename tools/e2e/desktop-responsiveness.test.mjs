@@ -564,15 +564,18 @@ test('New feature passes the request to optional design and restores it on retur
     assert.equal(await page.getByText('What happens next', { exact: true }).count(), 0)
     assert.equal(await page.getByLabel('Figma frame').count(), 0)
     await page.getByRole('button', { name: 'Next', exact: true }).click()
+    assert.equal(await page.getByLabel('Specification', { exact: true }).inputValue(), request.slice(0, 2000))
+    await page.getByLabel('Feature name', { exact: true }).fill('Room overlap rule')
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
     await page.getByLabel('Design option').selectOption('manual')
     const steps = page.getByRole('list', { name: 'Delivery steps' })
     assert.match(await steps.locator('[aria-current="step"]').innerText(), /Design/)
     assert.equal(await page.getByRole('button', { name: 'Use specification only', exact: true }).count(), 0)
-    assert.equal(await page.getByLabel('Specification', { exact: true }).inputValue(), request.slice(0, 2000))
     assert.equal(await page.getByLabel('Provider', { exact: true }).inputValue(), 'PenpotLocal')
     assert.deepEqual(await page.getByLabel('Provider', { exact: true }).locator('option').allTextContents(), ['Penpot'])
     assert.equal(new URL(page.url()).pathname, `${features}/new`)
-    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Back', exact: true }).click()
     assert.equal(await page.getByLabel('Describe the feature').inputValue(), request)
   }, async path => path === api ? { json: { ...project, integrations: [{ provider: 'Penpot', state: 'Created', url: 'http://127.0.0.1:9001/' }] } } : undefined)
 })
@@ -590,18 +593,22 @@ test('New feature previews Penpot design in the wizard and saves it without a ca
     await page.goto(`${origin}${projectPath}/features/new`)
     await page.getByLabel('Describe the feature').fill('Make an accessible room reservation form.')
     await page.getByRole('button', { name: 'Next', exact: true }).click()
-    await page.getByLabel('Design option').selectOption('penpot-ai')
-    assert.equal(await page.getByRole('link', { name: 'Open Penpot', exact: true }).getAttribute('href'), 'http://127.0.0.1:9001/')
-    await page.getByText('No Penpot editor tab is connected to MCP yet.').waitFor()
-    await page.getByRole('button', { name: 'Check Penpot destination' }).click()
-    await page.getByText('Check finished.', { exact: false }).waitFor()
-    assert.equal(destinationChecks, 2)
     const brief = page.getByRole('region', { name: 'Feature brief' })
     const specAction = brief.getByRole('button', { name: 'Generate specification with AI' })
     assert.equal(await specAction.evaluate(button => Boolean(button.closest('.panel-heading'))), true)
     await page.getByLabel('Feature name', { exact: true }).fill('Room reservation form')
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByLabel('Design option').selectOption('penpot-ai')
+    assert.equal(await page.getByRole('link', { name: 'Open Penpot project', exact: true }).getAttribute('href'), 'http://127.0.0.1:9001/')
+    await page.getByText('No Penpot editor tab is connected to MCP yet.').waitFor()
+    await page.getByRole('button', { name: 'Check Penpot destination' }).click()
+    await page.getByText('Check finished.', { exact: false }).waitFor()
+    assert.equal(destinationChecks, 2)
     await page.getByRole('button', { name: 'Generate visual draft with IBM' }).click()
     await page.getByRole('img', { name: 'Proposed Penpot frame' }).waitFor()
+    await page.getByText('Prism preview only · not saved in Penpot', { exact: true }).waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Save this preview in Penpot' }).count(), 0)
     await page.getByRole('button', { name: 'View full screen' }).click()
     await page.getByRole('dialog', { name: 'Penpot design preview' }).waitFor()
     await page.getByRole('button', { name: 'Close preview' }).click()
@@ -645,6 +652,54 @@ test('New feature previews Penpot design in the wizard and saves it without a ca
   })
 })
 
+test('New feature saves the existing preview to the verified Penpot file without regenerating', async () => {
+  const penpotProject = 'http://127.0.0.1:9001/?screen=dashboard-files&team-id=team&project-id=project'
+  const penpotPage = 'http://127.0.0.1:9001/?screen=workspace&file-id=file&page-id=page'
+  const frameUrl = `${penpotPage}&board-id=frame`
+  const layout = { width: 800, height: 500, background: '#FFFFFF', layers: [
+    { kind: 'rect', x: 24, y: 24, width: 752, height: 452, color: '#F8FAFC' },
+    { kind: 'text', x: 48, y: 48, width: 360, height: 48, color: '#111827', text: 'Reserve a room', fontSize: 28 },
+  ] }
+  let connected = false
+  let generations = 0
+  const writes = []
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/features/new`)
+    await page.getByLabel('Describe the feature').fill('Add a room reservation form.')
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByLabel('Feature name', { exact: true }).fill('Room reservation form')
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByLabel('Design option').selectOption('penpot-ai')
+    assert.equal(await page.getByRole('link', { name: 'Open Penpot project' }).getAttribute('href'), penpotProject)
+    await page.getByRole('button', { name: 'Generate visual draft with IBM' }).click()
+    await page.getByText('Prism preview only · not saved in Penpot', { exact: true }).waitFor()
+    assert.equal(writes.length, 0)
+    connected = true
+    await page.getByRole('button', { name: 'Check Penpot destination' }).click()
+    await page.getByRole('button', { name: 'Save this preview in Penpot' }).click()
+    await page.getByText('Saved in Penpot', { exact: true }).waitFor()
+    assert.ok((await page.getByRole('link', { name: 'Open frame in Penpot', exact: true }).evaluateAll(links => links.map(link => link.href))).includes(frameUrl))
+    assert.equal(generations, 1)
+    assert.equal(writes.length, 1)
+    assert.equal(writes[0].approved, true)
+    assert.equal(writes[0].targetUrl, penpotPage)
+    assert.deepEqual(writes[0].layout, layout)
+  }, async (path, request) => {
+    if (path === api) return { json: { ...project, integrations: [{ provider: 'Penpot', state: 'Created', url: penpotProject }] } }
+    if (path === `${api}/feature-briefs/penpot/destination`) return { json: connected
+      ? { status: 'Ready', url: penpotPage, fileName: 'Rooms', pageName: 'Home' } : { status: 'PluginNotConnected' } }
+    if (path === `${api}/feature-briefs/generate`) {
+      generations++
+      return { json: { layout } }
+    }
+    if (path === `${api}/feature-briefs/penpot`) {
+      writes.push(request.postDataJSON())
+      return { json: { designOperationId: 'test-operation', url: frameUrl, frameId: 'frame' } }
+    }
+  })
+})
+
 test('New feature exposes a grounded specification without a visual design', async () => {
   const idea = 'Fa-mi o lista cu produse pe homepage.'
   const specification = { title: 'Lista de piese auto', description: 'Adaugă catalogul de piese după hero.', criteria: ['Afișează produsele existente.'] }
@@ -653,17 +708,21 @@ test('New feature exposes a grounded specification without a visual design', asy
     await page.getByLabel('Describe the feature').fill(idea)
     await page.getByRole('button', { name: 'Next', exact: true }).click()
     await page.getByRole('button', { name: 'Generate specification with AI' }).click()
-    await page.getByText('Project context used for this draft').click()
-    await page.getByRole('link', { name: 'schema · db/schema.sql' }).waitFor()
     await page.getByRole('button', { name: 'Use suggested specification' }).click()
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByRole('heading', { name: 'Overlaps existing work' }).waitFor()
+    await page.getByText('Project context used for this draft').click()
+    await page.getByRole('link', { name: 'schema · db/schema.sql' }).first().waitFor()
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
     await page.getByRole('button', { name: 'Save specification', exact: true }).click()
     await page.getByRole('heading', { name: specification.title }).waitFor()
     assert.equal(await page.getByText('Design reference selected.').count(), 0)
   }, async (path, request) => {
     if (path !== `${api}/feature-briefs/generate`) return
     assert.equal(request.postDataJSON().idea, idea)
-    return { json: { specification, context: { registry: 'Sampled', repository: 'Ready', schema: 'SampledFromCode', commit: 'a'.repeat(40),
-      limited: true, sources: [{ label: 'schema · db/schema.sql', url: 'https://github.com/example/rooms/blob/a/db/schema.sql' }] } } }
+    return { json: { specification, assessment: { fit: 'overlap', summary: 'Extend the current catalog.', evidenceIds: [1], assumptions: [] },
+      context: { registry: 'Sampled', repository: 'Ready', schema: 'SampledFromCode', commit: 'a'.repeat(40),
+      limited: true, sources: [{ label: 'schema · db/schema.sql', url: 'https://github.com/example/rooms/blob/a/db/schema.sql', evidenceId: 1 }] } } }
   })
 })
 
@@ -685,7 +744,7 @@ test('A saved feature reopens Design, regenerates, and exposes the confirmed Pen
     await page.getByRole('link', { name: 'Open design', exact: true }).click()
     await page.waitForURL(`${origin}${featurePath}?tab=design`)
     const design = page.getByRole('region', { name: 'Visual design iterations' })
-    await design.getByText('Preview saved in Prism.', { exact: false }).waitFor()
+    await design.getByRole('heading', { name: 'Preview saved in Prism', exact: true }).waitFor()
     assert.equal(await design.getByRole('link', { name: 'Open project in Penpot' }).getAttribute('href'), penpotProject)
     assert.equal(await design.getByRole('link', { name: 'Open frame in Penpot', exact: true }).count(), 0)
     await design.getByLabel('Design notes (optional)').fill('Keep the heading visible.')
@@ -693,7 +752,7 @@ test('A saved feature reopens Design, regenerates, and exposes the confirmed Pen
     await design.getByRole('img', { name: 'Proposed feature design' }).getByText('Updated reservation design').waitFor()
     await design.getByRole('button', { name: 'Check destination', exact: true }).click()
     assert.equal(await design.getByRole('link', { name: 'Open destination in Penpot' }).getAttribute('href'), penpotPage)
-    await design.getByRole('button', { name: 'Review frame creation', exact: true }).click()
+    await design.getByRole('button', { name: 'Save design to Penpot', exact: true }).click()
     assert.equal(writes.length, 0)
     await page.getByRole('dialog', { name: 'Create frame in Penpot?' }).getByRole('button', { name: 'Create or confirm frame', exact: true }).click()
     assert.equal(await design.getByRole('link', { name: 'Open frame in Penpot', exact: true }).getAttribute('href'), frameUrl)
@@ -721,6 +780,45 @@ test('A saved feature reopens Design, regenerates, and exposes the confirmed Pen
       writes.push(body)
       const frame = { provider: 'PenpotLocal', url: frameUrl }
       visual = { ...visual, operation: body.operation, frame, layout: regenerated, implementationPenpotUrl: frameUrl }
+      return { json: frame }
+    }
+  })
+})
+
+test('A saved preview automatically checks the shared Penpot file and opens the feature frame after confirmation', async () => {
+  const penpot = 'http://127.0.0.1:9001/'
+  const space = `${penpot}?screen=dashboard-files&team-id=team&project-id=project`
+  const file = `${penpot}?screen=workspace&file-id=file&team-id=team`
+  const destination = `${file}&page-id=page`
+  const frame = { provider: 'PenpotLocal', url: `${destination}&board-id=frame` }
+  const layout = { width: 800, height: 500, background: '#FFFFFF', layers: [
+    { kind: 'text', x: 48, y: 48, width: 320, height: 48, color: '#111827', text: 'Existing design', fontSize: 28 },
+  ] }
+  let visual = { layout, version: 1, lifecycleRevision: 0 }
+  const visualPath = `${featureApi}/visual-design`
+  await withPage(async page => {
+    await page.goto(`${origin}${featurePath}?tab=design`)
+    const design = page.getByRole('region', { name: 'Visual design iterations' })
+    assert.equal(await design.getByRole('link', { name: 'Open destination in Penpot' }).getAttribute('href'), destination)
+    await design.getByRole('button', { name: 'Save design to Penpot', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Create or confirm frame' }).click()
+    await page.reload()
+    assert.equal(await design.getByRole('link', { name: 'Open frame in Penpot', exact: true }).getAttribute('href'), frame.url)
+    await page.goto(`${origin}${projectPath}/connections?settings=1&provider=penpot`)
+    const settings = page.getByRole('region', { name: 'Spațiul Penpot al proiectului' })
+    assert.equal(await settings.getByRole('link', { name: space }).getAttribute('href'), space)
+    assert.equal(await settings.getByRole('link', { name: 'Deschide fișierul de design' }).getAttribute('href'), file)
+  }, async (path, request) => {
+    if (path === api) return { json: { ...project, integrations: [{ provider: 'Penpot', state: 'Created', url: space, canvasUrl: file }] } }
+    if (path === visualPath) return { json: visual }
+    if (path === `${visualPath}/destination`) {
+      if (!visual.frame) assert.equal(request.postDataJSON().url, file)
+      return { json: { status: 'Ready', url: destination, name: 'Home' } }
+    }
+    if (path === `${visualPath}/create`) {
+      assert.deepEqual(request.postDataJSON().layout, layout)
+      assert.equal(request.postDataJSON().approved, true)
+      visual = { ...visual, frame, implementationPenpotUrl: frame.url }
       return { json: frame }
     }
   })
@@ -763,11 +861,17 @@ test('New feature saves the selected design before preparing a plan for that sam
     await page.goto(`${origin}${projectPath}/features/new`)
     await page.getByLabel('Describe the feature').fill(description)
     await page.getByRole('button', { name: 'Next', exact: true }).click()
-    await page.getByLabel('Design option').selectOption('manual')
     await page.getByLabel('Feature name', { exact: true }).fill(title)
     await page.getByLabel('Specification', { exact: true }).fill(description)
     await page.getByLabel('Acceptance criteria').fill(proposal.acceptanceCriteria[0])
-    await page.getByLabel('Design link', { exact: true }).fill('http://127.0.0.1:9001/?file-id=11111111-1111-4111-8111-111111111111&page-id=22222222-2222-4222-8222-222222222222')
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByLabel('Design option').selectOption('manual')
+    const link = 'http://127.0.0.1:9001/?file-id=11111111-1111-4111-8111-111111111111&page-id=22222222-2222-4222-8222-222222222222'
+    await page.getByLabel('Design link', { exact: true }).fill(link)
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    assert.equal(await page.getByLabel('Design link', { exact: true }).inputValue(), link)
     await page.getByRole('button', { name: 'Save design', exact: true }).click()
     await page.getByRole('heading', { name: 'Review feature', exact: true }).waitFor()
     assert.deepEqual(actions, [])
@@ -1097,7 +1201,7 @@ test('a delayed specification is a suggestion and never overwrites the current e
     const specification = page.getByLabel('Specification', { exact: true })
     await idea.fill('Draft A')
     await page.getByRole('button', { name: 'Generate specification with AI' }).click()
-    await page.getByRole('button', { name: /Generating specification/ }).waitFor()
+    await page.getByRole('button', { name: 'Reviewing project and drafting…' }).waitFor()
     await idea.fill('Draft B')
     await specification.fill('My latest specification')
     pending.release({ json: { specification: { title: 'Suggested title', description: 'Suggested description', criteria: [] } } })

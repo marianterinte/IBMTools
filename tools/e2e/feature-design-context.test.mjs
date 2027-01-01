@@ -41,6 +41,12 @@ test('Design drafts send the auto-parts registry, committed UI, API and schema t
     assert.equal(spec.data.context.schema, 'SampledFromCode')
     assert.match(spec.data.context.commit, /^[0-9a-f]{40}$/)
     assert.ok(spec.data.context.sources.some(source => source.label === 'schema · db/schema.sql'))
+    assert.equal(spec.data.assessment.fit, 'fits')
+    assert.ok(spec.data.context.sources.some(source => source.label === 'schema · db/schema.sql'
+      && spec.data.assessment.evidenceIds.includes(source.evidenceId)))
+    const invalidFit = await request(generation, { usageGroup, idea: `${idea} fixture-invalid-citation`, allowIbm: true })
+    assert.equal(invalidFit.status, 502)
+    assert.match(invalidFit.data.title, /fit assessment could not be validated/)
     const visual = await request(generation, { usageGroup, ...spec.data.specification, visual: true, allowIbm: true })
     assert.equal(visual.status, 200, visual.data.title)
     assert.equal(visual.data.layout.layers[1].text, 'Catalog piese auto')
@@ -53,5 +59,19 @@ test('Design drafts send the auto-parts registry, committed UI, API and schema t
     const feature = `${path}/features/${linked.data.featureId}`
     assert.equal((await request(`${feature}/delivery/design`, undefined, 'GET')).data.url, penpot)
     assert.equal((await request(`${feature}/visual-design`, undefined, 'GET')).data.implementationPenpotUrl, penpot)
+
+    const createFeature = (key, name, description) => request(`${path}/features`, { key, name, description })
+    const add = await createFeature('add-product', 'Adăugare produs nou în lista de produse', 'Adaugă un produs în catalog.')
+    assert.equal(add.status, 201)
+    assert.equal((await createFeature('search-products', 'Căutare produse', 'Caută produse în catalog.')).status, 201)
+    assert.equal((await createFeature('contact', 'Contact', 'Afișează datele de contact.')).status, 201)
+    const text = 'Implementează un modal în care pot adăuga un produs cu numele produsului, o poză și un preț.'
+    const local = await request(`${path}/feature-memory/check`, { text })
+    assert.equal(local.status, 200)
+    assert.equal(local.data.matches[0].featureId, add.data.id)
+    assert.ok(!local.data.matches.some(item => ['search-products', 'contact'].includes(item.key)))
+    const semantic = await request(`${path}/feature-memory/semantic`, { text })
+    assert.equal(semantic.status, 200)
+    assert.deepEqual(semantic.data.sources.map(source => source.featureId), [add.data.id])
   } finally { await browser.close() }
 })

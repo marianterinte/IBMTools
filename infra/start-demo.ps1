@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 # Documentation V2.0/08-demo-local.md — one-command startup on a provisioned Windows workstation.
 [CmdletBinding()]
-param([switch]$Restart, [switch]$PrismOnly, [switch]$NoBrowser)
+param([switch]$Restart, [switch]$PrismOnly, [switch]$NoBrowser, [switch]$UseRunningPostgres)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -98,6 +98,10 @@ function Get-PrismListeners {
 }
 
 function Start-Postgres {
+    if ($UseRunningPostgres) {
+        Write-Host 'Using the existing PostgreSQL endpoint; Prism will verify the configured database.'
+        return
+    }
     $name = $profile.Starter.PostgresService
     if ([string]::IsNullOrWhiteSpace($name)) { return }
     $service = Get-Service -Name $name
@@ -168,7 +172,8 @@ function Start-Prism {
         Invoke-Step 'Installing frontend dependencies' { & $npm --prefix web ci }
         Set-Content -LiteralPath $stamp -Value $fingerprint
     }
-    Invoke-Step 'Building frontend' { & $npm --prefix web run build }
+    Invoke-Step 'Checking frontend types' { & $node web/node_modules/typescript/bin/tsc -b web/tsconfig.json }
+    Invoke-Step 'Building frontend' { & $node web/node_modules/vite/bin/vite.js build web --config web/vite.config.ts }
     Invoke-Step 'Publishing Prism' { & $dotnet publish src/DevPrism.Api/DevPrism.Api.csproj -c Release -o $output -p:RestoreLockedMode=true }
     if (Test-Path -LiteralPath $profilePath -PathType Leaf) {
         Copy-Item -LiteralPath $profilePath -Destination (Join-Path $output 'appsettings.Production.json')
@@ -195,7 +200,7 @@ function Start-Prism {
             }
             if (@(Get-PrismListeners).Count) { throw 'Port 5081 is still occupied.' }
             $process = Start-Process $dotnet -ArgumentList 'DevPrism.Api.dll' -Environment $environment -WorkingDirectory $output `
-                -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+                -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
         }
         @{ ProcessId = $process.Id; Started = $process.StartTime.ToUniversalTime().ToString('o');
            Revision = $revision; Demo = !$PrismOnly } | ConvertTo-Json | Set-Content -LiteralPath $pidPath
@@ -246,7 +251,7 @@ function Start-PenpotMcp {
         $node = Find-Executable "node-v$nodeVersion-win-x64/node.exe" 'node.exe'
         if ((& $node --version) -ne "v$nodeVersion") { throw "Node.js $nodeVersion is required (see .node-version)." }
         $nodeDir = Split-Path -Parent $node
-        $process = Start-Process $ps -ArgumentList @('-NoProfile', '-File', ('"' + $script + '"')) -WorkingDirectory $root -PassThru -WindowStyle Hidden `
+        $process = Start-Process $ps -ArgumentList @('-NoProfile', '-File', ('"' + $script + '"')) -WorkingDirectory $root -PassThru -NoNewWindow `
             -Environment @{ Path = "$nodeDir;$env:Path" } `
             -RedirectStandardOutput (Join-Path $local 'starter-penpot-mcp.stdout.log') -RedirectStandardError (Join-Path $local 'starter-penpot-mcp.stderr.log')
         if (!(Wait-Http $manifest 60)) { throw "Plugin manifest not ready (process $($process.Id)). See .local/starter-penpot-mcp.stderr.log." }

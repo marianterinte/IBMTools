@@ -6,6 +6,7 @@ import { penpotApi as api, penpotCardStatus, penpotRequest as request, penpotSta
 import { ProviderSourceLinks } from './ProviderConnections'
 import { Badge, Icon, type ProjectOption } from './WorkspaceUi'
 import { featureDeliveryRequest } from './featureDeliveryApi'
+import type { DeliveryProject } from './ProjectDelivery'
 
 const penpotUrl = 'http://127.0.0.1:9001/'
 type FileDetails = { name: string; pages?: number | null; shapes?: number | null; components?: number | null; revision?: number | null }
@@ -19,6 +20,7 @@ function canvasStatus(status: string) {
     case 'PluginNotConnected': return 'Serverul MCP răspunde, dar niciun editor Penpot nu este conectat.'
     case 'MultipleSessions': return 'Lasă conectat prin MCP doar tabul cu pagina dorită.'
     case 'EditorRequired': return 'Deschide un fișier de design în tabul Penpot conectat.'
+    case 'OutsideDesignSpace': return 'Editorul conectat are deschis un fișier din alt proiect Penpot.'
     case 'McpUnavailable': return 'Serverul local Penpot MCP nu răspunde.'
     case 'ConnectPenpotAccount':
     case 'TeamUnverified': return 'Verifică în această pagină contul Penpot; Prism are nevoie de el pentru a confirma echipa fișierului.'
@@ -40,8 +42,9 @@ function statusText(status: string) {
   }
 }
 
-export function PenpotLocalPanel({ status, projectId, projects, projectsLoading, expanded }: {
+export function PenpotLocalPanel({ status, projectId, projects, projectsLoading, expanded, space, canManageProject }: {
   status: ReturnType<typeof usePenpotStatus>; projectId?: string; projects?: ProjectOption[]; projectsLoading?: boolean; expanded: boolean
+  space?: { url?: string | null; canvasUrl?: string | null }; canManageProject?: boolean
 }) {
   const id = useId()
   const cache = useQueryClient()
@@ -115,7 +118,7 @@ export function PenpotLocalPanel({ status, projectId, projects, projectsLoading,
           read.reset()
           connection.mutate('disconnect')
         }}>Deconectează pe acest PC</button> : null}
-      <a className="text-link" href={penpotUrl} target="_blank" rel="noopener noreferrer">Deschide Penpot <Icon name="arrow" /></a>
+      <a className="text-link" href={space?.url ?? penpotUrl} target="_blank" rel="noopener noreferrer">{space?.url ? 'Deschide proiectul în Penpot' : 'Deschide Penpot'} <Icon name="arrow" /></a>
     </div>
     {state?.checkedAt ? <p className="secondary">Ultima verificare: {new Date(state.checkedAt).toLocaleString('ro-RO')}</p> : null}
     {state && !state.canEdit ? <p className="notice">Salvarea tokenului necesită stocarea protejată Windows.</p> : null}
@@ -132,6 +135,7 @@ export function PenpotLocalPanel({ status, projectId, projects, projectsLoading,
     </div>
     {status.error || connection.error ? <p className="notice error" role="alert">{(connection.error ?? status.error)?.message}</p> : null}
     {notice ? <p className={`notice${notice.error ? ' error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.text}</p> : null}
+    {projectId && expanded && space?.url ? <PenpotProjectCanvas projectId={projectId} space={space} canManage={canManageProject === true} /> : null}
     {projectId && expanded ? <section className="form-divider" aria-label="Conexiune Penpot MCP">
       <h3>Penpot MCP · canvas</h3>
       <p className="secondary">Deschide fișierul și pagina în editorul Penpot, apoi alege <strong>Plugins (Ctrl+Alt+P)</strong>. Dacă pluginul lipsește, introdu <code>http://localhost:4400/manifest.json</code> în <strong>Write a plugin URL</strong> și alege <strong>Install → Allow</strong>. În <strong>Penpot MCP Plugin</strong>, apasă <strong>Open → Connect MCP Server</strong>. Prism detectează automat pagina când e conectat un singur tab.</p>
@@ -148,7 +152,8 @@ export function PenpotLocalPanel({ status, projectId, projects, projectsLoading,
       </div> : null}
     </section> : null}
     {!projectId && expanded ? <PenpotProjectPicker projects={projects} loading={projectsLoading} /> : null}
-    {projectId && expanded ? <>
+    {projectId && expanded ? <details className="form-divider" open={!space?.url || undefined}>
+      <summary>Fișiere de referință suplimentare</summary>
       <ProviderSourceLinks projectId={projectId} provider="PenpotLocal" active={expanded}
         onRemoved={selectionId => { if (read.variables?.selectionId === selectionId) read.reset() }}
          renderReadCheck={selectionId => <button type="button" className="button button-secondary" disabled={busy || !canCheckFile}
@@ -162,8 +167,40 @@ export function PenpotLocalPanel({ status, projectId, projects, projectsLoading,
         {fileResult.detailStatus ? <p className="secondary">{statusText(fileResult.detailStatus)}</p> : null}
         <p className="secondary">Pagini: {fileResult.file.pages ?? '—'} · Obiecte: {fileResult.file.shapes ?? '—'} · Componente: {fileResult.file.components ?? '—'} · Revizie: {fileResult.file.revision ?? '—'}</p>
       </div> : null}
-    </> : null}
+    </details> : null}
   </>
+}
+
+function PenpotProjectCanvas({ projectId, space, canManage }: {
+  projectId: string; space: { url?: string | null; canvasUrl?: string | null }; canManage: boolean
+}) {
+  const id = useId()
+  const cache = useQueryClient()
+  const [fileUrl, setFileUrl] = useState('')
+  const save = useMutation({
+    mutationFn: (url?: string) => featureDeliveryRequest<DeliveryProject>(`/api/v1/projects/${projectId}/setup/penpot-canvas`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fileUrl: url }),
+    }),
+    onSuccess: project => {
+      cache.setQueryData(['project', projectId], project)
+      setFileUrl('')
+    },
+  })
+  return <section className="form-divider" aria-labelledby={`${id}-title`}>
+    <h3 id={`${id}-title`}>Spațiul Penpot al proiectului</h3>
+    <p className="record-text"><a href={space.url ?? undefined} target="_blank" rel="noreferrer">{space.url}</a></p>
+    {space.canvasUrl ? <p className="record-text"><a href={space.canvasUrl} target="_blank" rel="noreferrer">Deschide fișierul de design</a></p>
+      : canManage ? <button type="button" className="button button-primary" disabled={save.isPending} onClick={() => save.mutate(undefined)}>Pregătește fișierul de design</button> : null}
+    <p className="secondary">Acesta este spațiul comun. Fiecare feature salvat în Penpot are propriul link către frame. Schimbarea fișierului implicit nu mută frame-urile deja salvate.</p>
+    {canManage ? <details><summary>Alege alt fișier din acest proiect Penpot</summary>
+      <form onSubmit={event => { event.preventDefault(); if (fileUrl.trim() && !save.isPending) save.mutate(fileUrl.trim()) }}>
+        <div className="form-field"><label htmlFor={id}>Link fișier Penpot implicit</label>
+          <input id={id} type="url" required maxLength={2048} value={fileUrl} onChange={event => setFileUrl(event.target.value)} disabled={save.isPending} /></div>
+        <button className="button button-secondary" type="submit" disabled={save.isPending}>Salvează fișierul implicit</button>
+      </form>
+    </details> : null}
+    {save.error ? <p className="notice error" role="alert">{save.error.message}</p> : null}
+  </section>
 }
 
 function PenpotProjectPicker({ projects, loading }: { projects?: ProjectOption[]; loading?: boolean }) {

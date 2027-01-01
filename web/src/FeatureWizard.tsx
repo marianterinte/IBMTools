@@ -38,8 +38,8 @@ function readWizardFields(key: string, initial?: string): WizardFields {
 }
 
 /** Keeps one request and editable review outside chat and opens the feature after durable queue admission. */
-export function FeatureWizard({ projectId, projectName, canManage = true, penpotSpaceUrl }: {
-  projectId: string; projectName: string; canManage?: boolean; penpotSpaceUrl?: string
+export function FeatureWizard({ projectId, projectName, canManage = true, penpotSpaceUrl, penpotCanvasUrl }: {
+  projectId: string; projectName: string; canManage?: boolean; penpotSpaceUrl?: string; penpotCanvasUrl?: string
 }) {
   const account = useWorkspaceSession()
   const tracker = useTrackerSettings(projectId)
@@ -263,7 +263,7 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
         </section>
       </div> : null}
        {!briefId && !boardCard && phase !== 'describe' ? <div className="wizard-width" hidden={phase !== 'design'}>
-         <Suspense fallback={<BusyStatus>Opening Design…</BusyStatus>}><DesignStep key={request} projectId={projectId} penpotSpaceUrl={penpotSpaceUrl}
+         <Suspense fallback={<BusyStatus>Opening Design…</BusyStatus>}><DesignStep key={request} projectId={projectId} penpotSpaceUrl={penpotSpaceUrl} penpotCanvasUrl={penpotCanvasUrl}
            step={{ request, selection: design, recoveryKey: `${storageKey}.penpot`, active: phase === 'design', canManage, onBack: () => setFields(current => ({ ...current, stage: 'describe' })),
              onSkip: () => leaveDesign(), onContinue: leaveDesign }} /></Suspense>
        </div> : null}

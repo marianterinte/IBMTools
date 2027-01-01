@@ -71,7 +71,8 @@ internal sealed partial class OpenCodeModelProbe
             || Sensitive(turn.Assistant, credential.ApiKey)) || facts.Any(fact => Sensitive(fact.Label, credential.ApiKey)
             || Sensitive(fact.Summary, credential.ApiKey))) return new(TestState.SensitiveInput);
         var messages = new List<ChatMessage> { new("system", conversation ? ConversationInstructions : wizardScope is not null
-            ? PlanningInstructions + "\n" + WizardInstructions + "\n" + wizardScope : PlanningInstructions) };
+            ? string.Join('\n', PlanningInstructions, WizardInstructions, wizardScope, WebFeaturePlaybook.Baseline, WebFeaturePlaybook.For(message).Guidance)
+            : PlanningInstructions) };
         if (conversation)
         {
             if (verifySources) messages[0] = new("system", ConversationInstructions.Replace(

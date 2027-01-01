@@ -87,7 +87,7 @@ export function ProjectWorkspace({ health }: { health: WorkspaceHealth }) {
 
 /** Keeps the settings tabs linkable while leaving the MCP scope and PC-wide AI profiles independent. */
 function ConnectivityPage({ project, projects, projectsLoading, scoped = false }: {
-  project?: ProjectOption; projects?: ProjectOption[]; projectsLoading?: boolean; scoped?: boolean
+  project?: DeliveryProject; projects?: ProjectOption[]; projectsLoading?: boolean; scoped?: boolean
 }) {
   const location = useLocation()
   const params = new URLSearchParams(location.search)
@@ -120,6 +120,7 @@ function ConnectivityPage({ project, projects, projectsLoading, scoped = false }
     </ContextCard>}>
         <McpProfilesPanel key={`${scoped ? project?.id : 'global'}:${location.key}`} projectId={scoped ? project?.id : undefined}
           canManageProject={scoped && project?.canManage === true}
+          penpotSpace={scoped ? project?.integrations?.find(item => item.provider === 'Penpot' && item.state === 'Created') : undefined}
           projects={scoped ? undefined : project ? [project] : projects} projectsLoading={projectsLoading} />
       </WorkspaceColumns>
     </>}
@@ -193,14 +194,16 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
   </WorkspaceFrame>
 
   const base = `/projects/${active.id}`
-  const penpotSpaceUrl = active.integrations?.find(item => item.provider === 'Penpot' && item.state === 'Created')?.url ?? undefined
+  const penpotSpace = active.integrations?.find(item => item.provider === 'Penpot' && item.state === 'Created')
+  const penpotSpaceUrl = penpotSpace?.url ?? undefined
+  const penpotCanvasUrl = penpotSpace?.canvasUrl ?? undefined
   if (((wizard && (params.has('brief') || state?.boardCard)) || designer || section === 'delivery') && !active.canManage) return <Navigate to={`${base}/features`} replace />
   const projectWarning = project.isError ? <div className="notice workspace-project-warning" role="status">The project could not be refreshed. Your current work is still here.{' '}
     <button type="button" className="button button-secondary" disabled={project.isFetching} onClick={() => void project.refetch()}>Refresh project</button></div> : null
   if (wizard) return <>
     {projectWarning}
     <Suspense fallback={<main className="workspace-main"><p role="status">Opening the feature wizard…</p></main>}>
-      <FeatureWizard key={`${active.id}:${params.get('brief') ?? 'new'}`} projectId={active.id} projectName={active.name} canManage={active.canManage === true} penpotSpaceUrl={penpotSpaceUrl} />
+      <FeatureWizard key={`${active.id}:${params.get('brief') ?? 'new'}`} projectId={active.id} projectName={active.name} canManage={active.canManage === true} penpotSpaceUrl={penpotSpaceUrl} penpotCanvasUrl={penpotCanvasUrl} />
     </Suspense>
   </>
   const current = designer ? 'design-feature' : featureId ? 'features' : section
@@ -209,11 +212,11 @@ function ProjectView({ frame, wizard, designer }: { frame: { health: WorkspaceHe
     <WorkspaceFrame {...frame} project={active}>
       {projectWarning}
       {current === 'features' && !featureId && active.integrations?.length ? <details className="workspace-project-integrations"><summary>Project integrations</summary><ProjectSetupLinks inline project={active} canRecheck={active.canManage === true && session?.account.canManageWorkstation === true} /></details> : null}
-      {current === 'features' ? <FeatureWorkspace projectId={active.id} featureId={featureId} canManage={active.canManage === true} penpotSpaceUrl={penpotSpaceUrl} /> : null}
+      {current === 'features' ? <FeatureWorkspace projectId={active.id} featureId={featureId} canManage={active.canManage === true} penpotSpaceUrl={penpotSpaceUrl} penpotCanvasUrl={penpotCanvasUrl} /> : null}
        {current === 'code' ? <ProjectCode key={active.id} projectId={active.id} canManage={active.canManage === true} repository={active.gitHubRepository} /> : null}
       {designer ? <Suspense fallback={<p role="status">Opening Design feature…</p>}>
          <FeatureDesigner key={`${active.id}:${params.get('revise') ?? 'new'}`} projectId={active.id} revise={params.get('revise') ?? undefined}
-            penpotSpaceUrl={penpotSpaceUrl} />
+             penpotSpaceUrl={penpotSpaceUrl} penpotCanvasUrl={penpotCanvasUrl} />
       </Suspense> : null}
       {current === 'chat' ? <ProjectChat key={active.id} projectId={active.id} /> : null}
        {current === 'preview' ? <AppPreview key={active.id} projectId={active.id} projectName={active.name} canManage={active.canManage === true} /> : null}

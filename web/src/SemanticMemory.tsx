@@ -56,14 +56,15 @@ export function SemanticMemory({ projectId, featureId, text, exclude, canManage,
   return <div className="form-divider" aria-label="Semantic project memory">
     {off ? <p className="secondary">Semantic analysis is off. Local discovery remains available. <Link to={`/projects/${projectId}/details`}>Project settings</Link></p> : <div className="wizard-inline-actions"><button type="button" className="button wizard-blue" disabled={pending || disabled} onClick={() => {
       setPreview(undefined); setResult(undefined); run.reset(); stage.mutate(input)
-    }}>{stage.isPending ? 'Preparing excerpts…' : 'Analyze conflicts with AI'}</button></div>}
+    }}>{stage.isPending ? 'Preparing excerpts…' : 'Analyze conflicts with AI'}</button>
+      <small>Preview relevant excerpts first. IBM compares them only after you confirm.</small></div>}
     {!off && (stage.error || run.error) ? <p role="alert">{(stage.error ?? run.error)?.message}</p> : null}
     {batch ? <div className="review-panel">
-      <p>Review the exact text to send to <strong>{batch.model}</strong>. No provider reads or writes are part of this analysis.</p>
+       {batch.sources.length ? <p>Review what will be sent to <strong>{batch.model}</strong>: your request and {batch.sources.length} relevant {batch.sources.length === 1 ? 'excerpt' : 'excerpts'}. IBM suggests duplicates, extensions or conflicting rules. This does not save or change any feature.</p> : null}
       <details><summary>Proposed text</summary><p className="record-text">{batch.proposed}</p></details>
       {batch.sources.length ? <ul className="compact-list">{batch.sources.map(source => <li key={source.id}>
-        <details><summary>{source.kind} · {source.key ?? source.title} · revision {source.revision}</summary><p className="record-text">{source.text}</p></details>
-      </li>)}</ul> : <p>No eligible sources in this project.</p>}
+         <details><summary>{source.kind} · {source.title} · revision {source.revision}</summary><p className="record-text">{source.text}</p></details>
+       </li>)}</ul> : <p>No relevant excerpts found. Nothing was sent to IBM.</p>}
       {batch.partial ? <p>Partial coverage: only the excerpts shown are checked.</p> : null}
       {batch.sources.length && !analysis ? <div className="wizard-inline-actions"><button type="button" className="button wizard-blue" disabled={pending || disabled}
         onClick={() => run.mutate({ batch, input })}>{run.isPending ? 'Comparing reviewed excerpts…' : 'Send these excerpts to IBM'}</button></div> : null}
@@ -72,7 +73,7 @@ export function SemanticMemory({ projectId, featureId, text, exclude, canManage,
       {analysis.matches.length ? <p>AI suggestions, not approved rules or test results.</p> : <p>No match in the checked excerpts. This does not rule out other conflicts.</p>}
       {analysis.matches.length ? <ul className="compact-list">{analysis.matches.map(match => <li key={match.source.id}>
         <strong>{names[match.kind]}</strong> · <Link to={`/projects/${projectId}/features/${match.source.featureId}${match.source.kind === 'Decision' ? '?tab=overview#decision-memory' : ''}`}
-          target="_blank" rel="noreferrer">{match.source.key ?? match.source.title}</Link>
+           target="_blank" rel="noreferrer">{match.source.title}</Link>
         <p>Proposed: <q>{match.proposedQuote}</q></p><p>{match.source.kind} · rev. {match.source.revision}: <q>{match.sourceQuote}</q></p>
         <p>{match.reason}</p>{match.test ? <p><strong>Suggested test (not run):</strong> {match.test}</p> : null}
         {onVerdict && analysis.receipt ? <form onSubmit={event => {

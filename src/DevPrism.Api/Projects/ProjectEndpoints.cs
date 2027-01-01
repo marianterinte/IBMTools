@@ -34,6 +34,8 @@ internal static partial class ProjectEndpoints
         projects.MapGet("/setup", ReadSetup).WorkstationOnly().Produces<SetupOptions>().ProducesValidationProblem().Produces(403);
         projects.MapPost("/{projectId:guid}/setup/recheck", RecheckSetup).WorkstationOnly().Produces<ProjectSummary>()
             .Produces(404).ProducesProblem(409).ProducesProblem(503);
+        projects.MapPost("/{projectId:guid}/setup/penpot-canvas", PreparePenpotCanvas).WorkstationOnly().Produces<ProjectSummary>()
+            .Produces(404).ProducesProblem(409).ProducesProblem(503);
         projects.MapPost("/{projectId:guid}/setup/delivery", CompleteDeliverySetup).WorkstationOnly().Produces<DeliverySetupView>()
             .Produces(403).Produces(404).ProducesProblem(409).ProducesProblem(503);
     }

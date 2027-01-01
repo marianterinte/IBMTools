@@ -15,7 +15,7 @@ export type DeliveryProject = ProjectOption & {
   starterTemplate?: string | null
   canDelete?: boolean
   deliverySetup?: DeliverySetup | null
-  integrations?: { provider: string; state: string; target: string; url?: string | null; boardViewUrl?: string | null }[] | null
+  integrations?: { provider: string; state: string; target: string; url?: string | null; boardViewUrl?: string | null; canvasUrl?: string | null }[] | null
 }
 
 /** Edits non-secret project settings; the saved repo pre-fills manual GitHub handoff. */

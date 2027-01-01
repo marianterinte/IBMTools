@@ -218,7 +218,7 @@ export function NewProjectDialog({ onDismiss, onCreated }: { onDismiss: () => vo
         <p id="new-project-github-sync-note" className="secondary">New features share their title and brief with this board. Mark done and Reopen update the linked card.</p>
         {callback && callback !== 'connected' && !owner ? <p role="status">GitHub authorization did not complete. Check the account and try again.</p> : null}
       </ProjectIntegrationCard>
-      <ProjectIntegrationCard provider="PenpotLocal" title="Penpot" summary="Design space for this project" toggleLabel="Create Penpot design space"
+      <ProjectIntegrationCard provider="PenpotLocal" title="Penpot" summary="Design space and default file for feature frames" toggleLabel="Create Penpot design space"
         selected={draft.penpot} onSelect={penpot => update({ penpot })}
         checking={penpot.isFetching}
         status={penpot.isFetching ? undefined : team ? { label: 'Ready to create', tone: 'good' }

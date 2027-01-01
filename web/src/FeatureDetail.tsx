@@ -17,8 +17,8 @@ import { FeatureTrackerSync } from './FeatureTrackerSync'
 import { useTrackerSettings } from './projectTrackerApi'
 
 /** Opens a persisted feature and distinguishes missing import support from an empty source. */
-export function FeatureDetail({ projectId, featureId, page, prismOnly, githubBoard, canManage, penpotSpaceUrl }: {
-  projectId: string; featureId: string; page: string; prismOnly: boolean; githubBoard: boolean; canManage: boolean; penpotSpaceUrl?: string
+export function FeatureDetail({ projectId, featureId, page, prismOnly, githubBoard, canManage, penpotSpaceUrl, penpotCanvasUrl }: {
+  projectId: string; featureId: string; page: string; prismOnly: boolean; githubBoard: boolean; canManage: boolean; penpotSpaceUrl?: string; penpotCanvasUrl?: string
 }) {
   const feature = useFeatureRecord(projectId, featureId)
   const tracker = useTrackerSettings(projectId)
@@ -58,8 +58,8 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, githubBoa
       <PageIntro eyebrow="Project / Features / Detail" title={featureData?.name ?? 'Feature details'} description="Feature brief, linked sources and decisions."
         action={<div className="button-row">
           {featureData && !designTab ? <Link className="button button-secondary" to={designPath} state={state}><Icon name="layers" /> Open design</Link> : null}
-          {featureData && !designTab ? <a className="button button-secondary" href={penpotFrame ?? penpotFile ?? penpotSpaceUrl ?? 'http://127.0.0.1:9001/'} target="_blank" rel="noreferrer">
-            {penpotFrame ? 'Open frame in Penpot' : penpotFile ? 'Open linked file in Penpot' : penpotSpaceUrl ? 'Open project in Penpot' : 'Open Penpot'}</a> : null}
+           {featureData && !designTab ? <a className="button button-secondary" href={penpotFrame ?? penpotFile ?? penpotCanvasUrl ?? penpotSpaceUrl ?? 'http://127.0.0.1:9001/'} target="_blank" rel="noreferrer">
+             {penpotFrame ? 'Open frame in Penpot' : penpotFile ? 'Open linked file in Penpot' : penpotCanvasUrl ? 'Open design file in Penpot' : penpotSpaceUrl ? 'Open project in Penpot' : 'Open Penpot'}</a> : null}
           {featureData ? <Link className="button button-secondary" to={`/projects/${projectId}/chat?feature=${featureId}`}><Icon name="chat" /> Ask about this feature</Link> : null}
           {isBrief && delivery.data?.publication?.issueUrl ? <a className="text-link" href={delivery.data.publication.issueUrl} target="_blank" rel="noreferrer">Open original issue</a> : null}
            {canImplement && !savedDesign ? <Link className="button button-primary" to={implementPath}>Implement feature <Icon name="arrow" /></Link> : null}
@@ -102,7 +102,7 @@ export function FeatureDetail({ projectId, featureId, page, prismOnly, githubBoa
                   : delivery.isSuccess ? <section className="panel"><h2>No implementation run yet</h2><p>A pull request from your IDE can be reviewed in Prism without a runner.</p>
                     <Link className="text-link" to={`${page}/${featureId}?tab=team-review`} state={state}>Open review &amp; evidence</Link></section> : null
               ) : designTab ? <>
-             <FeatureVisualDesign projectId={projectId} featureId={featureId} source={visual} canManage={canWork} hasLegacyDesign={delivery.data?.hasDesign === true} penpotSpaceUrl={penpotSpaceUrl} />
+               <FeatureVisualDesign key={featureId} projectId={projectId} featureId={featureId} source={visual} canManage={canWork} hasLegacyDesign={delivery.data?.hasDesign === true} penpotSpaceUrl={penpotSpaceUrl} penpotCanvasUrl={penpotCanvasUrl} />
             {delivery.data?.hasDesign ? <FeatureDesign key={featureId} projectId={projectId} featureId={featureId} canManage={canWork} /> : null}
           </> : <>
              <FeatureOverview projectId={projectId} item={featureData} delivery={delivery.data}

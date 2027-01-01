@@ -121,6 +121,7 @@ test('Design feature and New feature: saved briefs, approval boundaries and canv
       assert.equal((await api(page, `${feature}/visual-design/generate`, 'POST', { provider: 'PenpotLocal', allowIbm: true,
         version: row.version + 1, lifecycleRevision: row.lifecycleRevision ?? 0 })).status, 409)
       assert.equal((await api(dev, `${feature}/visual-design/destination`, 'POST', { provider: 'PenpotLocal' })).status, 403)
+      assert.equal((await api(dev, `${feature}/visual-design/preview`, 'POST', {})).status, 403)
       const developerBrief = await api(dev, `${apiRoot}/feature-briefs`, 'POST', { ...brief, title: `Developer brief ${prefix}`, requestId: randomUUID() })
       assert.equal(developerBrief.status, 201)
       const own = `${apiRoot}/features/${developerBrief.data.featureId}`
@@ -261,7 +262,7 @@ test('Design feature and New feature: saved briefs, approval boundaries and canv
       await page.getByLabel('Design provider').selectOption('PenpotLocal')
       await page.getByRole('button', { name: 'Check destination', exact: true }).click()
       await page.getByRole('button', { name: 'Regenerate design', exact: true }).click()
-      await page.getByRole('button', { name: 'Review frame creation', exact: true }).click()
+      await page.getByRole('button', { name: 'Save design to Penpot', exact: true }).click()
       await dialog.getByRole('button', { name: 'Create or confirm frame' }).click()
       await page.getByRole('link', { name: 'Open latest frame in Penpot' }).waitFor()
       assert.equal(writes.length, 3)

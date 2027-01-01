@@ -148,13 +148,10 @@ internal static class SemanticMemory
                 row.Name, "Feature", row.Id, row.Version, Clip(Clean(row.Name + "\n" + row.Description), 900), row.Key)))
             .Concat(work.SelectMany(row => TeamWorkData.Read(row).Criteria.Select(item => new Source(0, row.FeatureId, names[row.FeatureId],
                 "Criterion", item.Id, item.Revision, Clip(Clean(item.Text), 900))))).ToArray();
-        var terms = ProjectBrain.RetrievalTerms(proposed);
-        int Score(Source item) => ProjectBrain.RetrievalTerms(item.Text + " " + item.Key).Count(terms.Contains);
-        var ranked = sources.OrderByDescending(Score).ThenByDescending(item => item.Kind == "Decision")
-            .ThenBy(item => item.FeatureId).ThenBy(item => item.SourceId).ToArray();
-        // Keep a small decision sample even when exact words don't overlap.
-        var selected = ranked.Take(Limit - 2).Concat(ranked.Skip(Limit - 2).Where(item => item.Kind == "Decision")).Concat(ranked)
-            .DistinctBy(item => (item.Kind, item.SourceId)).Take(Limit).Select((item, index) => item with { Id = index + 1 }).ToArray();
+        var ranked = sources.Select(source => (Source: source, Score: ProjectBrain.SemanticRelevance(proposed, source.Text, source.Kind == "Decision")))
+            .Where(item => item.Score > 0).OrderByDescending(item => item.Score).ThenByDescending(item => item.Source.Kind == "Decision")
+            .ThenBy(item => item.Source.FeatureId).ThenBy(item => item.Source.SourceId).Select(item => item.Source).ToArray();
+        var selected = ranked.Take(Limit).Select((item, index) => item with { Id = index + 1 }).ToArray();
         var partial = features.Length > 60 || decisions.Length > 80 || ranked.Length > selected.Length || (text?.Length ?? 0) > proposed.Length;
         var fingerprint = Fingerprint(new { projectId, featureId, savedVersion, model, proposed, selected, partial });
         return new(fingerprint, model, proposed, selected, partial);

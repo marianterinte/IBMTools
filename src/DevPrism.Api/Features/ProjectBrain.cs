@@ -20,7 +20,24 @@ internal static partial class ProjectBrain
     {
         "the", "and", "for", "from", "with", "this", "that", "user", "users", "vreau", "care", "este",
         "pentru", "prin", "acest", "trebuie", "have", "should", "must", "cannot", "never", "only",
+        "imi", "din", "sau", "unui", "unei", "unor", "please", "implementeaza", "implement", "functionalitate", "functionality",
     };
+    private static readonly Dictionary<string, string> Aliases = new(StringComparer.Ordinal)
+    {
+        ["adauga"] = "create", ["adaug"] = "create", ["adaugare"] = "create", ["adaugarea"] = "create", ["adaugarii"] = "create", ["adaugam"] = "create",
+        ["add"] = "create", ["adding"] = "create", ["creation"] = "create", ["creare"] = "create", ["creeaza"] = "create",
+        ["produs"] = "product", ["produse"] = "product", ["produsul"] = "product", ["produsului"] = "product", ["produselor"] = "product", ["products"] = "product",
+        ["cauta"] = "search", ["cautare"] = "search", ["cautarea"] = "search", ["searching"] = "search",
+        ["editare"] = "edit", ["editeaza"] = "edit", ["modifica"] = "edit", ["update"] = "edit",
+        ["sterge"] = "delete", ["stergere"] = "delete", ["remove"] = "delete", ["removal"] = "delete",
+        ["booking"] = "reservation", ["bookings"] = "reservation", ["reservations"] = "reservation", ["rezervare"] = "reservation", ["rezervari"] = "reservation",
+        ["poza"] = "image", ["imagine"] = "image", ["imagini"] = "image", ["photo"] = "image",
+        ["pret"] = "price", ["pretul"] = "price",
+    };
+    private static readonly HashSet<string> Actions = new(StringComparer.Ordinal) { "create", "search", "edit", "delete" };
+    private static readonly HashSet<string> Domains = new(StringComparer.Ordinal) { "product", "reservation" };
+    private static readonly HashSet<string> GenericTargets = new(StringComparer.Ordinal)
+    { "modal", "dialog", "form", "formular", "lista", "list", "page", "pagina", "camp", "field", "buton", "button", "image", "price" };
 
     internal static void MapProjectBrain(this RouteGroupBuilder api) => api
         .MapPost("/projects/{projectId:guid}/feature-memory/check", Check).AllowProjectMember()
@@ -108,6 +125,22 @@ internal static partial class ProjectBrain
     }
 
     /// <summary>Ranks local evidence; opposite polarity is a candidate, never a verified business conflict.</summary>
+    internal static double Relevance(string query, string source) => Compare(Prepare(query), source)?.Rank ?? 0;
+
+    /// <summary>Allows weaker evidence for AI review, while excluding unrelated records and opposite feature actions.</summary>
+    internal static double SemanticRelevance(string query, string source, bool approvedDecision = false)
+    {
+        var rank = Relevance(query, source);
+        if (rank > 0) return rank;
+        var proposed = RetrievalTerms(query);
+        var existing = RetrievalTerms(source);
+        if (proposed.Any(Actions.Contains) && existing.Any(Actions.Contains)
+            && !proposed.Intersect(existing).Any(Actions.Contains)) return 0;
+        var shared = proposed.Intersect(existing).Where(term => !Actions.Contains(term) && !GenericTargets.Contains(term)).ToArray();
+        return shared.Length >= 2 || approvedDecision && shared.Any(Domains.Contains)
+            ? (double)shared.Length / Math.Max(proposed.Count, existing.Count) : 0;
+    }
+
     private static Similarity? Compare(SearchSegment[] query, string source)
     {
         Similarity? best = null;
@@ -121,11 +154,13 @@ internal static partial class ProjectBrain
                 var exact = normalized.Length >= 8 && input.Text == normalized;
                 if (!exact && shared.Length < 2) continue;
                 var overlap = 2d * shared.Length / Math.Max(1, input.Terms.Count + terms.Count);
-                if (!exact && overlap < .42) continue;
+                var sameIntent = shared.Any(Actions.Contains) && shared.Any(term => !Actions.Contains(term) && !GenericTargets.Contains(term));
+                var differentAction = !sameIntent && input.Terms.Any(Actions.Contains) && terms.Any(Actions.Contains);
+                if (!exact && (!sameIntent && (overlap < .42 || differentAction))) continue;
                 var conflict = overlap >= .66 && Negation().IsMatch(input.Text) != Negation().IsMatch(normalized)
                     && !ExceptionClause().IsMatch(input.Text) && !ExceptionClause().IsMatch(normalized);
-                var kind = conflict ? "Possible conflict" : exact || overlap >= .83 ? "Possible duplicate" : "Overlap";
-                var rank = conflict ? 3 + overlap : exact ? 2.5 : overlap;
+                var kind = conflict ? "Possible conflict" : exact || overlap >= .83 ? "Possible duplicate" : sameIntent ? "Similar feature" : "Overlap";
+                var rank = conflict ? 3 + overlap : exact ? 2.5 : sameIntent ? 1 + overlap : overlap;
                 if (best is null || rank > best.Rank)
                     best = new(kind, excerpt[..Math.Min(360, excerpt.Length)], input.Excerpt[..Math.Min(360, input.Excerpt.Length)], shared.Take(8).ToArray(), rank);
             }
@@ -156,7 +191,7 @@ internal static partial class ProjectBrain
         .Where(ch => CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark).ToArray()).ToLowerInvariant()).Select(word => word.Value));
     internal static HashSet<string> RetrievalTerms(string value) => Terms(Normalize(value));
     private static HashSet<string> Terms(string text) => text.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-        .Where(word => word.Length >= 3 && !Common.Contains(word)).ToHashSet(StringComparer.Ordinal);
+        .Where(word => word.Length >= 3 && !Common.Contains(word)).Select(word => Aliases.GetValueOrDefault(word, word)).ToHashSet(StringComparer.Ordinal);
 
     [GeneratedRegex(@"[\p{L}\p{Nd}]+", RegexOptions.NonBacktracking)] private static partial Regex Word();
     [GeneratedRegex(@"[\r\n]+|[.!?]\s+", RegexOptions.NonBacktracking)] private static partial Regex SentenceBreak();

@@ -9,15 +9,16 @@ type Frame = { provider: VisualProvider; url: string }
 
 /** The specification, lifecycle and preceding design must all match the review. */
 export type VisualRevision = { version: number; lifecycleRevision: number; operation?: string }
-type VisualDesign = VisualRevision & { frame?: Frame; layout?: PenpotLayout; reference?: Frame; implementationPenpotUrl?: string }
+type VisualDesign = VisualRevision & { frame?: Frame; layout?: PenpotLayout; reference?: Frame; implementationPenpotUrl?: string; savedPreview?: PenpotLayout }
 type VisualTarget = { provider: VisualProvider; url: string }
-type Destination = { status: string; url?: string; pageId?: string; name?: string; fileName?: string }
+export type VisualDestination = { status: string; url?: string; pageId?: string; name?: string; fileName?: string }
 
 /** Keeps an approved operation bound to one exact destination, layout and revision. */
 export type VisualReview = VisualTarget & {
   operation: string; pageId?: string; layout: PenpotLayout
   version: number; lifecycleRevision: number; previousOperation?: string
 }
+type VisualDraft = { layout: PenpotLayout; revision: VisualRevision }
 
 /** Reads the saved iteration independently of any earlier delivery design. */
 export function useFeatureVisual(projectId: string, featureId: string, enabled = true) {
@@ -31,16 +32,25 @@ export function useFeatureVisual(projectId: string, featureId: string, enabled =
 /** Keeps provider requests separate from review and browser recovery state. */
 export function useFeatureVisualActions(visual: ReturnType<typeof useFeatureVisual>, handlers: {
   onGenerated: (layout: PenpotLayout, revision: VisualRevision) => void
+  onPreviewSaved: () => void
   onCreated: () => void
 }) {
   const { path, key } = visual
   const cache = useQueryClient()
   const check = useMutation({ mutationFn: (target: VisualTarget) =>
-    featureDeliveryRequest<Destination>(`${path}/destination`, deliveryPost(target)) })
+    featureDeliveryRequest<VisualDestination>(`${path}/destination`, deliveryPost(target)) })
   const generate = useMutation({ mutationFn: ({ revision, provider, notes, penpotUrl }: { revision: VisualRevision; provider: VisualProvider; notes: string; penpotUrl?: string }) =>
     featureDeliveryRequest<PenpotLayout>(`${path}/generate`, deliveryPost({ allowIbm: true, provider, notes, penpotUrl,
       version: revision.version, lifecycleRevision: revision.lifecycleRevision, previousOperation: revision.operation })),
     onSuccess: (layout, { revision }) => handlers.onGenerated(layout, revision),
+  })
+  const savePreview = useMutation({ mutationFn: ({ layout, revision }: VisualDraft) =>
+    featureDeliveryRequest(`${path}/preview`, deliveryPost({ layout, version: revision.version,
+      lifecycleRevision: revision.lifecycleRevision, previousOperation: revision.operation }), true),
+    onSuccess: async () => {
+      await cache.invalidateQueries({ queryKey: key, exact: true })
+      handlers.onPreviewSaved()
+    },
   })
   const create = useMutation({ mutationFn: (approved: VisualReview) =>
     featureDeliveryRequest<Frame>(`${path}/create`, deliveryPost({ ...approved, approved: true })),
@@ -49,5 +59,5 @@ export function useFeatureVisualActions(visual: ReturnType<typeof useFeatureVisu
       await cache.invalidateQueries({ queryKey: key, exact: true })
     },
   })
-  return { check, generate, create }
+  return { check, generate, savePreview, create }
 }

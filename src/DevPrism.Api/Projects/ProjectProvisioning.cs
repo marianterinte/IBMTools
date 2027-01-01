@@ -13,7 +13,8 @@ internal static partial class ProjectEndpoints
 {
     internal sealed record SetupInput(string? GitHubOwner, Guid? PenpotTeam, long? GrafanaOrganization, bool? GitHubAutoSync = null);
     internal sealed record SetupOptions(string? GitHubOwner, PenpotLocal.DesignTeam[] PenpotTeams, long? GrafanaOrganization, string? GrafanaStatus = null);
-    internal sealed record SetupLink(string Provider, string State, string Target, string? Url = null, Guid? ResourceId = null, string? BoardViewUrl = null);
+    internal sealed record SetupLink(string Provider, string State, string Target, string? Url = null, Guid? ResourceId = null, string? BoardViewUrl = null,
+        string? CanvasUrl = null, bool CanvasCreateStarted = false);
     private const string GitHubBoard = "GitHubBoard";
     private static readonly ConcurrentDictionary<Guid, byte> SetupInProgress = new();
     private sealed record SetupJournal(SetupInput Approved, SetupLink[] Links, string? BackendStack = null, string? FrontendStack = null,
@@ -110,6 +111,8 @@ internal static partial class ProjectEndpoints
                 if (observed.Url is null && rejected) observed = observed with { State = "Rejected" };
                 using var save = new CancellationTokenSource(TimeSpan.FromSeconds(8));
                 journal = await SaveLink(row, journal, observed, db, save.Token);
+                if (observed.Provider == "Penpot" && penpotToken is not null && penpotToken == penpot.Token)
+                    journal = await EnsurePenpotCanvas(row, journal, penpot, db, CancellationToken.None);
             }
             return Results.CreatedAtRoute("GetProject", new { projectId = id }, Summarize(row, config, true));
         }
@@ -119,6 +122,62 @@ internal static partial class ProjectEndpoints
         catch (Exception error) when (error is NpgsqlException or TimeoutException or OperationCanceledException or DbUpdateException { InnerException: NpgsqlException })
         { return Results.Problem(statusCode: 503, title: "Project setup could not be saved. Check the project list before trying again."); }
         finally { SetupInProgress.TryRemove(id, out _); }
+    }
+
+    /// <summary>Prepares the shared canvas in the already approved project. Unconfirmed writes are only read back.</summary>
+    private static async Task<SetupJournal> EnsurePenpotCanvas(ProjectRecord row, SetupJournal journal, PenpotLocalSession session,
+        DevPrismDbContext db, CancellationToken ct)
+    {
+        if (journal is not { Cleanup: null, Approved.PenpotTeam: Guid team }
+            || journal.Links.FirstOrDefault(link => link.Provider == "Penpot") is not { State: "Created", ResourceId: Guid project, CanvasUrl: null } link
+            || session.Token is not { } token) return journal;
+        const string fileName = "Prism · Feature designs";
+        var found = await PenpotLocal.FindDesignFile(project, fileName, token, ct);
+        if (token != session.Token) return journal;
+        if (found.Status == "Missing" && !link.CanvasCreateStarted)
+        {
+            link = link with { CanvasCreateStarted = true };
+            journal = await SaveLink(row, journal, link, db, ct);
+            if (token != session.Token) return journal;
+            await PenpotLocal.CreateDesignFile(project, fileName, token, CancellationToken.None);
+            found = await PenpotLocal.FindDesignFile(project, fileName, token, CancellationToken.None);
+        }
+        if (found.File is not Guid file || token != session.Token) return journal;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        return await SaveLink(row, journal, link with { CanvasUrl = PenpotLocal.DesignFileUrl(team, file) }, db, deadline.Token);
+    }
+
+    internal sealed record PenpotCanvasSetup(string? FileUrl = null);
+
+    private static async Task<IResult> PreparePenpotCanvas(Guid projectId, PenpotCanvasSetup input, DevPrismDbContext db, IConfiguration config, PenpotLocalSession session, CancellationToken ct)
+    {
+        if (!SetupInProgress.TryAdd(projectId, 0)) return SetupConflict("Project setup is still in progress. Try again shortly.");
+        try
+        {
+            var row = await WorkspaceAccess.Visible(db).SingleOrDefaultAsync(item => item.Id == projectId, ct);
+            if (row is null) return Results.NotFound();
+            if (Journal(row) is not { Cleanup: null, Approved.PenpotTeam: Guid team } journal
+                || journal.Links.FirstOrDefault(link => link.Provider == "Penpot") is not { State: "Created", ResourceId: Guid penpotProject } link)
+                return SetupConflict("This Prism project does not have a verified Penpot project.");
+            if (session.Token is not { } token) return SetupConflict("Connect the local Penpot account first.");
+            SetupJournal updated;
+            if (input.FileUrl is { } url)
+            {
+                if (!SourceSelection.TryPenpotLink(url, out var file, out _, out var suppliedTeam) || suppliedTeam is Guid provided && provided != team)
+                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["fileUrl"] = ["Enter a local Penpot editor file link."] });
+                if (!await PenpotLocal.DesignProjectContainsFile(penpotProject, file, token, ct) || token != session.Token)
+                    return SetupConflict("Choose an accessible file from this project's Penpot design space.");
+                updated = await SaveLink(row, journal, link with { CanvasUrl = PenpotLocal.DesignFileUrl(team, file) }, db, ct);
+            }
+            else updated = await EnsurePenpotCanvas(row, journal, session, db, ct);
+            return updated.Links.Any(link => link is { Provider: "Penpot", CanvasUrl: not null })
+                ? Results.Ok(Summarize(row, config, true))
+                : SetupConflict("Prism could not confirm the design file. Check your Penpot project and permissions before retrying.");
+        }
+        catch (DbUpdateConcurrencyException) { return SetupConflict("Project setup changed. Reload before trying again."); }
+        catch (Exception error) when (error is NpgsqlException or TimeoutException or DbUpdateException { InnerException: NpgsqlException })
+        { return DatabaseUnavailable(); }
+        finally { SetupInProgress.TryRemove(projectId, out _); }
     }
 
     /// <summary>Dispatches board creation only for the repo just confirmed for this operation, under the same account.</summary>
@@ -137,6 +196,7 @@ internal static partial class ProjectEndpoints
     private static async Task<IResult> RecheckSetup(Guid projectId, DevPrismDbContext db, IConfiguration config,
         GitHubAuthorization github, PenpotLocalSession penpot, GrafanaLocalSession grafana, CancellationToken ct)
     {
+        if (!SetupInProgress.TryAdd(projectId, 0)) return SetupConflict("Project setup is still in progress. Try again shortly.");
         try
         {
             var row = await WorkspaceAccess.Visible(db).SingleOrDefaultAsync(item => item.Id == projectId, ct);
@@ -149,6 +209,7 @@ internal static partial class ProjectEndpoints
         catch (DbUpdateConcurrencyException) { return SetupConflict("Project setup changed. Reload before checking again."); }
         catch (Exception error) when (error is NpgsqlException or TimeoutException or DbUpdateException { InnerException: NpgsqlException })
         { return DatabaseUnavailable(); }
+        finally { SetupInProgress.TryRemove(projectId, out _); }
     }
 
     /// <summary>Reads only the approved provider identity and its original resource marker.</summary>

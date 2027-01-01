@@ -33,7 +33,7 @@ internal static partial class ProjectChatEndpoints
         BriefDesignReference? BriefDesign = null, PenpotAttempt? PenpotAttempt = null, ReviewedPenpotContext? PenpotContext = null,
         long? CodeRulesRevision = null, string[]? CodeRules = null, long? ExistingRecordVersion = null, FeatureVisualAttempt? VisualAttempt = null,
         CanvasLayout? DesignPreview = null, Guid? ManagedWorkspace = null, Guid? ApprovedBy = null, WizardRevision? Revision = null,
-        bool ReactModules = false);
+        bool ReactModules = false, Guid? VisualPreviewBaseOperation = null);
     internal sealed record WizardRevision(Guid Id, string Head, string Feedback, DotNetReactBootstrap.PullRequest? Pull, Guid SourceEvidenceId)
     {
         internal string LocalBranch => "prism/revision-" + Id.ToString("N");

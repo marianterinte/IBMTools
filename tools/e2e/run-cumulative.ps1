@@ -57,6 +57,10 @@ try {
     Replace-Text (Join-Path $api 'Local/LocalWorkspace.cs') '5081' '5082'
     Replace-Text (Join-Path $api 'Program.cs') 'builder.Services.AddSingleton<IbmProfiles>();' 'builder.Services.AddSingleton(_ => CumulativeModel.Profile(Environment.GetEnvironmentVariable("PRISM_CHAIN_STORAGE")!));'
     Replace-Text (Join-Path $api 'Program.cs') 'builder.Services.AddSingleton<OpenCodeModelProbe>();' 'builder.Services.AddSingleton(_ => new OpenCodeModelProbe(new CumulativeModel()));'
+    if ($PenpotLive) {
+        # Do not read or replace the operator's workstation PAT, even when the test signs into a disposable account.
+        Replace-Text (Join-Path $api 'Mcp/PenpotLocalSession.cs') 'Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)' 'Environment.GetEnvironmentVariable("PRISM_CHAIN_STORAGE")!'
+    }
     Replace-Text (Join-Path $api 'Program.cs') 'new TeamGitHub(services.GetRequiredService<IConfiguration>(), services.GetRequiredService<TimeProvider>())' 'new TeamGitHub(services.GetRequiredService<IConfiguration>(), services.GetRequiredService<TimeProvider>(), new HttpClient(new RepositoryEvidenceFixture()))'
     # Only the disposable adapter reads the local Git repo; the shipped reader still permits only HTTPS.
     $reader = Join-Path $api 'Mcp/GitHubRepoReader.cs'
@@ -109,7 +113,7 @@ try {
     $env:DemoAuth__CreateProject = 'true'
     $env:DemoAuth__ManagerPassword = $manager
     $env:DemoAuth__DeveloperPassword = $developer
-    $env:Bootstrap__ProjectId = if ($PenpotLive) { $seed } else { $fixtureProject }
+    $env:Bootstrap__ProjectId = $fixtureProject
     $env:Bootstrap__Repository = 'fixture/catalog'
     $env:Bootstrap__FeatureRepositoryPath = $clone
     $env:Bootstrap__GitPath = (Get-Command git.exe | Select-Object -First 1).Source

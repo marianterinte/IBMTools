@@ -25,6 +25,12 @@ internal sealed class CumulativeModel : HttpMessageHandler
         if (input.RootElement.TryGetProperty("context", out var designContext))
         {
             var sourceRequest = input.RootElement.GetProperty("request");
+            if (sourceRequest.TryGetProperty("title", out var existingTitle) && existingTitle.GetString() is { } existingLabel
+                && existingLabel.StartsWith("Prism E2E existing feature ", StringComparison.Ordinal))
+                return Reply(new { width = 480, height = 360, background = "#FFFFFF", layers = new object[] {
+                    new { kind = "rect", x = 0, y = 0, width = 480, height = 64, color = "#F2F4F8" },
+                    new { kind = "text", x = 12, y = 12, width = 380, height = 40, color = "#111111", text = "Editable product heading", fontSize = 24 },
+                } });
             if (sourceRequest.TryGetProperty("title", out var canvasTitle) && canvasTitle.GetString() is { } label
                 && label.StartsWith("Prism E2E frame ", StringComparison.Ordinal))
             {
@@ -48,6 +54,17 @@ internal sealed class CumulativeModel : HttpMessageHandler
                 || !Has("repository-application", "/api/parts") || !Has("repository-schema", "part_number")
                 || user.Contains("Synthetic excluded record", StringComparison.Ordinal) || user.Contains("synthetic-seed-row", StringComparison.Ordinal))
                 throw new InvalidOperationException("The feature design prompt did not carry the expected project-scoped evidence.");
+            if (input.RootElement.TryGetProperty("purpose", out var purpose) && purpose.GetString() == "feature-fit")
+            {
+                var cited = sourceRequest.GetProperty("idea").GetString()!.Contains("fixture-invalid-citation", StringComparison.Ordinal)
+                    ? new[] { evidence.Length + 1 }
+                    : evidence.Where(item => item.GetProperty("kind").GetString() is "repository-ui" or "repository-schema")
+                        .Select(item => item.GetProperty("id").GetInt32()).ToArray();
+                return Reply(new { fit = "fits", summary = "Use the existing homepage and the committed catalog contract.",
+                    evidenceIds = cited, assumptions = new[] { "Reuse the current homepage layout." } });
+            }
+            if (sourceRequest.TryGetProperty("idea", out _) && input.RootElement.GetProperty("assessment").GetProperty("fit").GetString() != "fits")
+                throw new InvalidOperationException("The specification did not receive the preceding fit review.");
             return sourceRequest.TryGetProperty("idea", out _) ? Reply(new { title = "Catalog piese auto",
                 description = "Afișează catalogul după hero și folosește /api/parts.", criteria = new[] { "Afișează numărul piesei.", "Tratează lista goală." } })
                 : Reply(new { width = 480, height = 360, background = "#FFFFFF", layers = new object[] {
