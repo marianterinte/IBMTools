@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 # Documentation V2.0/08-demo-local.md — one-command startup on a provisioned Windows workstation.
 [CmdletBinding()]
-param([switch]$Restart, [switch]$PrismOnly, [switch]$NoBrowser, [switch]$UseRunningPostgres)
+param([switch]$Restart, [switch]$PrismOnly, [switch]$NoBrowser, [switch]$UseRunningPostgres, [switch]$Stop)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -11,15 +11,26 @@ $legacyLauncher = Join-Path $local 'start-bootstrap-preview.ps1'
 $profilePath = Join-Path $local 'starter.settings.json'
 $credentialsPath = Join-Path $local 'starter.credentials.ps1'
 $pidPath = Join-Path $local 'starter-process.json'
+$mcpPidPath = Join-Path $local 'starter-penpot-mcp-process.json'
+$pluginPidPath = Join-Path $local 'starter-penpot-plugin-process.json'
+$postgresPidPath = Join-Path $local 'starter-postgres-service.json'
 $ps = Join-Path $PSHOME 'pwsh.exe'
 $url = 'https://localhost:5081'
 $previewUrl = 'http://127.0.0.1:5181'
 $warnings = [System.Collections.Generic.List[string]]::new()
+$logName = if ($Stop) { 'stopper.log' } else { 'starter.log' }
+$runLog = Join-Path $local $logName
+$stepNumber = 0
+
+function Write-Status([string]$Message, [ConsoleColor]$Color = 'Green') {
+    $script:stepNumber++
+    Write-Host "$script:stepNumber. $Message" -ForegroundColor $Color
+}
 
 function Invoke-Step([string]$Name, [scriptblock]$Action) {
-    Write-Host "`n$Name"
-    & $Action
-    if ($LASTEXITCODE -ne 0) { throw "$Name failed (exit $LASTEXITCODE)." }
+    Add-Content -LiteralPath $runLog -Value "`n[$Name]"
+    & $Action *>> $runLog
+    if ($LASTEXITCODE -ne 0) { throw "$Name (cod $LASTEXITCODE)." }
 }
 
 function Test-Http([string]$Url, [string]$Method = 'GET') {
@@ -70,7 +81,7 @@ function Invoke-Optional([string]$Name, [scriptblock]$Action) {
     try { & $Action }
     catch {
         $warnings.Add($Name)
-        Write-Warning ("{0}: {1}" -f $Name, $_.Exception.Message)
+        Write-Status ("{0}: {1}" -f $Name, $_.Exception.Message) Yellow
     }
 }
 
@@ -97,20 +108,59 @@ function Get-PrismListeners {
     } | Sort-Object -Unique
 }
 
+function Save-ProcessReceipt([string]$Path, [Diagnostics.Process]$Process, [hashtable]$Record = @{}) {
+    $Record.ProcessId = $Process.Id
+    $Record.Started = $Process.StartTime.ToUniversalTime().ToString('o')
+    $Record | ConvertTo-Json | Set-Content -LiteralPath $Path
+}
+
+function Stop-RecordedProcess([string]$Path) {
+    $process = Get-StarterRecordedProcess $Path
+    if ($process -and !$process.HasExited) {
+        $process.Kill($true)
+        if (!$process.WaitForExit(10000)) { throw "Process $($process.Id) is still running." }
+    }
+    if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path }
+}
+
 function Start-Postgres {
     if ($UseRunningPostgres) {
-        Write-Host 'Using the existing PostgreSQL endpoint; Prism will verify the configured database.'
+        Write-Status 'PostgreSQL: conexiunea va fi verificată de Prism.' Cyan
         return
     }
     $name = $profile.Starter.PostgresService
-    if ([string]::IsNullOrWhiteSpace($name)) { return }
+    if ([string]::IsNullOrWhiteSpace($name)) {
+        Write-Status 'PostgreSQL: conexiunea va fi verificată de Prism.' Cyan
+        return
+    }
+    if (Test-StarterPostgresEndpoint $profile.Starter) {
+        Write-Status 'PostgreSQL: deja pornit.' Cyan
+        return
+    }
     $service = Get-Service -Name $name
+    $startedHere = $false
     if ($service.Status -eq 'Stopped') {
-        try { Start-Service -InputObject $service }
-        catch { throw "Could not start PostgreSQL service '$name'. Run the starter with an account allowed to start it." }
+        try {
+            Start-Service -InputObject $service
+            $startedHere = $true
+        }
+        catch {
+            if (Test-StarterPostgresEndpoint $profile.Starter) {
+                Write-Status 'PostgreSQL: deja pornit.' Cyan
+                return
+            }
+            throw "PostgreSQL is not ready and Windows could not start '$name': $($_.Exception.GetBaseException().Message)"
+        }
     }
     $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
-    Write-Host "PostgreSQL service running: $name"
+    if ($startedHere) {
+        $serviceProcess = Get-CimInstance Win32_Service | Where-Object Name -eq $name
+        if ($serviceProcess.ProcessId -gt 0) {
+            Save-ProcessReceipt $postgresPidPath (Get-Process -Id $serviceProcess.ProcessId) @{ Service = $name }
+        }
+    }
+    if ($startedHere) { Write-Status 'PostgreSQL: pornit.' }
+    else { Write-Status 'PostgreSQL: deja pornit.' Cyan }
 }
 
 function Start-Prism {
@@ -120,18 +170,16 @@ function Start-Prism {
     $previous = $null
     if ($listeners.Count -eq 1 -and (Test-Path -LiteralPath $pidPath -PathType Leaf)) {
         $record = Get-Content -LiteralPath $pidPath -Raw | ConvertFrom-Json
-        $process = Get-Process -Id $listeners[0]
-        if ($record.ProcessId -eq $process.Id -and ([datetimeoffset]$record.Started).UtcDateTime -eq $process.StartTime.ToUniversalTime()) {
-            $previous = $process
-        }
+        $process = Get-StarterRecordedProcess $pidPath
+        if ($process.Id -eq $listeners[0]) { $previous = $process }
     }
     if ($ready -and !$previous) {
-        Write-Host "Prism is already running outside the starter: $url (build revision not verified)."
+        Write-Status "Prism: deja pornit separat — $url/projects" Cyan
         return
     }
     if ($ready -and $revision -and $record.Revision -eq $revision -and
         ($PrismOnly -or $record.Demo -or (Test-Http "$previewUrl/api/health"))) {
-        Write-Host "Prism already ready: $url ($($revision.Substring(0, 8)))"
+        Write-Status "Prism: deja pornit — $url/projects" Cyan
         return
     }
     if ($listeners.Count -and !$previous) {
@@ -183,14 +231,15 @@ function Start-Prism {
     $environment['AppPreview__StartOnStartup'] = if ($PrismOnly) { 'false' } else { 'true' }
     $stdout = Join-Path $local "$package.stdout.log"
     $stderr = Join-Path $local "$package.stderr.log"
-    Write-Host "`nStarting Prism (backend + frontend)"
     try {
         if ($useLegacy) {
             $arguments = '-NoProfile -File "' + $legacyLauncher + '" -Publish ' + $package
             if ($previous) { $arguments += " -PreviousProcess $($previous.Id)" }
-            $legacy = Start-Process $ps -ArgumentList $arguments -Environment $environment -PassThru -NoNewWindow
+            $legacy = Start-Process $ps -ArgumentList $arguments -Environment $environment -PassThru -NoNewWindow `
+                -RedirectStandardOutput (Join-Path $local 'starter-launcher.stdout.log') `
+                -RedirectStandardError (Join-Path $local 'starter-launcher.stderr.log')
             $legacy.WaitForExit()
-            if ($legacy.ExitCode -ne 0) { throw 'The private launcher failed.' }
+            if ($legacy.ExitCode -ne 0) { throw 'Lansatorul local a eșuat. Detalii: .local/starter-launcher.stderr.log.' }
             Wait-Prism
             $process = Get-Process -Id (Get-PrismListeners)
         } else {
@@ -202,29 +251,29 @@ function Start-Prism {
             $process = Start-Process $dotnet -ArgumentList 'DevPrism.Api.dll' -Environment $environment -WorkingDirectory $output `
                 -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
         }
-        @{ ProcessId = $process.Id; Started = $process.StartTime.ToUniversalTime().ToString('o');
-           Revision = $revision; Demo = !$PrismOnly } | ConvertTo-Json | Set-Content -LiteralPath $pidPath
+        Save-ProcessReceipt $pidPath $process @{ Revision = $revision; Demo = !$PrismOnly }
         Wait-Prism $process
-        Write-Host "Prism backend, PostgreSQL and frontend ready: $url"
+        Write-Status "Prism: pornit — $url/projects"
     } catch { throw "$($_.Exception.Message) See .local/$package.stdout.log and .local/$package.stderr.log." }
 }
 
 function Start-Dependencies {
     $podman = Find-StarterTool $root 'podman.exe' ($env:AppPreview__PodmanPath ?? $profile.AppPreview.PodmanPath)
     if (!$podman) { throw 'Podman was not found. Install Podman or restore the workstation profile.' }
-    $state = & $podman machine inspect --format '{{.State}}' podman-machine-default
+    $state = & $podman machine inspect --format '{{.State}}' podman-machine-default 2>> $runLog
     if ($LASTEXITCODE -ne 0) { throw 'Set up the podman-machine-default machine first.' }
     if ($state -eq 'stopped') { Invoke-Step 'Starting Podman' { & $podman machine start podman-machine-default } }
-    if ((& $podman --connection podman-machine-default info --format '{{.Host.Security.Rootless}}') -ne 'true') { throw 'The rootless Podman connection is not ready.' }
-    Write-Host 'Podman rootless ready'
+    if ((& $podman --connection podman-machine-default info --format '{{.Host.Security.Rootless}}' 2>> $runLog) -ne 'true') { throw 'Conexiunea Podman nu este disponibilă.' }
+    if ($state -eq 'stopped') { Write-Status 'Podman: pornit.' }
+    else { Write-Status 'Podman: deja pornit.' Cyan }
 
     Invoke-Optional 'Penpot' {
         $api = 'http://127.0.0.1:9001/api/rpc/command/get-profile'
         if (!(Test-Http $api POST)) {
             Invoke-Step 'Starting Penpot' { & $ps -NoProfile -File (Join-Path $PSScriptRoot 'penpot-local.ps1') -Action Start -PodmanPath $podman }
             if (!(Wait-Http $api 45 POST)) { throw 'The local API did not become ready on port 9001.' }
-        }
-        Write-Host 'Penpot ready: http://127.0.0.1:9001/'
+            Write-Status 'Penpot: pornit — http://127.0.0.1:9001/'
+        } else { Write-Status 'Penpot: deja pornit — http://127.0.0.1:9001/' Cyan }
     }
     Invoke-Optional 'Grafana / MCP / Loki' {
         $monitoringId = [guid]::Empty
@@ -232,31 +281,121 @@ function Start-Dependencies {
         $grafana = 'http://127.0.0.1:3000/api/health'
         $mcp = 'http://127.0.0.1:8000/healthz'
         $loki = 'http://127.0.0.1:3100/ready'
-        if (!(Test-Http $grafana) -or !(Test-Http $mcp) -or ($monitoringId -ne [guid]::Empty -and !(Test-Http $loki))) {
+        $alreadyReady = (Test-Http $grafana) -and (Test-Http $mcp) -and (Test-Http $loki)
+        if (!$alreadyReady) {
             Invoke-Step 'Starting Grafana services' { & $ps -NoProfile -File (Join-Path $PSScriptRoot 'grafana-local.ps1') -Action Start -PodmanPath $podman -MonitoringProjectId $monitoringId }
         }
         if (!(Wait-Http $grafana 30) -or !(Wait-Http $mcp 30) -or ($monitoringId -ne [guid]::Empty -and !(Wait-Http $loki 35))) {
             throw 'One or more health endpoints did not become ready.'
         }
-        Write-Host 'Grafana and Grafana MCP ready: http://127.0.0.1:3000/'
-        if ($monitoringId -ne [guid]::Empty) { Write-Host 'Loki ready' }
-        elseif (!(Test-Http $loki)) { throw 'Loki needs Monitoring:ProjectId in .local/starter.settings.json.' }
+        if ($monitoringId -eq [guid]::Empty -and !(Test-Http $loki)) { throw 'Loki needs Monitoring:ProjectId in .local/starter.settings.json.' }
+        if ($alreadyReady) { Write-Status 'Grafana, Grafana MCP și Loki: deja pornite.' Cyan }
+        else { Write-Status 'Grafana, Grafana MCP și Loki: pornite.' }
     }
 }
 
 function Start-PenpotMcp {
     $manifest = 'http://localhost:4400/manifest.json'
-    if (!(Test-Http $manifest)) {
-        $script = Join-Path $PSScriptRoot 'penpot-mcp-local.ps1'
+    if ((Test-Http $manifest) -and (Test-PenpotMcpListener)) {
+        Write-Status 'Penpot MCP: deja pornit.' Cyan
+        return
+    } else {
         $node = Find-Executable "node-v$nodeVersion-win-x64/node.exe" 'node.exe'
         if ((& $node --version) -ne "v$nodeVersion") { throw "Node.js $nodeVersion is required (see .node-version)." }
-        $nodeDir = Split-Path -Parent $node
-        $process = Start-Process $ps -ArgumentList @('-NoProfile', '-File', ('"' + $script + '"')) -WorkingDirectory $root -PassThru -NoNewWindow `
-            -Environment @{ Path = "$nodeDir;$env:Path" } `
-            -RedirectStandardOutput (Join-Path $local 'starter-penpot-mcp.stdout.log') -RedirectStandardError (Join-Path $local 'starter-penpot-mcp.stderr.log')
-        if (!(Wait-Http $manifest 60)) { throw "Plugin manifest not ready (process $($process.Id)). See .local/starter-penpot-mcp.stderr.log." }
+        Invoke-Step 'Preparing Penpot MCP' { & $ps -NoProfile -File (Join-Path $PSScriptRoot 'penpot-mcp-local.ps1') -PrepareOnly }
+        $package = Join-Path $local 'penpot-mcp/2.20.0/packages'
+        # Launch the two long-running processes directly instead of via npm/pnpm CMD wrappers.
+        if (!(Test-PenpotMcpListener)) {
+            Stop-RecordedProcess $mcpPidPath
+            $environment = @{
+                PENPOT_MCP_SERVER_HOST = 'localhost'; PENPOT_MCP_SERVER_PORT = '4401'; PENPOT_MCP_WEBSOCKET_PORT = '4402';
+                PENPOT_MCP_ALLOWED_HOSTS = 'localhost,127.0.0.1,[::1]'; PENPOT_MCP_REMOTE_MODE = 'true';
+                PENPOT_MCP_REPL_ENABLE = 'false'; PENPOT_MCP_DEVENV = 'false'; PENPOT_MCP_LOG_LEVEL = 'info'; XDG_CACHE_HOME = $local
+            }
+            $process = Start-Process $node -ArgumentList 'dist/index.js' -WorkingDirectory (Join-Path $package 'server') `
+                -Environment $environment -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $local 'starter-penpot-mcp.stdout.log') `
+                -RedirectStandardError (Join-Path $local 'starter-penpot-mcp.stderr.log')
+            Save-ProcessReceipt $mcpPidPath $process
+        }
+        if (!(Test-Http $manifest)) {
+            Stop-RecordedProcess $pluginPidPath
+            $process = Start-Process $node -ArgumentList 'node_modules/vite/bin/vite.js preview --host localhost --port 4400 --strictPort' `
+                -WorkingDirectory (Join-Path $package 'plugin') -NoNewWindow -PassThru `
+                -RedirectStandardOutput (Join-Path $local 'starter-penpot-plugin.stdout.log') -RedirectStandardError (Join-Path $local 'starter-penpot-plugin.stderr.log')
+            Save-ProcessReceipt $pluginPidPath $process
+        }
+        if (!(Wait-Http $manifest 20)) { throw 'Plugin manifest not ready. See .local/starter-penpot-plugin.stderr.log.' }
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        while (!(Test-PenpotMcpListener)) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'MCP server not ready. See .local/starter-penpot-mcp.stderr.log.' }
+            Start-Sleep -Milliseconds 300
+        }
     }
-    Write-Host 'Penpot MCP manifest ready; canvas operations require the editor plugin session.'
+    Write-Status 'Penpot MCP: pornit.'
+}
+
+function Test-PenpotMcpListener {
+    try {
+        $response = Invoke-WebRequest 'http://localhost:4401/mcp' -NoProxy -TimeoutSec 3 -SkipHttpErrorCheck
+        return $response.StatusCode -in 200, 405
+    } catch { return $false }
+}
+
+function Stop-Demo {
+    Invoke-Optional 'Prism' {
+        Stop-RecordedProcess $pidPath
+        if (@(Get-PrismListeners).Count) { throw 'Port 5081 is still in use by a process that stopper did not start.' }
+        Write-Status 'Prism: oprit.'
+    }
+    if (!$PrismOnly) {
+        Invoke-Optional 'Penpot MCP' {
+            Stop-RecordedProcess $pluginPidPath
+            Stop-RecordedProcess $mcpPidPath
+            if ((Test-Http 'http://localhost:4400/manifest.json') -or (Test-PenpotMcpListener)) {
+                throw 'A Penpot MCP component started separately is still running.'
+            }
+            Write-Status 'Penpot MCP: oprit.'
+        }
+        Invoke-Optional 'Podman demo containers' {
+            $podman = Find-StarterTool $root 'podman.exe' ($env:AppPreview__PodmanPath ?? $profile.AppPreview.PodmanPath)
+            if (!$podman) { throw 'Podman was not found.' }
+            $state = & $podman machine inspect --format '{{.State}}' podman-machine-default 2>> $runLog
+            if ($LASTEXITCODE -ne 0) { throw 'Could not check the Podman machine.' }
+            if ($state -eq 'stopped') { Write-Status 'Containere demo: deja oprite.' Cyan; return }
+            Invoke-Optional 'DishRating preview' {
+                $project = [guid]::Empty
+                if ([guid]::TryParse(($env:AppPreview__ProjectId ?? $profile.AppPreview.ProjectId), [ref]$project)) {
+                    $name = 'prism-dishrating-' + $project.ToString('N')
+                    foreach ($preview in $name, "$name-review") {
+                        $pods = & $podman --connection podman-machine-default pod ps --filter "name=^$preview$" `
+                            --filter "label=devprism.app-preview=$preview" --format '{{.Id}}' 2>> $runLog
+                        if ($LASTEXITCODE -ne 0) { throw "Could not inspect preview $preview." }
+                        foreach ($id in $pods) { Invoke-Step "Stopping $preview" { & $podman --connection podman-machine-default pod stop $id } }
+                    }
+                }
+                Write-Status 'Preview DishRating: oprit.'
+            }
+            Invoke-Optional 'Penpot' {
+                Invoke-Step 'Stopping Penpot' { & $ps -NoProfile -File (Join-Path $PSScriptRoot 'penpot-local.ps1') -Action Stop -PodmanPath $podman }
+                Write-Status 'Penpot: oprit.'
+            }
+            Invoke-Optional 'Grafana / MCP / Loki' {
+                Invoke-Step 'Stopping Grafana services' { & $ps -NoProfile -File (Join-Path $PSScriptRoot 'grafana-local.ps1') -Action Stop -PodmanPath $podman }
+                Write-Status 'Grafana, Grafana MCP și Loki: oprite.'
+            }
+        }
+    }
+    Invoke-Optional 'PostgreSQL' {
+        $process = Get-StarterRecordedProcess $postgresPidPath
+        if (!$process) { Write-Status 'PostgreSQL: lăsat în starea existentă.' Cyan; return }
+        $record = Get-Content -LiteralPath $postgresPidPath -Raw | ConvertFrom-Json
+        $service = Get-CimInstance Win32_Service | Where-Object Name -eq $record.Service
+        if ($service.ProcessId -ne $process.Id) { throw 'The running service does not match the starter receipt.' }
+        Stop-Service -Name $record.Service
+        (Get-Service -Name $record.Service).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20))
+        Remove-Item -LiteralPath $postgresPidPath
+        Write-Status 'PostgreSQL: oprit.'
+    }
 }
 
 $mutex = [System.Threading.Mutex]::new($false, 'Local\DevPrismDemoStarter')
@@ -265,15 +404,20 @@ try {
     try { $locked = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $locked = $true }
     if (!$locked) { throw 'Another Prism starter is already running.' }
     Set-Location -LiteralPath $root
-    Write-Host "Prism checkout: $root"
     # Preserve certificate verification for npm, including on workstations with private roots.
     if ($env:NODE_TLS_REJECT_UNAUTHORIZED -eq '0') { Remove-Item Env:NODE_TLS_REJECT_UNAUTHORIZED }
     $env:NODE_USE_SYSTEM_CA = '1'
     New-Item -ItemType Directory -Force -Path $local | Out-Null
+    Set-Content -LiteralPath $runLog -Value "$(Get-Date -Format o) — $root"
     $nodeVersion = (Get-Content -LiteralPath (Join-Path $root '.node-version') -Raw).Trim()
     $profile = if (Test-Path -LiteralPath $profilePath -PathType Leaf) {
         try { Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json -ErrorAction Stop }
         catch { throw 'Invalid JSON in .local/starter.settings.json.' }
+    }
+    if ($Stop) {
+        Stop-Demo
+        if ($warnings.Count) { Write-Host "Detalii: .local/$logName" -ForegroundColor DarkGray; exit 2 }
+        exit 0
     }
     Start-Postgres
     if (!$PrismOnly) {
@@ -287,13 +431,16 @@ try {
             if (!(Wait-Http "$previewUrl/api/health" 200) -or !(Test-Http "$previewUrl/")) {
                 throw 'Preview not ready. Check App preview in Prism and the startup log; a running older Prism may need starter.bat -Restart.'
             }
-            Write-Host "DishRating ready: $previewUrl/"
+            Write-Status "Preview DishRating: disponibil — $previewUrl/"
         }
     }
-    Write-Host "`nPrism: $url/projects"
-    if ($warnings.Count) { Write-Warning ('Review: ' + ($warnings -join ', ')); exit 2 }
+    if ($warnings.Count) { Write-Host "Detalii: .local/$logName" -ForegroundColor DarkGray; exit 2 }
 } catch {
-    Write-Host $_.Exception.Message -ForegroundColor Red
+    Write-Status $_.Exception.Message Red
+    if ($locked -and (Test-Path -LiteralPath $runLog -PathType Leaf)) {
+        Add-Content -LiteralPath $runLog -Value $_.Exception.Message
+        Write-Host "Detalii: .local/$logName" -ForegroundColor DarkGray
+    }
     exit 1
 } finally {
     if ($locked) { $mutex.ReleaseMutex() }

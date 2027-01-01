@@ -1,6 +1,6 @@
 # Spec: Documentation V2.0/10-design-feature-mcp-propunere.md. Local-only Penpot MCP/plugin for reviewed canvas work.
 [CmdletBinding()]
-param()
+param([switch]$PrepareOnly)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -37,6 +37,16 @@ try {
     }
     Push-Location $install
     try {
+        if ($PrepareOnly) {
+            if (!(Test-Path 'packages/server/dist/index.js') -or !(Test-Path 'packages/plugin/dist/manifest.json') -or
+                !(Test-Path 'packages/plugin/node_modules/vite/bin/vite.js') -or !(Test-Path 'packages/server/node_modules/ws')) {
+                npm.cmd exec --yes --package=pnpm@12.21.0 -- pnpm -r install --frozen-lockfile
+                if ($LASTEXITCODE -ne 0) { throw 'Could not install Penpot MCP dependencies.' }
+                npm.cmd exec --yes --package=pnpm@12.21.0 -- pnpm run build
+                if ($LASTEXITCODE -ne 0) { throw 'Could not build Penpot MCP.' }
+            }
+            return
+        }
         # Invoke pnpm through npm explicitly to avoid the upstream npx command parsing issue on Windows.
         npm.cmd exec --yes --package=pnpm@12.21.0 -- pnpm run bootstrap
         if ($LASTEXITCODE -ne 0) { throw 'Penpot MCP exited before startup or encountered a runtime error.' }

@@ -14,6 +14,27 @@ function Find-StarterTool([string]$Root, [string]$Name, [string]$Configured) {
     return (Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 }
 
+# Only probe the explicitly configured local endpoint, not whichever process happens to hold a port.
+function Test-StarterPostgresEndpoint($Settings) {
+    if ($Settings.PostgresHost -notin '127.0.0.1', 'localhost', '::1') { return $false }
+    $port = 0
+    if (![int]::TryParse([string]$Settings.PostgresPort, [ref]$port) -or $port -lt 1 -or $port -gt 65535) { return $false }
+    $probe = $Settings.PostgresReadyPath
+    if (!$probe) { $probe = (Get-Command pg_isready.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
+    if (!$probe -or ![IO.Path]::IsPathFullyQualified($probe) -or !(Test-Path -LiteralPath $probe -PathType Leaf)) { return $false }
+    $PSNativeCommandUseErrorActionPreference = $false
+    & $probe -q -h $Settings.PostgresHost -p $port -t 3
+    return $LASTEXITCODE -eq 0
+}
+
+# A PID alone can belong to another process after a restart.
+function Get-StarterRecordedProcess([string]$Receipt) {
+    if (!(Test-Path -LiteralPath $Receipt -PathType Leaf)) { return }
+    $record = Get-Content -LiteralPath $Receipt -Raw | ConvertFrom-Json
+    $process = Get-Process -Id ([int]$record.ProcessId) -ErrorAction SilentlyContinue
+    if ($process -and $process.StartTime.ToUniversalTime() -eq ([datetimeoffset]$record.Started).UtcDateTime) { return $process }
+}
+
 function Find-StarterPreviewCheckout([string]$Root, [string]$Configured) {
     $path = Get-StarterLocalPath $Root $Configured
     if ($path -and (Test-Path -LiteralPath $path -PathType Container)) { return $path }

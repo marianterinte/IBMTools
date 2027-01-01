@@ -39,13 +39,18 @@ try {
 
     New-Item -ItemType Directory -Path (Join-Path $root 'infra') | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo 'starter.bat') -Destination $root
+    Copy-Item -LiteralPath (Join-Path $repo 'stopper.bat') -Destination $root
     @'
+param([switch]$Stop)
 if ($args.Count -ne 0) { exit 98 }
 if ((Get-Location).Path -cne (Split-Path -Parent $PSScriptRoot)) { exit 99 }
+if ($Stop) { exit 28 }
 exit 27
 '@ | Set-Content -LiteralPath (Join-Path $root 'infra/start-demo.ps1')
     & (Join-Path $root 'starter.bat')
     Assert-Equal 27 $LASTEXITCODE 'Batch runs without arguments from outside the checkout and preserves exit code'
+    & (Join-Path $root 'stopper.bat')
+    Assert-Equal 28 $LASTEXITCODE 'Stopper reaches the same checkout and requests shutdown'
     Write-Host 'Starter path and batch dispatch tests passed.'
 } finally {
     Pop-Location
