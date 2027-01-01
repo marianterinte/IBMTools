@@ -1,6 +1,7 @@
 // Contract: docs/runner-gestionat.md and docs/livrare.md. Real Chrome, PostgreSQL, Git and Podman with synthetic providers.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -9,6 +10,7 @@ import { chromium } from 'playwright-core'
 const origin = process.env.PRISM_MANAGED_ORIGIN ?? 'https://localhost:5082'
 const scope = process.env.PRISM_MANAGED_STORAGE
 const enabled = process.env.PRISM_MANAGED_DISPOSABLE === '1' && Boolean(scope)
+const penpotJourney = process.env.PRISM_MANAGED_PENPOT === '1'
 
 function request(page, path, method = 'GET', body) {
   return page.evaluate(async ({ path, method, body }) => {
@@ -33,6 +35,48 @@ async function signIn(page, user, password) {
   await page.getByLabel('Password', { exact: true }).fill(password)
   await page.getByRole('button', { name: 'Sign in' }).click()
   await page.getByRole('heading', { name: 'Projects', exact: true }).waitFor()
+}
+
+async function setupPenpot(context, prism) {
+  const editor = await context.newPage()
+  try {
+    await editor.goto('http://127.0.0.1:9001/')
+    await editor.getByText('Create an account', { exact: true }).click()
+    await editor.getByLabel('Full name').fill('Prism managed delivery E2E')
+    await editor.getByLabel('Work email').fill(`prism-journey-${randomUUID()}@example.test`)
+    await editor.getByLabel('Password', { exact: false }).fill(`Prism1!${randomUUID()}`)
+    await editor.getByRole('button', { name: 'Create an account', exact: true }).click()
+    await editor.waitForURL(/screen=dashboard/, { timeout: 25_000 })
+    const fixture = await editor.evaluate(async () => {
+      async function rpc(command, body) {
+        const response = await fetch(`/api/rpc/command/${command}`, { method: 'POST',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+        if (!response.ok) throw new Error(`${command}: ${response.status}`)
+        return response.json()
+      }
+      const [team] = await rpc('get-teams', {})
+      const { token } = await rpc('create-access-token', { name: 'Prism journey', expiration: '1h' })
+      return { teamId: team.id, token }
+    })
+    assert.equal((await request(prism, '/api/v1/mcp/penpot/credentials', 'PUT', { token: fixture.token })).status, 200)
+    return fixture.teamId
+  } finally { await editor.close() }
+}
+
+async function connectPenpotEditor(editor) {
+  await editor.bringToFront()
+  await editor.keyboard.press('Control+Alt+p')
+  await editor.getByPlaceholder(/write a plugin url/i).fill('http://localhost:4400/manifest.json')
+  await editor.getByRole('button', { name: /^install$/i }).click()
+  await editor.getByRole('button', { name: /^allow$/i }).click()
+  await editor.getByRole('button', { name: /^open$/i }).first().click()
+  const plugin = editor.frameLocator('iframe')
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await plugin.getByRole('button', { name: 'Connect MCP Server', exact: true }).click()
+    try { await plugin.locator('#connection-status:not([data-status="idle"])').waitFor({ timeout: 1500 }); break }
+    catch (error) { if (attempt === 2 || await plugin.locator('#connection-status').getAttribute('data-status') !== 'idle') throw error }
+  }
+  await plugin.getByRole('button', { name: 'Disconnect MCP Server', exact: true }).waitFor()
 }
 
 async function createFromApi(page, slug) {
@@ -78,9 +122,11 @@ async function stopPreview(page, path) {
   assert.fail(`Fixture preview ${path} did not reach Stopped (last state: ${state}).`)
 }
 
-test('create and resume managed delivery and review the exact tested branch in isolation', { skip: !enabled, timeout: 600_000 }, async t => {
+test(penpotJourney ? 'New project → new feature → Penpot design → implementation → tested preview'
+  : 'create and resume managed delivery and review the exact tested branch in isolation', { skip: !enabled, timeout: 600_000 }, async t => {
   const browser = await chromium.launch({ channel: 'chrome' })
-  const page = await browser.newPage({ baseURL: origin })
+  const context = await browser.newContext({ baseURL: origin })
+  const page = await context.newPage()
   const previews = new Set()
   let scenarioPassed = false
   try {
@@ -92,6 +138,7 @@ test('create and resume managed delivery and review the exact tested branch in i
       return route.fulfill({ status: 302, headers: { location: `${origin}/oauth/mcp/github?code=fixture-consent&state=${redirect.searchParams.get('state')}` } })
     })
     await signIn(page, 'manager', process.env.PRISM_RULE_MANAGER)
+    const penpotTeam = penpotJourney ? await setupPenpot(context, page) : undefined
     await page.getByRole('button', { name: 'New project', exact: true }).click()
     let dialog = page.getByRole('dialog')
     await dialog.getByLabel('Project name').fill('Managed Catalog')
@@ -105,6 +152,10 @@ test('create and resume managed delivery and review the exact tested branch in i
     await page.waitForURL('**/projects?new=1&repositoryAuth=connected')
     dialog = page.getByRole('dialog')
     assert.equal(await dialog.getByRole('switch', { name: 'Automatically sync Prism features to GitHub Projects', exact: true }).isChecked(), false)
+    if (penpotTeam) {
+      await dialog.getByRole('switch', { name: 'Create Penpot design space', exact: true }).check()
+      await dialog.getByLabel('Penpot team', { exact: true }).selectOption(penpotTeam)
+    }
     const created = postResponse(page, '/api/v1/projects')
     await dialog.getByRole('button', { name: 'Create project', exact: true }).click()
     const creation = await created
@@ -115,6 +166,7 @@ test('create and resume managed delivery and review the exact tested branch in i
     const store = join(scope, 'workspaces', project.id.replaceAll('-', ''))
     assert.equal(project.gitHubRepository, 'prism-fixture/managed-catalog')
     assert.equal(project.integrations.find(item => item.provider === 'GitHubBoard')?.state, 'Created')
+    const designFile = project.integrations.find(item => item.provider === 'Penpot')
     previews.add(`${api}/app-preview`)
     const ready = dialog.getByRole('link', { name: 'New feature', exact: true })
     try { await ready.waitFor({ timeout: 200_000 }) }
@@ -151,17 +203,78 @@ test('create and resume managed delivery and review the exact tested branch in i
     await ready.click()
     await page.getByLabel('Describe the feature').fill('Replace the starter paragraph with Catalog preview is ready. Leave the API health and heading unchanged.')
     await page.getByRole('button', { name: 'Next', exact: true }).click()
-    await page.getByRole('button', { name: 'Skip design', exact: true }).click()
-    const draft = postResponse(page, `${api}/feature-plans`)
+    let savedFeature
+    let frameUrl
+    let editor
+    if (penpotJourney) {
+      const title = 'Catalog welcome from Penpot'
+      assert.equal(designFile?.state, 'Created')
+      const file = new URL(designFile.canvasUrl)
+      await page.getByLabel('Feature name', { exact: true }).fill(title)
+      await page.getByLabel('Acceptance criteria').fill('The page displays Catalog preview is ready.\nThe .NET health endpoint keeps working.')
+      await page.getByRole('button', { name: 'Next', exact: true }).click()
+      await page.getByRole('button', { name: 'Next', exact: true }).click()
+      await page.getByLabel('Design option').selectOption('penpot-ai')
+      await page.getByText('The editor can stay closed.', { exact: false }).waitFor()
+      const generated = postResponse(page, `${api}/feature-briefs/generate`)
+      await page.getByRole('button', { name: 'Generate visual draft with IBM', exact: true }).click()
+      const generation = await generated
+      assert.equal(generation.status(), 200, (await generation.json()).title)
+      await page.getByRole('img', { name: 'Proposed Penpot frame' }).getByText('Catalog preview is ready.').waitFor()
+      const savedFrame = postResponse(page, `${api}/feature-briefs/penpot`)
+      assert.equal(page.context().pages().length, 1, 'Save with the Penpot editor closed.')
+      await page.getByRole('button', { name: 'Save this preview in Penpot', exact: true }).click()
+      const frame = await savedFrame
+      const frameData = await frame.json()
+      assert.equal(frame.status(), 200, frameData.title)
+      assert.equal(frame.request().postDataJSON().direct, true)
+      frameUrl = frameData.url
+      assert.equal(new URL(frameUrl).searchParams.get('file-id'), file.searchParams.get('file-id'))
+      assert.equal(new URL(frameUrl).searchParams.get('board-id'), frameData.frameId)
+      await page.getByRole('button', { name: 'Save design', exact: true }).click()
+      const saveBrief = postResponse(page, `${api}/feature-briefs`)
+      await page.getByRole('button', { name: 'Save and prepare implementation', exact: true }).click()
+      const brief = await saveBrief
+      const briefData = await brief.json()
+      assert.equal(brief.status(), 201, briefData.title)
+      assert.equal(brief.request().postDataJSON().designOperationId, frameData.designOperationId)
+      savedFeature = briefData.featureId
+      await page.waitForURL(`**/features/new?brief=${savedFeature}`)
+      await page.reload()
+      const useDesign = page.getByRole('switch', { name: 'Use the reviewed Penpot design in code' })
+      await useDesign.waitFor()
+      assert.equal(await useDesign.isChecked(), true)
+      const openFrame = page.getByRole('link', { name: 'Open frame in Penpot', exact: true })
+      assert.equal(await openFrame.getAttribute('href'), frameUrl)
+      const popup = page.waitForEvent('popup')
+      await openFrame.click()
+      editor = await popup
+      await editor.waitForURL(url => url.searchParams.get('board-id') === frameData.frameId)
+      await editor.getByText(title, { exact: true }).first().waitFor()
+      await connectPenpotEditor(editor)
+      await page.bringToFront()
+      t.diagnostic('Saved the generated frame directly with the editor closed, then reopened its exact link for implementation review.')
+    } else {
+      await page.getByRole('button', { name: 'Skip design', exact: true }).click()
+    }
+    const draft = postResponse(page, savedFeature ? `${api}/features/${savedFeature}/implementation-plan` : `${api}/feature-plans`)
     await page.getByRole('button', { name: 'Review plan', exact: true }).click()
     const plan = await draft
     assert.equal(plan.status(), 200, (await plan.json()).title)
     assert.equal((await plan.json()).base, baseline)
     assert.equal((await plan.json()).reactModules, true)
+    if (savedFeature) {
+      assert.deepEqual(plan.request().postDataJSON(), { usePenpot: true, penpotUrl: frameUrl })
+      const design = (await plan.json()).designContext
+      assert.equal(design.url, frameUrl)
+      assert.ok(design.design.layers.some(layer => layer.name === 'Catalog preview is ready.'))
+      await editor.close()
+    }
     assert.equal(git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'), 'refs/heads/main')
     await page.getByRole('button', { name: 'Start implementation', exact: true }).click()
     await page.waitForURL(/\/features\/[a-f0-9-]{36}\?tab=delivery$/)
     const feature = new URL(page.url()).pathname.split('/').at(-1)
+    if (savedFeature) assert.equal(feature, savedFeature)
     const deliveryPath = `${api}/features/${feature}/delivery`
     let delivery
     const end = Date.now() + 100_000
@@ -201,6 +314,11 @@ test('create and resume managed delivery and review the exact tested branch in i
     assert.equal((await request(page, deliveryPath)).data.publication, null)
     assert.equal(await verifiedRuntime(page, project.id, baseline), url)
     await stopPreview(page, review)
+    if (penpotJourney) {
+      t.diagnostic(`The approved feature reached ReadyToPublish on ${head}; Chrome verified the implemented text in its Podman branch preview.`)
+      scenarioPassed = true
+      return
+    }
 
     const published = await request(page, `${deliveryPath}/publish`, 'POST', { approved: true, base: baseline, head })
     assert.equal(published.status, 200, JSON.stringify(published.data))

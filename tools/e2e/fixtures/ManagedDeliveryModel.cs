@@ -24,6 +24,12 @@ internal sealed class ManagedDeliveryModel : HttpMessageHandler
                 throw new InvalidOperationException("The managed implementation must expose the React module scope.");
             if (feedback is null)
             {
+                if (input.RootElement.GetProperty("proposal").GetProperty("title").GetString() == "Catalog welcome from Penpot")
+                {
+                    var design = input.RootElement.GetProperty("reviewedPenpotDesign");
+                    if (!design.GetProperty("layers").EnumerateArray().Any(layer => layer.GetProperty("name").GetString() == "Catalog preview is ready."))
+                        throw new InvalidOperationException("The implementation request did not contain the reviewed Penpot text layer.");
+                }
                 const string root = "createRoot(document.getElementById('root')).render(<App />)";
                 result = new
                 {
@@ -59,6 +65,14 @@ internal sealed class ManagedDeliveryModel : HttpMessageHandler
                 result = new { edits, newFiles };
             }
             string ReadSource(string filePath) => files.EnumerateArray().Single(item => item.GetProperty("path").GetString() == filePath).GetProperty("text").GetString()!;
+        }
+        else if (input.RootElement.TryGetProperty("context", out _) && input.RootElement.TryGetProperty("request", out var designRequest)
+            && designRequest.GetProperty("title").GetString() == "Catalog welcome from Penpot")
+        {
+            result = new { width = 640, height = 400, background = "#FFFFFF", layers = new object[] {
+                new { kind = "rect", x = 24, y = 24, width = 592, height = 96, color = "#F0F4FF", radius = 8 },
+                new { kind = "text", x = 40, y = 48, width = 520, height = 40, color = "#17264D", text = "Catalog preview is ready.", fontSize = 24 },
+            } };
         }
         else
         {

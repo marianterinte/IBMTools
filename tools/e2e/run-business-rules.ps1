@@ -1,9 +1,11 @@
 # Runs integration tests using a disposable source copy, PostgreSQL and synthetic providers.
 #Requires -Version 7.4
 [CmdletBinding()]
-param([switch]$ManagedDelivery, [switch]$TrackerOnly, [string]$PostgresBin = 'C:/Program Files/PostgreSQL/17/bin',
+param([switch]$ManagedDelivery, [switch]$TrackerOnly, [switch]$PenpotJourney, [string]$PostgresBin = 'C:/Program Files/PostgreSQL/17/bin',
     [ValidateRange(1024, 65535)][int]$ManagedAppPort = 5082)
 $ErrorActionPreference = 'Stop'
+if ($PenpotJourney -and $TrackerOnly) { throw '-PenpotJourney cannot run with -TrackerOnly.' }
+if ($PenpotJourney) { $ManagedDelivery = $true }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 Set-Location $root
 function Portable($path, $name) {
@@ -63,6 +65,10 @@ try {
         Replace-Text $_.FullName 'https://localhost:5081' $env:PRISM_MANAGED_ORIGIN
     }
     $api = Join-Path $source 'src/DevPrism.Api'
+    if ($PenpotJourney) {
+        Replace-Text (Join-Path $api 'Mcp/PenpotLocalSession.cs') 'Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)' 'Environment.GetEnvironmentVariable("PRISM_RULE_STORAGE")!'
+        $env:PRISM_MANAGED_PENPOT = '1'
+    }
     Copy-Item 'tools/e2e/fixtures/CumulativeModel.cs' $api
     Replace-Text (Join-Path $api 'Local/LocalWorkspace.cs') '5081' $appPort
     Replace-Text (Join-Path $api 'Program.cs') 'builder.Services.AddSingleton<IbmProfiles>();' 'builder.Services.AddSingleton(_ => CumulativeModel.Profile(Environment.GetEnvironmentVariable("PRISM_RULE_STORAGE")!));'
@@ -177,7 +183,7 @@ try {
     if ($TrackerOnly) { & $node --test tools/e2e/tracker-sync.test.mjs; Checked }
     elseif ($ManagedDelivery) {
         & $node --test tools/e2e/managed-delivery.test.mjs; Checked
-        & $node --test tools/e2e/managed-adjustment.test.mjs; Checked
+        if (!$PenpotJourney) { & $node --test tools/e2e/managed-adjustment.test.mjs; Checked }
     }
     else { & $node --test --test-concurrency=1 tools/e2e/team-v3.test.mjs tools/e2e/business-rules.test.mjs; Checked }
 } finally {
