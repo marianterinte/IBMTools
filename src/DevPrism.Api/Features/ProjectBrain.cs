@@ -59,9 +59,9 @@ internal static partial class ProjectBrain
 
     /// <summary>Uses one evidence projection for draft suggestions and the saved feature review.</summary>
     internal static async Task<Report> Discover(Guid projectId, string text, Guid? exclude, DevPrismDbContext db, CancellationToken ct,
-        IReadOnlySet<string>? resolved = null)
+        IReadOnlySet<string>? resolved = null, bool currentOnly = false)
     {
-        var features = await db.Features.AsNoTracking().Where(row => row.ProjectId == projectId && row.Id != exclude)
+        var features = await db.Features.AsNoTracking().Where(row => row.ProjectId == projectId && row.Id != exclude && (!currentOnly || row.ArchivedAt == null))
             .OrderByDescending(row => row.CreatedAt).ThenBy(row => row.Id).Take(SourceLimit + 1).ToArrayAsync(ct);
         if (features.Length == 0) return new("Empty", 0, []);
         var scoped = features.Take(SourceLimit).ToDictionary(row => row.Id);
@@ -90,7 +90,7 @@ internal static partial class ProjectBrain
         foreach (var decision in decisions.Take(SourceLimit)) Add(scoped[decision.FeatureId], $"Decision {decision.Key}",
             decision.Revision.ToString(CultureInfo.InvariantCulture), decision.Statement, reviews.GetValueOrDefault(decision.FeatureId)?.Pull);
         var sorted = candidates.OrderBy(item => resolved?.Contains(item.EvidenceKey) == true)
-            .ThenByDescending(item => item.Rank).ThenBy(item => item.Key, StringComparer.Ordinal);
+            .ThenByDescending(item => item.Rank).ThenBy(item => item.Key, StringComparer.Ordinal).ThenBy(item => item.EvidenceKey, StringComparer.Ordinal);
         // Keep each unresolved conflict available for review, including distinct rules on the same feature.
         var results = sorted.DistinctBy(item => resolved is not null && item.Kind == "Possible conflict"
             ? (item.FeatureId, item.Kind, item.EvidenceKey) : (item.FeatureId, item.Kind, "")).Take(6).ToArray();
@@ -187,7 +187,7 @@ internal static partial class ProjectBrain
     }
 
     private static string[] Segments(string value) => SentenceBreak().Split(value, 24).Select(item => item.Trim()).Where(item => item.Length > 0).ToArray();
-    private static string Normalize(string value) => string.Join(' ', Word().Matches(new string(value.Normalize(NormalizationForm.FormD)
+    internal static string Normalize(string value) => string.Join(' ', Word().Matches(new string(value.Normalize(NormalizationForm.FormD)
         .Where(ch => CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark).ToArray()).ToLowerInvariant()).Select(word => word.Value));
     internal static HashSet<string> RetrievalTerms(string value) => Terms(Normalize(value));
     private static HashSet<string> Terms(string text) => text.Split(' ', StringSplitOptions.RemoveEmptyEntries)

@@ -607,7 +607,8 @@ internal sealed partial class DishRatingPreview(IConfiguration config, IHostAppl
             throw new PreviewFailure("This DishRating source does not support the local monitoring demo overlay.");
         File.WriteAllText(apiPath, api.Insert(marker[0].Index, ReadAsset("Failure.cs.txt") + "\n"));
         File.WriteAllText(htmlPath, html.Replace("</body>", "<script type=\"module\" src=\"/src/monitoring-demo.js\"></script></body>", StringComparison.OrdinalIgnoreCase));
-        File.WriteAllText(Path.Combine(destination, "web", "src", "monitoring-demo.js"), ReadAsset("button.js"));
+        File.WriteAllText(Path.Combine(destination, "web", "src", "monitoring-demo.js"), "import './monitoring-demo.css'\n" + ReadAsset("button.js"));
+        File.WriteAllText(Path.Combine(destination, "web", "src", "monitoring-demo.css"), ReadAsset("buttons.css"));
 
         static string ReadAsset(string name)
         {

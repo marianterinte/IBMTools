@@ -9,6 +9,7 @@ import { OpenPullRequests } from './OpenPullRequests'
 import { useTrackerSettings } from './projectTrackerApi'
 import { Icon, PageIntro } from './WorkspaceUi'
 import { TeamReviewQueue } from './TeamReview'
+import { FeatureSuggestions } from './FeatureSuggestions'
 
 /** Opens the project board, tracker settings, local registry, or a feature detail. */
 export function FeatureWorkspace({ projectId, featureId, canManage, penpotSpaceUrl, penpotCanvasUrl }: {
@@ -21,6 +22,7 @@ export function FeatureWorkspace({ projectId, featureId, canManage, penpotSpaceU
   if (featureId) return <FeatureDetail key={`${projectId}:${featureId}`} projectId={projectId} featureId={featureId} page={page} canManage={canManage} prismOnly={tracker.isSuccess && !tracker.data.active} githubBoard={tracker.data?.active?.provider === 'GitHubProjects'} penpotSpaceUrl={penpotSpaceUrl} penpotCanvasUrl={penpotCanvasUrl} />
   if (view === 'review') return <TeamReviewQueue projectId={projectId} page={page} />
   if (view === 'pulls') return <OpenPullRequests key={projectId} projectId={projectId} page={page} />
+  if (view === 'suggestions') return <FeatureSuggestions key={projectId} projectId={projectId} page={page} canManage={canManage} />
   if (view === 'tracker' && canManage) return <>
     <PageIntro eyebrow="Project / Features" title="Active tracker" description="Choose the source for this project's board." />
     <Link className="button button-secondary" to={page}><Icon name="back" /> Features</Link>

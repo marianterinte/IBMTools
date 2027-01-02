@@ -4,6 +4,7 @@ import type { Delivery } from './featureDeliveryApi'
 export const deliveryStatusLabels: Record<string, string> = {
   Queued: 'Queued', Implementing: 'Preparing the workspace', PreparingTask: 'Preparing the GitHub task', StartingTask: 'Moving the task to In Progress',
   WritingCode: 'Implementing the change', RecoveringEdit: 'Retrying with a different edit format', FixingChecks: 'Fixing the failed checks', CheckingStructure: 'Checking source structure', TestingApi: 'Running BA (Backend) checks', TestingWeb: 'Running FE (Frontend) checks', SavingCommit: 'Saving the verified commit',
+  CheckingProjectSpecs: 'Checking Project Specs',
   ReadyToPublish: 'Ready to publish', Publishing: 'Checking the approved changes', PushingBranch: 'Publishing the branch',
   ConfirmingIssue: 'Verifying the GitHub issue', OpeningPullRequest: 'Opening or verifying the PR', SyncingBoard: 'Updating the project board',
   BoardUpdating: 'Updating the project board',

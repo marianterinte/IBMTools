@@ -64,13 +64,13 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
 
     internal (string Url, string State) Start(Guid? projectId, bool writeProjects, bool createRepository = false, Guid? cleanupActor = null,
         Guid? publicationFeature = null, bool returnToTeamReview = false, bool returnToWizard = false, bool returnToSetup = false, bool returnToCode = false,
-        string? previewAction = null, bool returnToConnections = false)
+        string? previewAction = null, bool returnToConnections = false, bool returnToSuggestions = false)
     {
         var credential = credentials.Current ?? throw new InvalidOperationException();
         var state = RandomValue();
         var verifier = RandomValue();
         pending = new(state, verifier, projectId, clock.GetUtcNow().AddMinutes(10), writeProjects, createRepository, cleanupActor, publicationFeature,
-            returnToTeamReview, returnToWizard, returnToSetup, returnToCode, previewAction, returnToConnections);
+            returnToTeamReview, returnToWizard, returnToSetup, returnToCode, previewAction, returnToConnections, returnToSuggestions);
         return (QueryHelpers.AddQueryString(AuthorizeUrl, new Dictionary<string, string?>
         {
             ["client_id"] = credential.ClientId, ["redirect_uri"] = Redirect,
@@ -165,5 +165,5 @@ internal sealed class GitHubAuthorization(GitHubCredentials credentials, TimePro
     private sealed record DeleteGrant(Guid Project, Guid Actor, string Owner, McpSessionState.AccessToken Token);
     internal sealed record Attempt(string State, string Verifier, Guid? ProjectId, DateTimeOffset ExpiresAt, bool WriteProjects, bool CreateRepository,
         Guid? CleanupActor, Guid? PublicationFeature = null, bool ReturnToTeamReview = false, bool ReturnToWizard = false, bool ReturnToSetup = false,
-        bool ReturnToCode = false, string? PreviewAction = null, bool ReturnToConnections = false);
+        bool ReturnToCode = false, string? PreviewAction = null, bool ReturnToConnections = false, bool ReturnToSuggestions = false);
 }

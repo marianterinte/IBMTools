@@ -45,6 +45,7 @@ export function FeatureListView({ projectId, page, canManage, connectedBoard }: 
     <>
       <PageIntro eyebrow="Project / Features" title="Features" description={connectedBoard ? 'Open a feature to share it with GitHub, or open Kanban to see current board status.' : 'Manage this project’s features and user stories.'}
         action={<div className="button-row"><FeatureEntryActions page={page} />
+          <Link className="button wizard-blue" to={`${page}?view=suggestions`}><Icon name="sparkles" /> Feature suggestions</Link>
           <Link className="button button-secondary" to={`${page}?view=board`}><Icon name="boards" /> {connectedBoard ? 'Board · Kanban' : 'Board'}</Link>
           {canManage ? <Link className="button button-secondary" to={`${page}?view=tracker`}><Icon name="plug" /> Tracker settings</Link> : null}
         </div>} />

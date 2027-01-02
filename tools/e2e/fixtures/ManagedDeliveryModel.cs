@@ -13,7 +13,28 @@ internal sealed class ManagedDeliveryModel : HttpMessageHandler
         var user = messages.First(message => message.GetProperty("role").GetString() == "user");
         using var input = JsonDocument.Parse(user.GetProperty("content").GetString()!);
         object result;
-        if (input.RootElement.TryGetProperty("sources", out var files))
+        if (system.StartsWith("Suggest useful next product features", StringComparison.Ordinal))
+        {
+            var context = input.RootElement;
+            var facts = context.GetProperty("facts").EnumerateArray().ToArray();
+            var focus = context.GetProperty("focus").GetString();
+            if (request.Content is null || facts.Length == 0 || facts.Any(fact => fact.GetProperty("text").GetString()!.Contains("EXCLUDED_FIXTURE_CONTENT")))
+                throw new InvalidOperationException("Expected nonempty, filtered suggestion evidence.");
+            if (focus == "provider failure") return new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            if (focus == "reservations" && facts.Any(fact => fact.GetProperty("kind").GetString()!.StartsWith("repository-")))
+                throw new InvalidOperationException("A registry-only request must not include source code.");
+            var id = facts[0].GetProperty("id").GetInt32();
+            result = new { suggestions = focus == "reservations" ? new[] { Draft("Cancel a reservation", "cancel", "reservation", id) }
+                : new[] { Draft("Product details", "details", "product", id), Draft("Duplicate product details", "detalii", "produs", id),
+                    Draft("Remove a product", "delete", "product", id), Draft("Sort products by price", "sort", "product", id),
+                    Draft("Filter products by availability", "filter", "product", id), Draft("Invented evidence", "invent", "fact", 99999) } };
+
+            static object Draft(string title, string action, string subject, int id) => new { kind = "new", area = "Product workflow", action, subject, title,
+                description = "Add the requested behavior to the existing user flow.", criteria = new[] { "The requested operation succeeds for a valid record.",
+                    "An unavailable record displays a clear message." }, why = "The observed workflow can be extended with this next step.",
+                sourceIds = new[] { id }, questions = Array.Empty<string>() };
+        }
+        else if (input.RootElement.TryGetProperty("sources", out var files))
         {
             const string path = "web/src/main.jsx";
             var feedback = input.RootElement.TryGetProperty("revisionFeedback", out var adjustment) && adjustment.ValueKind == JsonValueKind.String
@@ -57,11 +78,13 @@ internal sealed class ManagedDeliveryModel : HttpMessageHandler
                     "Fixture: put new UI in the entry point." => ("<p>Catalog preview is ready.</p>", "<p>Catalog preview is ready.</p>"),
                     "Fixture: put a new route in Program.cs." => ("<p>Catalog preview is ready.</p>", "<p>Catalog preview is ready.</p>"),
                     "Expose the catalog status through a separate endpoint module." => ("<p>Catalog preview is ready.</p>", "<p>Catalog preview is ready.</p>"),
+                    "Fixture: remove an existing catalog entry." => ("<strong>Catalog preview is ready.</strong>", "<strong>Catalog preview is ready.</strong>"),
                     "Make the confirmation visually prominent." => ("<p>Catalog preview is ready.</p>", "<p><strong>Catalog preview is ready.</strong></p>"),
                     "Move the prominent confirmation into a footer." => ("<p><strong>Catalog preview is ready.</strong></p>", "<CatalogFooter />"),
                     _ => throw new InvalidOperationException("Unexpected fixture feedback."),
                 };
-                if (!ReadSource(welcome).Contains(before, StringComparison.Ordinal)) throw new InvalidOperationException("The expected component was not supplied.");
+                if (feedback != "Fixture: remove an existing catalog entry." && !ReadSource(welcome).Contains(before, StringComparison.Ordinal))
+                    throw new InvalidOperationException("The expected component was not supplied.");
                 var edits = new List<object> { new { path = welcome, before, after } };
                 var newFiles = new Dictionary<string, string>();
                 if (feedback == "Fixture: put two components in one file.")
@@ -86,6 +109,8 @@ internal sealed class ManagedDeliveryModel : HttpMessageHandler
                     edits.Add(new { path = welcome, before = "import React from 'react'", after = "import React from 'react'\nimport CatalogFooter from './CatalogFooter.jsx'" });
                     newFiles.Add(footer, "import React from 'react'\nexport default function CatalogFooter() { return <footer><strong>Catalog preview is ready.</strong></footer> }\n");
                 }
+                if (feedback == "Fixture: remove an existing catalog entry.")
+                    edits = [new { path = "api/Endpoints/CatalogEndpoints.cs", before = "status = \"ready\"", after = "status = \"empty\"" }];
                 if (feedback == "Fixture: reject a non-source file.") newFiles.Add("web/package.json", "{}\n");
                 result = new { edits, newFiles };
             }

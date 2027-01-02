@@ -43,8 +43,10 @@ internal static partial class ProjectChatEndpoints
             input.Criteria?.Select(line => line?.Trim() ?? "").ToArray() ?? [], [], []);
         if (!ValidManualBrief(proposal)) return Invalid("brief", "Enter a title (up to 120 characters), a description (up to 2,000), and up to four single-line criteria (140 characters each). Do not include credentials or HTML comments.");
         var preview = input.DesignPreview;
-        if (preview is not null && (input.FeatureId is not null || !ValidCanvas(preview)))
-            return Invalid("designPreview", "Review a valid visual draft before saving it with a new feature.");
+        if (preview is not null && (input.FeatureId is not null && !input.AttachSuggestionDesign || !ValidCanvas(preview)))
+            return Invalid("designPreview", "Review a valid visual draft before saving it.");
+        if (input.AttachSuggestionDesign && (input.FeatureId is null || input.ExpectedRevision is null))
+            return Invalid("design", "Select the saved suggestion brief and its current revision.");
         if ((input.DesignSelectionId is not null ? 1 : 0) + (input.DesignOperationId is not null ? 1 : 0) + (preview is not null ? 1 : 0)
             + (input.DesignUrl is not null || input.DesignProvider is not null ? 1 : 0) > 1)
             return Invalid("design", "Choose only one design source.");
@@ -88,19 +90,38 @@ internal static partial class ProjectChatEndpoints
                 ? Results.Ok(new WizardAccepted(savedFeature)) : Conflict("This frame already belongs to another feature.");
         if (input.FeatureId is Guid revisionFeature)
         {
-            if (designReceipt is null || designSnapshot?.PenpotAttempt is not { } revision
-                || revision.RevisionFeatureId != revisionFeature || revision.RevisionAt != input.ExpectedRevision)
+            var revision = designSnapshot?.PenpotAttempt;
+            if ((!input.AttachSuggestionDesign || input.DesignOperationId is not null)
+                && (revision is null || revision.RevisionFeatureId != revisionFeature || revision.RevisionAt != input.ExpectedRevision))
                 return Conflict("Create a new Penpot frame for this exact feature revision before saving.");
-            var current = await EditableDesignBrief(projectId, revisionFeature, input.ExpectedRevision, db, ct);
+            var current = input.AttachSuggestionDesign
+                ? await OpenUnpublishedDesignBrief(projectId, revisionFeature, db, ct)
+                : await EditableDesignBrief(projectId, revisionFeature, input.ExpectedRevision, db, ct);
             if (current is null) return Conflict("The brief changed or delivery has begun. Open the current feature before revising it.");
-            var featureEntry = db.Entry(await db.Features.SingleAsync(item => item.ProjectId == projectId && item.Id == revisionFeature, ct));
-            featureEntry.Property(item => item.Name).CurrentValue = title;
-            featureEntry.Property(item => item.Description).CurrentValue = description;
-            featureEntry.Entity.Version++;
+            var snapshot = ReadWizardSnapshot(current);
+            if (input.AttachSuggestionDesign)
+            {
+                if (!SameApproval(current.ApprovedPlan, approved) || (link is null && preview is null)
+                    || !await IsSuggestionBrief(projectId, revisionFeature, db, ct))
+                    return Conflict("Attach the design to the unchanged, saved suggestion specification.");
+                if (snapshot.BriefDesign == link && SameDesignPreview(snapshot.DesignPreview, preview))
+                    return Results.Ok(new WizardAccepted(revisionFeature));
+                if (current.UpdatedAt != input.ExpectedRevision || snapshot.BriefDesign is not null || snapshot.DesignPreview is not null)
+                    return Conflict("The saved design or brief changed. Open the current feature before continuing.");
+            }
+            else
+            {
+                var featureEntry = db.Entry(await db.Features.SingleAsync(item => item.ProjectId == projectId && item.Id == revisionFeature, ct));
+                featureEntry.Property(item => item.Name).CurrentValue = title;
+                featureEntry.Property(item => item.Description).CurrentValue = description;
+                featureEntry.Entity.Version++;
+            }
             current.ApprovedPlan = approved;
-            current.Snapshot = JsonSerializer.Serialize(ReadWizardSnapshot(current) with { Request = description, Proposal = proposal, BriefDesign = link });
+            current.Snapshot = JsonSerializer.Serialize(snapshot with { Request = description, Proposal = proposal, BriefDesign = link,
+                DesignPreview = input.AttachSuggestionDesign ? preview : snapshot.DesignPreview });
             current.UpdatedAt = DatabaseTime(clock);
-            designReceipt.Snapshot = JsonSerializer.Serialize(designSnapshot with { PenpotAttempt = revision with { SavedFeatureId = revisionFeature } });
+            if (designReceipt is not null && designSnapshot is not null && revision is not null)
+                designReceipt.Snapshot = JsonSerializer.Serialize(designSnapshot with { PenpotAttempt = revision with { SavedFeatureId = revisionFeature } });
             await db.SaveChangesAsync(ct);
             await LinkDesignUsage(revisionFeature);
             await transaction.CommitAsync(ct);
@@ -112,19 +133,15 @@ internal static partial class ProjectChatEndpoints
         if (FeatureEndpoints.Validate(projectId, new(slug, title, description), clock, out var feature) is { } error) return error;
         if (await db.Features.AnyAsync(row => row.ProjectId == projectId && row.Key == slug, ct)) return Conflict("This feature key already exists.");
         var projectVersion = await db.Projects.Where(row => row.Id == projectId).Select(row => row.Version).SingleAsync(ct);
-        var snapshot = new WizardSnapshot(description, "", "", Guid.Empty, "", projectVersion, "", [], false, proposal,
-            ManualBrief: true, BriefDesign: link, DesignPreview: preview);
-        feature!.CreatedBy = db.WorkspaceUserId;
-        db.Features.Add(feature);
-        await FeatureTrackerSync.Queue(feature, db, clock, ct);
-        db.FeatureDeliveryPlans.Add(new() { Id = input.RequestId, ProjectId = projectId, FeatureId = feature!.Id,
-            Snapshot = JsonSerializer.Serialize(snapshot), ApprovedPlan = approved, State = "BriefSaved", UpdatedAt = DatabaseTime(clock) });
+        var created = feature!;
+        AddLocalFeatureBrief(db, created, proposal, input.RequestId, projectVersion, clock, link, preview);
+        await FeatureTrackerSync.Queue(created, db, clock, ct);
         if (designReceipt is not null && designSnapshot?.PenpotAttempt is { } attempt)
-            designReceipt.Snapshot = JsonSerializer.Serialize(designSnapshot with { PenpotAttempt = attempt with { SavedFeatureId = feature.Id } });
+            designReceipt.Snapshot = JsonSerializer.Serialize(designSnapshot with { PenpotAttempt = attempt with { SavedFeatureId = created.Id } });
         await db.SaveChangesAsync(ct);
-        await LinkDesignUsage(feature.Id);
+        await LinkDesignUsage(created.Id);
         await transaction.CommitAsync(ct);
-        return Results.Created($"/api/v1/projects/{projectId:D}/features/{feature.Id:D}", new WizardAccepted(feature.Id));
+        return Results.Created($"/api/v1/projects/{projectId:D}/features/{created.Id:D}", new WizardAccepted(created.Id));
 
         async Task LinkDesignUsage(Guid featureId)
         {
@@ -325,11 +342,30 @@ internal static partial class ProjectChatEndpoints
     private static async Task<FeatureDeliveryPlanRecord?> EditableDesignBrief(Guid projectId, Guid featureId, DateTimeOffset? expected,
         DevPrismDbContext db, CancellationToken ct)
     {
+        var row = await OpenUnpublishedDesignBrief(projectId, featureId, db, ct);
+        return row is not null && row.UpdatedAt == expected
+            && ReadWizardSnapshot(row).BriefDesign is { Provider: SourceSelection.Penpot, FrameId: not null, OperationId: not null } ? row : null;
+    }
+
+    private static async Task<FeatureDeliveryPlanRecord?> OpenUnpublishedDesignBrief(Guid projectId, Guid featureId, DevPrismDbContext db, CancellationToken ct)
+    {
         if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return null;
         var row = await db.FeatureDeliveryPlans.SingleOrDefaultAsync(item => item.ProjectId == projectId && item.FeatureId == featureId, ct);
-        return row is { State: "BriefSaved", Publication: null } && row.UpdatedAt == expected
-            && ReadWizardSnapshot(row) is { ManualBrief: true, BriefDesign: { Provider: SourceSelection.Penpot, FrameId: not null, OperationId: not null } }
-            ? row : null;
+        return row is { State: "BriefSaved", Publication: null } && ReadWizardSnapshot(row).ManualBrief ? row : null;
+    }
+
+    private static Task<bool> IsSuggestionBrief(Guid projectId, Guid featureId, DevPrismDbContext db, CancellationToken ct) =>
+        db.FeatureSuggestionChoices.AnyAsync(choice => choice.ProjectId == projectId && choice.FeatureId == featureId, ct);
+
+    private static void AddLocalFeatureBrief(DevPrismDbContext db, FeatureRecord feature, PlanningProposal proposal, Guid requestId,
+        long projectVersion, TimeProvider clock, BriefDesignReference? design = null, CanvasLayout? preview = null)
+    {
+        var snapshot = new WizardSnapshot(proposal.Description, "", "", Guid.Empty, "", projectVersion, "", [], false, proposal,
+            ManualBrief: true, BriefDesign: design, DesignPreview: preview);
+        feature.CreatedBy = db.WorkspaceUserId;
+        db.Features.Add(feature);
+        db.FeatureDeliveryPlans.Add(new() { Id = requestId, ProjectId = feature.ProjectId, FeatureId = feature.Id,
+            Snapshot = JsonSerializer.Serialize(snapshot), ApprovedPlan = JsonSerializer.Serialize(proposal), State = "BriefSaved", UpdatedAt = DatabaseTime(clock) });
     }
 
     internal static PlanningProposal BoardProposal(FeatureRecord feature, FeatureDeliveryPlanRecord? row) => row is null
@@ -338,7 +374,8 @@ internal static partial class ProjectChatEndpoints
 
     internal sealed record FeatureBriefInput(Guid RequestId, string? Title, string? Description, string?[]? Criteria,
         Guid? DesignSelectionId = null, string? DesignProvider = null, string? DesignUrl = null, Guid? DesignOperationId = null,
-        Guid? FeatureId = null, DateTimeOffset? ExpectedRevision = null, Guid? UsageGroup = null, CanvasLayout? DesignPreview = null);
+        Guid? FeatureId = null, DateTimeOffset? ExpectedRevision = null, Guid? UsageGroup = null, CanvasLayout? DesignPreview = null,
+        bool AttachSuggestionDesign = false);
     // Keep the route flag on any frame from the short-lived API pilot; those links are still valid references.
     internal sealed record BriefDesignReference(string Provider, string ScopeKey, Guid? FrameId = null, Guid? OperationId = null, bool Direct = false);
     internal sealed record BriefPublicationReview(string? Reason, BriefApproval? Approval = null, string? Blocker = null);

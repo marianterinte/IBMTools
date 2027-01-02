@@ -18,10 +18,12 @@ export type FeatureProposal = {
   kind: string; title: string; description: string; acceptanceCriteria: string[]; assumptions: string[]
   tasks: { id: string; area: string; title: string; details: string; dependsOn: string[] }[]
 }
+export type SpecsChecks = { revision: number; head: string; automaticPassed: boolean; results: { title: string; status: string }[]
+  manual?: { actor: string; reviewedAt: string } }
 export type Delivery = {
   state: string; repository: string; base: string; board: string; request: string; proposal: FeatureProposal
   evidence?: { run: { status: string; message: string; branch?: string; commit?: string; output?: string; failedStage?: string;
-    diagnostic?: { code: string; detail: string; nextStep: string; elapsedMs?: number | null } }; diff?: string; review?: { head: string; notes: string } }
+    diagnostic?: { code: string; detail: string; nextStep: string; elapsedMs?: number | null } }; diff?: string; review?: { head: string; notes: string }; specs?: SpecsChecks }
   publication?: { status: string; message: string; issueUrl?: string; boardUrl?: string; branchUrl?: string; pullRequest?: { url: string; number: number; head: string; merged: boolean } }
   boardStatus?: string; updatedAt: string; hasDesign: boolean; featureId?: string; checkProfile?: string; manualBrief?: boolean; hasPenpotFrame?: boolean
   criteriaCoverage?: { status: string; detail: string; commit?: string }[]
@@ -31,7 +33,7 @@ export type Delivery = {
 
 export const deliveryCheckProfiles: Record<string, string> = { Standard: 'Standard BA and FE checks', CreateDish: 'Create dish checks', DeleteDish: 'Delete dish checks' }
 
-export const implementationStages = ['Queued', 'Implementing', 'PreparingTask', 'StartingTask', 'WritingCode', 'RecoveringEdit', 'FixingChecks', 'CheckingStructure', 'TestingApi', 'TestingWeb', 'SavingCommit']
+export const implementationStages = ['Queued', 'Implementing', 'PreparingTask', 'StartingTask', 'WritingCode', 'RecoveringEdit', 'FixingChecks', 'CheckingStructure', 'TestingApi', 'TestingWeb', 'SavingCommit', 'CheckingProjectSpecs']
 export const publicationStages = ['Publishing', 'PushingBranch', 'ConfirmingIssue', 'OpeningPullRequest', 'SyncingBoard', 'BoardUpdating']
 
 type Pull = { status: string; pull?: { number: number; title: string; state: string; head: string; base: string; currentMain: string | null; observedAt: string; draft: boolean; mergeable: boolean | null } }

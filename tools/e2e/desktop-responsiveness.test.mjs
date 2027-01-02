@@ -1,6 +1,7 @@
 // Contract: docs/livrare.md and docs/workspace.md. Chrome serves the built UI with synthetic APIs.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 
@@ -29,6 +30,7 @@ const defaults = {
   '/api/v1/health': { database: 'ready' }, '/api/v1/auth/session': account,
   '/api/v1/projects': { items: [project] }, [api]: project, [featureApi]: feature,
   [`${api}/features`]: featureList, [`${api}/tracker`]: { active: tracker },
+  [`${api}/specs`]: { revisions: [] },
   [`${api}/tracker/github-access`]: { connected: true, canWrite: true },
   [`${api}/tracker/v1/board/revision`]: { revision: '1' },
   [`${api}/tracker/v1/board/read`]: { status: 'Connected', board },
@@ -60,7 +62,8 @@ async function withPage(run, handle = async () => {}, viewport = { width: 1366, 
       const isAsset = /^\/assets\/[\w.-]+$/.test(pathname)
       const file = isAsset ? pathname.slice(1) : 'index.html'
       const contentType = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html'
-      return route.fulfill({ contentType, body: await readFile(new URL(`../../web/dist/${file}`, import.meta.url)) })
+      const asset = process.env.PRISM_TEST_WEB_DIST ? join(process.env.PRISM_TEST_WEB_DIST, file) : new URL(`../../web/dist/${file}`, import.meta.url)
+      return route.fulfill({ contentType, body: await readFile(asset) })
     })
     await run(page)
   } finally {
@@ -97,6 +100,225 @@ test('Features stays local and a delayed delivery does not change the active tab
   }, async path => {
     if (path.endsWith('/board/read')) boardReads++
     if (path === `${featureApi}/delivery`) return pending.result
+  })
+})
+
+test('Monitoring opens on Grafana logs with expandable rows, local filters and refresh', async () => {
+  const ranges = []
+  const grafana = 'http://127.0.0.1:3000'
+  const entry = (id, timestamp, level) => ({ id, timestamp, level, message: `Intentional DishRating monitoring demo ${level}.`,
+    exceptionType: level === 'error' ? 'InvalidOperationException' : null, httpStatus: level === 'error' ? 500 : 200,
+    path: `/api/demo/monitoring-${level === 'error' ? 'failure' : level}`, line: `Demo ${level} event=${id}`,
+    labels: { app: 'dishrating', level, project: projectId.replaceAll('-', '') } })
+  const rows = [entry('new-event', '2027-01-02T10:20:00Z', 'error'), entry('warning-event', '2027-01-02T10:15:00Z', 'warning'),
+    entry('old-event', '2027-01-02T10:05:00Z', 'info')]
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/monitoring`)
+    await page.getByRole('heading', { name: 'Runtime logs', exact: true }).waitFor()
+    const list = page.getByRole('list', { name: 'Log entries' })
+    const summaries = list.locator('summary')
+    await summaries.nth(2).waitFor()
+    assert.deepEqual(ranges, ['30'])
+    assert.equal(await page.getByRole('link', { name: 'Open Grafana dashboard' }).getAttribute('href'), `${grafana}/d/fixture`)
+    const newest = list.getByRole('listitem').first()
+    assert.match(await newest.locator('time').first().getAttribute('datetime'), /10:20/)
+    assert.equal(await newest.getByText('Event ID', { exact: true }).isVisible(), false)
+    await newest.locator('summary').focus()
+    await page.keyboard.press('Enter')
+    await newest.getByText('new-event', { exact: true }).waitFor()
+    await newest.getByText('level=error', { exact: true }).waitFor()
+    assert.equal(await newest.locator('pre').innerText(), rows[0].line)
+    for (const [level, label, color] of [['error', 'Error', 'rgb(255, 146, 159)'], ['warning', 'Warning', 'rgb(247, 213, 110)'], ['info', 'Info', 'rgb(143, 195, 255)']]) {
+      const chip = list.locator(`[data-level="${level}"] .monitoring-log-level`)
+      assert.equal(await chip.textContent(), label)
+      assert.equal(await chip.evaluate(element => getComputedStyle(element).color), color)
+    }
+    await page.getByLabel('Severity').selectOption('warning')
+    await page.getByText(/1 of 3 loaded events/).waitFor()
+    assert.equal(await list.getByRole('listitem').first().getAttribute('data-level'), 'warning')
+    await page.getByLabel('Severity').selectOption('all')
+    await page.getByText(/older entries may exist/).waitFor()
+    await page.setViewportSize({ width: 390, height: 844 })
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+    await page.setViewportSize({ width: 1366, height: 768 })
+    await page.getByLabel('Order').selectOption('oldest')
+    assert.match(await list.getByRole('listitem').first().locator('time').first().getAttribute('datetime'), /10:05/)
+    const search = page.getByLabel('Search loaded logs')
+    await search.fill('new-event HTTP')
+    await page.getByText(/1 of 3 loaded events/).waitFor()
+    await search.fill('no matching event')
+    await page.getByText('No loaded logs match these filters.').waitFor()
+    assert.deepEqual(ranges, ['30'])
+    await search.clear()
+    await page.getByLabel('Time range').selectOption('15')
+    await page.getByText(/No logs in this time range/).waitFor()
+    await page.getByRole('button', { name: 'Refresh logs' }).click()
+    await page.getByText(/Check the Grafana connection/).waitFor()
+    await page.getByRole('link', { name: 'Grafana MCP settings' }).waitFor()
+    assert.deepEqual(ranges, ['30', '15', '15'])
+  }, async (path, request) => {
+    if (path === `${api}/monitoring`) return { json: { configured: true, dashboardUrl: `${grafana}/d/fixture` } }
+    if (path !== `${api}/monitoring/logs`) return
+    assert.equal(request.method(), 'POST')
+    const range = new URL(request.url()).searchParams.get('minutes')
+    ranges.push(range)
+    const status = ranges.length === 1 ? 'Read' : ranges.length === 2 ? 'Empty' : 'TokenRequired'
+    return { json: { status, entries: status === 'Read' ? rows : [], limit: 10, limitReached: status === 'Read',
+      to: '2027-01-02T10:30:00Z', exploreUrl: `${grafana}/explore` } }
+  })
+})
+
+test('Ask Prism offers filtered Prism Monitoring before the original Grafana Explore query', async () => {
+  const sessions = `${api}/chat/sessions`
+  const session = { id: sessionId, createdAt: stamp, updatedAt: stamp, turnCount: 1 }
+  const explore = 'http://127.0.0.1:3000/explore?schemaVersion=1&panes=fixture'
+  const monitoringRequests = []
+  const entry = (level, httpStatus) => ({ id: `demo-${level}`, timestamp: stamp, level, message: `Fixture ${level}`,
+    httpStatus, path: '/api/demo/monitoring-failure', line: `demo-${level}`, labels: { level } })
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/chat`)
+    const options = page.getByRole('group', { name: 'Opțiuni de monitorizare' }).getByRole('link')
+    assert.match(await options.first().textContent(), /Deschide în Prism Monitoring.*Ultimele 60 min · Doar erori/)
+    assert.match(await options.nth(1).textContent(), /Deschide în Grafana Explore.*Filă nouă/)
+    assert.equal(await options.nth(1).getAttribute('href'), explore)
+    assert.equal(await options.nth(1).getAttribute('target'), '_blank')
+    for (const theme of ['Graphite', 'Midnight Blue', 'Light', 'Dark Violet']) {
+      await page.getByRole('button', { name: 'Change theme' }).click()
+      await page.getByRole('button', { name: new RegExp(`^${theme}`) }).click()
+      const colors = await options.evaluateAll(links => links.map(link => getComputedStyle(link).color))
+      assert.notEqual(colors[0], colors[1])
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+    const cards = await options.evaluateAll(links => links.map(link => link.getBoundingClientRect().top))
+    assert.ok(cards[1] > cards[0], 'Destination cards stack at mobile width')
+    await page.setViewportSize({ width: 1366, height: 768 })
+    await options.first().click()
+    const filtered = `${origin}${projectPath}/monitoring?tab=logs&minutes=60&severity=error`
+    await page.waitForURL(filtered)
+    const severity = page.getByLabel('Severity')
+    const list = page.getByRole('list', { name: 'Log entries' })
+    await list.getByText('Fixture error', { exact: true }).waitFor()
+    assert.equal(await page.getByLabel('Time range').inputValue(), '60')
+    assert.equal(await severity.inputValue(), 'error')
+    assert.deepEqual(monitoringRequests[0], { minutes: '60', errorsOnly: 'true' })
+    assert.equal(await list.getByRole('listitem').count(), 1)
+    await page.reload()
+    await list.getByText('Fixture error', { exact: true }).waitFor()
+    assert.equal(await severity.inputValue(), 'error')
+    await severity.selectOption('all')
+    await list.getByText('Fixture info', { exact: true }).waitFor()
+    assert.deepEqual(monitoringRequests.at(-1), { minutes: '60', errorsOnly: null })
+    await page.goBack()
+    await page.getByText('Fixture Grafana result', { exact: true }).waitFor()
+  }, async (path, request) => {
+    if (path === sessions) return { json: { items: [session] } }
+    if (path === `${sessions}/${sessionId}`) return { json: { session, receipts: [], turns: [{
+      id: 'monitoring-turn', createdAt: stamp, text: 'Ce erori sunt în ultima oră?', reply: {
+        origin: 'MonitoringErrors', guidance: 'Fixture Grafana result', monitoring: { minutes: 60, errorsOnly: true },
+        evidence: [{ label: 'Interogare Grafana Explore', url: explore, status: 'read', detail: 'Fixture evidence' }],
+      },
+    }] } }
+    if (path === `${api}/monitoring`) return { json: { configured: true } }
+    if (path !== `${api}/monitoring/logs`) return
+    const params = new URL(request.url()).searchParams
+    const errorsOnly = params.get('errorsOnly')
+    monitoringRequests.push({ minutes: params.get('minutes'), errorsOnly })
+    const entries = errorsOnly ? [entry('error', 500)] : [entry('error', 500), entry('info', 200)]
+    return { json: { status: 'Read', entries, to: stamp, limit: 10, limitReached: false } }
+  })
+})
+
+test('Feature suggestions board and modal stay readable on desktop and mobile', async () => {
+  const path = `${api}/feature-suggestions`
+  const coverage = { repositoryStatus: 'Excluded', registryCount: 2, registrySources: 2, codeSources: 0,
+    limits: [], freshness: 'Observed', checkedAt: stamp }
+  const source = { id: 1, label: 'Catalog listing', kind: 'feature', link: featurePath, text: 'Existing products are visible.' }
+  const context = { contextId: 'snapshot', model: 'Fixture model', envelope: { projectName: project.name, coverage, facts: [source] } }
+  const draft = { kind: 'new', area: 'Catalog', title: 'Product details and availability', description: 'Open a product without losing your place in the catalog.',
+    criteria: ['A product opens from the list.', 'The catalog remains available.'], why: 'The catalog already lists products.', sourceIds: [1], questions: ['Which details should appear?'] }
+  const batch = { id: 'batch', generatedAt: stamp, model: context.model, coverage, sources: [source], rejected: 0, cards: [
+    { id: 'idea', draft, revision: 0, dismissed: false },
+    { id: 'saved', draft: { ...draft, title: 'Product categories', kind: 'extension' }, revision: 1, dismissed: false, featureId },
+  ] }
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/features?view=suggestions`)
+    const card = page.getByRole('button', { name: draft.title, exact: true })
+    const saved = page.getByRole('region', { name: 'Saved as features' })
+    await saved.getByRole('button', { name: 'Product categories' }).waitFor()
+    await page.getByText('Context ready', { exact: true }).waitFor()
+    assert.equal(await page.getByText(draft.criteria[0], { exact: true }).count(), 0)
+    if (process.env.PRISM_SUGGESTION_SCREENSHOTS) await page.screenshot({ path: join(process.env.PRISM_SUGGESTION_SCREENSHOTS, 'suggestion-board.png') })
+    await card.click()
+    const dialog = page.getByRole('dialog', { name: draft.title })
+    await dialog.getByText(draft.criteria[0], { exact: true }).waitFor()
+    await dialog.getByRole('link', { name: source.label }).waitFor()
+    if (process.env.PRISM_SUGGESTION_SCREENSHOTS) await page.screenshot({ path: join(process.env.PRISM_SUGGESTION_SCREENSHOTS, 'suggestion-modal.png') })
+    for (const width of [1024, 650, 375]) {
+      await page.setViewportSize({ width, height: 720 })
+      assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth), true, `dialog overflow at ${width}px`)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `page overflow at ${width}px`)
+    }
+    await page.keyboard.press('Escape')
+    assert.equal(await card.evaluate(element => element === document.activeElement), true)
+  }, async (route, request) => {
+    if (route === path) return { json: { allowed: true, batch } }
+    if (route === `${path}/context`) {
+      assert.equal(request.method(), 'GET')
+      return { json: { context } }
+    }
+  })
+})
+
+test('Save and implement opens the existing wizard with the edited suggestion and supports skipping design', async () => {
+  const path = `${api}/feature-suggestions`
+  const coverage = { repositoryStatus: 'Excluded', registryCount: 1, registrySources: 1, codeSources: 0,
+    limits: [], freshness: 'Observed', checkedAt: stamp }
+  const draft = { kind: 'new', area: 'Reservations', title: 'Cancel a reservation', description: 'Cancel a scheduled booking.',
+    criteria: ['A reservation can be cancelled.', 'Other reservations remain visible.'], why: 'Users can already list reservations.', sourceIds: [], questions: [] }
+  let adopted
+  let planRequests = 0
+  let hasDesign = false
+  const edited = 'Cancel only your own reservation without changing other bookings.'
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/features?view=suggestions`)
+    await page.getByRole('button', { name: draft.title, exact: true }).click()
+    const modal = page.getByRole('dialog', { name: draft.title })
+    await modal.getByRole('button', { name: 'Edit specification', exact: true }).click()
+    await modal.getByLabel('Specification', { exact: true }).fill(edited)
+    await modal.getByRole('button', { name: 'Save & implement feature', exact: true }).click()
+    await page.waitForURL(`**/features/new?brief=${featureId}&design=suggestion`)
+    await page.reload()
+    await page.getByRole('heading', { name: 'Design · Specification' }).waitFor()
+    assert.equal(await page.getByLabel('Feature name', { exact: true }).inputValue(), draft.title)
+    assert.equal(await page.getByLabel('Specification', { exact: true }).inputValue(), edited)
+    assert.equal(await page.getByLabel('Acceptance criteria').inputValue(), draft.criteria.join('\n'))
+    assert.equal(planRequests, 0)
+    await page.getByRole('button', { name: 'Skip design', exact: true }).click()
+    await page.getByRole('region', { name: 'Saved specification' }).getByText(edited).waitFor()
+    await page.getByRole('button', { name: 'Review plan', exact: true }).click()
+    await page.getByRole('button', { name: 'Start implementation', exact: true }).waitFor()
+    assert.equal(planRequests, 1)
+    hasDesign = true
+    await page.goto(`${origin}${projectPath}/features/new?brief=${featureId}&design=suggestion`)
+    await page.getByRole('button', { name: 'Continue to plan review', exact: true }).click()
+    await page.getByRole('region', { name: 'Saved specification' }).getByText(edited).waitFor()
+    assert.equal(planRequests, 1)
+  }, async (route, request) => {
+    if (route === path) return { json: { allowed: true, batch: { id: 'batch', generatedAt: stamp, model: 'Fixture', coverage, sources: [], rejected: 0,
+      cards: [{ id: 'idea', draft, revision: adopted ? 1 : 0, dismissed: false, featureId: adopted ? featureId : undefined }] } } }
+    if (route === `${path}/context`) return { json: { context: null } }
+    if (route === `${path}/idea/adopt`) {
+      adopted = request.postDataJSON()
+      assert.deepEqual(adopted, { title: draft.title, description: edited, criteria: draft.criteria, expectedRevision: 0 })
+      return { status: 201, json: { featureId } }
+    }
+    const proposal = { ...delivery.proposal, title: adopted?.title, description: adopted?.description, acceptanceCriteria: adopted?.criteria }
+    if (route === `${featureApi}/delivery`) return { json: { ...delivery, state: 'BriefSaved', publication: null, proposal, hasDesign } }
+    if (route === `${api}/feature-plans/availability`) return { json: { enabled: true, runner: 'Ready' } }
+    if (route === `${featureApi}/implementation-plan`) {
+      planRequests++
+      return { json: { kind: 'proposal', planId: 'fixture-plan', base: delivery.base, repository: delivery.repository, proposal } }
+    }
   })
 })
 
@@ -1051,6 +1273,36 @@ test('The merge review offers repository reauthorization when GitHub access is l
   })
 })
 
+test('Project Specs lets a manager approve a protected behavior and review its history', async () => {
+  const path = `${api}/specs`
+  let revisions = []
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/details`)
+    const section = page.getByRole('region', { name: 'Project Specs' })
+    await section.getByRole('button', { name: 'Create Project Specs' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Approve Project Specs' })
+    await dialog.getByLabel('Product goal').fill('Keep the catalog usable.')
+    await dialog.getByLabel('Reason for this revision').fill('Protect visible products.')
+    await dialog.getByRole('button', { name: 'Add protected behavior' }).click()
+    await dialog.getByLabel('Rule name').fill('Keep the existing catalog')
+    await dialog.getByLabel('Behavior to preserve').fill('Adding a product preserves existing products.')
+    await dialog.getByRole('button', { name: 'Approve revision' }).click()
+    await section.getByText('Approved · revision 1', { exact: true }).waitFor()
+    await section.getByText('Revision history', { exact: true }).click()
+    await section.getByText(/^Revision 1 ·/).click()
+    await section.getByText('Protect visible products.', { exact: true }).waitFor()
+  }, async (route, request) => {
+    if (route !== path) return
+    if (request.method() === 'GET') return { json: { revisions } }
+    assert.equal(request.method(), 'PUT')
+    const input = request.postDataJSON()
+    assert.deepEqual(input, { expectedRevision: 0, document: { goal: 'Keep the catalog usable.', reason: 'Protect visible products.',
+      rules: [{ title: 'Keep the existing catalog', behavior: 'Adding a product preserves existing products.', kind: 'manual' }] } })
+    revisions = [{ revision: 1, approvedAt: stamp, document: input.document }]
+    return { json: revisions[0] }
+  })
+})
+
 test('Project intelligence lets a manager turn semantic analysis off without disabling local discovery', async () => {
   let enabled = true
   let semanticCalls = 0
@@ -1297,17 +1549,23 @@ test('Ask Prism preserves the next draft and retries the failed message with the
     await page.goto(`${origin}${projectPath}/chat`)
     const message = page.getByRole('textbox', { name: 'Message', exact: true })
     await message.fill('What was verified?')
-    await page.getByRole('button', { name: 'Get feature facts' }).click()
-    await page.getByText('Reading feature evidence in Prism…', { exact: true }).waitFor()
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    await send.click()
+    await page.getByText('Checking project sources…', { exact: true }).waitFor()
     await message.fill('What remains to do?')
-    assert.equal(await page.getByRole('button', { name: /Sending/ }).isDisabled(), true)
+    assert.equal(await send.isDisabled(), true)
     pending.release({ status: 503, json: {} })
     await page.getByRole('button', { name: 'Retry this message' }).click()
     await page.getByText('Fixture response', { exact: true }).waitFor()
     assert.equal(await message.inputValue(), 'What remains to do?')
     assert.equal(requests.length, 2)
     assert.deepEqual(requests[0], requests[1])
+    assert.equal(requests[0].intent, 'ai-chat')
+    assert.equal(requests[0].allowIbm, true)
+    assert.equal(requests[0].verifySources, true)
+    assert.equal(requests[0].expectedModel, 'fixture-model')
   }, async (path, request) => {
+    if (path === '/api/v1/ai/profiles') return { json: [{ id: 'coding-agents', client: 'opencode', testStatus: 'Ready', modelId: 'fixture-model' }] }
     if (path === sessions) return { json: { items: [current] } }
     if (path === `${sessions}/${sessionId}`) return { json: { session: current, turns, receipts: [] } }
     if (path === `${sessions}/${sessionId}/messages`) {
@@ -1316,6 +1574,45 @@ test('Ask Prism preserves the next draft and retries the failed message with the
       if (requests.length === 1) return pending.result
       const turn = { id: input.requestId, createdAt: stamp, text: input.text, reply: { origin: 'FeatureFacts', guidance: 'Fixture response' } }
       turns = [turn]
+      return { json: turn }
+    }
+  })
+})
+
+test('Ask Prism sends the first message without a session or mode picker', async () => {
+  const sessions = `${api}/chat/sessions`
+  const session = { id: sessionId, createdAt: stamp, updatedAt: stamp, turnCount: 0 }
+  const calls = []
+  const pending = gate()
+  let turn
+  await withPage(async page => {
+    await page.goto(`${origin}${projectPath}/chat`)
+    const field = page.getByRole('textbox', { name: 'Message', exact: true })
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    await field.fill('Ce erori sunt în app noastră?')
+    assert.equal(await page.getByRole('switch').count(), 0)
+    assert.equal(await page.getByRole('link', { name: 'New feature', exact: true }).count(), 0)
+    const [box, button] = await Promise.all([field.boundingBox(), send.boundingBox()])
+    assert.ok(button.x >= box.x + box.width)
+    await field.press('Control+Enter')
+    await page.getByText('Checking project sources…', { exact: true }).waitFor()
+    await field.fill('And in the last hour?')
+    pending.release()
+    await page.getByText('Grafana MCP · fixture runtime result.', { exact: true }).waitFor()
+    assert.deepEqual(calls, ['create', 'send'])
+    assert.equal(await field.inputValue(), 'And in the last hour?')
+  }, async (path, request) => {
+    if (path === sessions && request.method() === 'POST') { calls.push('create'); return { status: 201, json: session } }
+    if (path === sessions) return { json: { items: turn ? [session] : [] } }
+    if (path === `${sessions}/${sessionId}`) return { json: { session, turns: turn ? [turn] : [], receipts: [] } }
+    if (path === `${sessions}/${sessionId}/messages`) {
+      calls.push('send')
+      const input = request.postDataJSON()
+      assert.equal(input.intent, 'feature-facts')
+      assert.equal(input.verifySources, true)
+      assert.equal(input.allowIbm, undefined)
+      await pending.result
+      turn = { id: input.requestId, createdAt: stamp, text: input.text, reply: { origin: 'MonitoringErrors', guidance: 'Grafana MCP · fixture runtime result.' } }
       return { json: turn }
     }
   })

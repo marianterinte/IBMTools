@@ -36,7 +36,7 @@ Rulează comenzile din rădăcina `IBMTools`, în PowerShell 7 (`pwsh`). Pe sta�
 | Penpot MCP | [Manifestul pluginului](http://localhost:4400/manifest.json) răspunde `200`; separat, **Design feature → Check Penpot destination** confirmă fișierul și pagina doar după conectarea pluginului în editor. |
 | Figma Desktop MCP (când este cerut) | **Connectivity → Global → Figma → Check Desktop connection** confirmă că endpointul local de pe portul `3845` anunță tool-ul `get_design_context`. Nu confirmă accesul la un frame. |
 | Grafana | [Interfață locală](http://127.0.0.1:3000/) · [health](http://127.0.0.1:3000/api/health), cu `database: ok`. |
-| Grafana MCP și Loki | [MCP health](http://127.0.0.1:8000/healthz) și [Loki readiness](http://127.0.0.1:3100/ready) răspund `200`. În **Monitoring → Check recent errors**, o citire reușită poate returna și zero erori. |
+| Grafana MCP și Loki | [MCP health](http://127.0.0.1:8000/healthz) și [Loki readiness](http://127.0.0.1:3100/ready) răspund `200`. În **Monitoring → Logs**, o citire reușită poate returna și zero erori. |
 | DishRating | [Preview](http://127.0.0.1:5181/) · [health](http://127.0.0.1:5181/api/health), dacă profilul **App preview** este configurat. |
 
 ## 1. Pornește Podman, Penpot și Grafana

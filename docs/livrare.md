@@ -45,7 +45,7 @@ Cu **Initialize starter app**, un proiect fără GitHub selectat primește un st
 
 **Reautorizarea repo-ului privat:** dacă GitHub refuză accesul în review-ul de publicare sau merge, folosește **Authorize GitHub repository access** din dialog. După acord revii pe același feature în **Delivery**. Redeschide review-ul și confirmă din nou operația pe commitul testat. Poți reautoriza și din **Connectivity → GitHub Projects → Private repository access**, chiar când **MCP verified** este verde. Autorizarea nu publică și nu face merge.
 
-**Acoperirea criteriilor:** review-ul arată separat ce a testat profilul automat și ce cere verificare manuală. Dovezile istorice rămân legate de commitul și profilul salvate atunci. Un build verde nu confirmă automat comportamente precum căutarea sau aspectul paginii.
+**Acoperirea criteriilor:** review-ul arată separat ce a testat profilul automat și ce cere verificare manuală. Dovezile istorice rămân legate de commitul și profilul salvate atunci. Un build verde nu confirmă automat comportamente precum căutarea sau aspectul paginii. Pentru comportamente de păstrat la fiecare feature, folosește [Project Specs](feature-suggestions-si-project-specs.md#project-specs-ce-nu-trebuie-să-se-strice).
 
 ### Ce salvează fiecare pas din wizard
 

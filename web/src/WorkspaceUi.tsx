@@ -15,6 +15,7 @@ const icons = {
   prism: 'M12 2 3 7v10l9 5 9-5V7L12 2Z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5v10',
   grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   layers: 'm12 3 9 5-9 5-9-5 9-5Z M3 12l9 5 9-5 M3 16l9 5 9-5',
+  sparkles: 'M10 2l1.9 5.1L17 9l-5.1 1.9L10 16l-1.9-5.1L3 9l5.1-1.9L10 2Zm8 11 1.1 2.9L22 17l-2.9 1.1L18 21l-1.1-2.9L14 17l2.9-1.1L18 13Z',
   plug: 'M9 3v5m6-5v5M7 8h10v3a5 5 0 0 1-10 0V8Zm5 8v5',
   history: 'M3 12a9 9 0 1 1 2.6 6.4M3 5v7h7m2-5v5l3 2',
   database: 'M4 6c0 1.7 3.6 3 8 3s8-1.3 8-3-3.6-3-8-3-8 1.3-8 3Zm0 0v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
@@ -238,7 +239,7 @@ export function BusyStatus({ children }: { children: ReactNode }) {
 
 /** A mounted form opens modally and uses the browser's focus and background isolation. */
 export function CreateDialog({ title, description, submitLabel, cancelLabel = 'Cancel', pendingLabel, pending, error, onSubmit, onDismiss, children, destructive = false, submitDisabled = false, className, actions, submitIcon = 'plus' }: {
-  title: string; description: string; submitLabel: string; pendingLabel: string; pending: boolean; error: Error | null
+  title: string; description: string; submitLabel?: string; pendingLabel: string; pending: boolean; error: Error | null
   cancelLabel?: string; destructive?: boolean; submitDisabled?: boolean
   onSubmit: (event: FormEvent<HTMLFormElement>) => void; onDismiss: () => void; children: ReactNode
   className?: string; actions?: ReactNode; submitIcon?: IconName | false
@@ -269,7 +270,7 @@ export function CreateDialog({ title, description, submitLabel, cancelLabel = 'C
         <div><h2 id={titleId}>{title}</h2><p id={descriptionId}>{description}</p></div>
       </div>
       <form onSubmit={(event) => {
-        if (pending || submitDisabled) event.preventDefault()
+        if (!submitLabel || pending || submitDisabled) event.preventDefault()
         else onSubmit(event)
       }}>
         {children}
@@ -278,10 +279,10 @@ export function CreateDialog({ title, description, submitLabel, cancelLabel = 'C
         <div className="create-dialog-actions">
           <button type="button" className="button button-secondary" disabled={pending} onClick={onDismiss}>{cancelLabel}</button>
           {actions}
-          <button type="submit" className={`button ${destructive ? 'button-danger' : 'button-primary'}`} aria-busy={pending} disabled={pending || submitDisabled}>
+          {submitLabel ? <button type="submit" className={`button ${destructive ? 'button-danger' : 'button-primary'}`} aria-busy={pending} disabled={pending || submitDisabled}>
             {pending ? <Spinner small /> : !destructive && submitIcon ? <Icon name={submitIcon} /> : null}
             <span>{pending ? pendingLabel : submitLabel}</span>
-          </button>
+          </button> : null}
         </div>
       </form>
     </dialog>

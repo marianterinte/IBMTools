@@ -11,7 +11,7 @@ using static ProjectChatEndpoints;
 /// <summary>Uses the existing delivery record format independently of HTTP request handling.</summary>
 internal static class FeatureDeliveryRecords
 {
-    internal static readonly string[] WizardImplementationStates = ["Implementing", "PreparingTask", "StartingTask", "WritingCode", "RecoveringEdit", "FixingChecks", "CheckingStructure", "TestingApi", "TestingWeb", "SavingCommit"];
+    internal static readonly string[] WizardImplementationStates = ["Implementing", "PreparingTask", "StartingTask", "WritingCode", "RecoveringEdit", "FixingChecks", "CheckingStructure", "TestingApi", "TestingWeb", "SavingCommit", "CheckingProjectSpecs"];
     internal static readonly string[] WizardPublicationStates = ["Publishing", "PushingBranch", "ConfirmingIssue", "OpeningPullRequest", "SyncingBoard", "BoardUpdating"];
 
     /// <summary>Records an observed stage so Delivery can follow work across reloads.</summary>
@@ -48,6 +48,7 @@ internal static class FeatureDeliveryRecords
             CanRequestRevision: canRevise, RevisionPendingPublication: target.Revision is not null
                 && !(publication?.Result.PullRequest is { } recorded && evidence?.Run is { Status: "Passed" } run && recorded.Head == run.Commit),
             RevisionFromHead: target.Revision?.Head, Branch: branch,
-            CanReplaceRevision: target.Revision is { SourceEvidenceId: var id } && id != Guid.Empty && row.State is ("Blocked" or "Interrupted"));
+             CanReplaceRevision: target.Revision is { SourceEvidenceId: var id } && id != Guid.Empty && row.State is ("Blocked" or "Interrupted"),
+             HasDesignPreview: target.DesignPreview is not null);
     }
 }

@@ -179,6 +179,28 @@ test('adjust a managed delivery locally, recover from failed feedback, then upda
     assert.equal(git(remote, 'rev-parse', local.branch), revisedHead)
     assert.equal(git(remote, 'rev-parse', 'main'), base)
     t.diagnostic(`Verified failed-feedback recovery and same-PR fast-forward from ${localHead.slice(0, 12)} to ${revisedHead.slice(0, 12)}.`)
+
+    const contract = await request(page, `${api}/specs`, 'PUT', { expectedRevision: 0, document: {
+      goal: 'Keep the current catalog response when implementing an adjustment.', reason: 'Protect an observed API response.', rules: [
+        { title: 'Keep the existing catalog response', behavior: 'The existing catalog API response remains available.',
+          kind: 'apiContains', path: '/api/catalog', contains: '"status":"ready"' },
+      ],
+    } })
+    assert.equal(contract.status, 200, contract.data?.title)
+    const protectedHead = await request(page, `${path}/specs-review`, 'POST', { head: revisedHead, expectedRevision: 1, confirmedManual: false })
+    assert.equal(protectedHead.status, 200, protectedHead.data?.title)
+    assert.equal(protectedHead.data.results[0].status, 'Passed')
+    await checkQueue(revisedHead, 'Fixture: remove an existing catalog entry.')
+    const regression = await waitForDelivery(page, path, 'ReadyToPublish')
+    const regressionHead = regression.evidence.run.commit
+    assert.equal(regression.evidence.run.status, 'Passed', 'The ordinary build and smoke checks should not catch this regression.')
+    assert.equal(regression.evidence.specs.head, regressionHead)
+    assert.equal(regression.evidence.specs.results[0].status, 'Failed')
+    const blockedRegression = await publish(regressionHead)
+    assert.equal(blockedRegression.status, 409)
+    assert.match(blockedRegression.data.title, /Required Project Specs checks/)
+    assert.equal(git(remote, 'rev-parse', local.branch), revisedHead)
+    t.diagnostic('A real API behavior passed on the previous tested head. Its removal passed the build but failed Project Specs and could not update the PR.')
     passed = true
   } finally {
     try {

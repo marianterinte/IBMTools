@@ -1,4 +1,4 @@
-// Spec: 09_CHAT_AND_ACTIONS. Bounded, read-only evidence for Ask Prism's opt-in investigation.
+// Spec: 09_CHAT_AND_ACTIONS. Bounded, read-only evidence for Ask Prism's project investigation.
 namespace DevPrism.Api.Ai;
 
 using System.Text.Json;

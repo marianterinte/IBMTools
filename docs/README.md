@@ -14,6 +14,7 @@ Prism este workspace-ul web local în care echipa păstrează un feature, decizi
 | Întrebări, profil IBM și citiri de surse | [Ask Prism](ask-prism.md) · [Conectivitate](conectivitate.md) |
 | Brief, design opțional și frame-uri | [Design feature](design.md) |
 | Code, implementare, preview, revizie și merge | [Delivery](livrare.md) · [Runner gestionat](runner-gestionat.md) |
+| Sugestii AI și reguli de produs care trebuie păstrate | [Feature suggestions și Project Specs](feature-suggestions-si-project-specs.md) |
 | Logs, costuri și activitate pe proiect | [Monitoring](monitoring.md) |
 
 ## Pornești, demonstrezi sau dezvolți

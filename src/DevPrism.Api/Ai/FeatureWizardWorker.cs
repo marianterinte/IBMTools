@@ -132,6 +132,9 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
         if (!await WizardTargetCurrent(job.ProjectId, target, db, ct) || !await CodeRulesCurrent(job.ProjectId, target, db, ct)
             || profiles.Find(IbmProfiles.CodingAgents) is not { } profile)
             return new(new("ContextChanged", "The project, design reference, decisions or model setup changed. Review a fresh plan."));
+        var specs = await CurrentSpecs(db, job.ProjectId, ct);
+        if (target.SpecsRevision != specs?.Revision)
+            return new(new("ContextChanged", "Project Specs changed. Review a fresh plan."));
         var proposal = JsonSerializer.Deserialize<OpenCodeModelProbe.PlanningProposal>(job.ApprovedPlan!)!;
         var revision = target.Revision;
         var editBase = revision?.Head ?? target.Base;
@@ -155,13 +158,17 @@ internal sealed class FeatureWizardWorker(IServiceScopeFactory scopes, IConfigur
         var result = await runner.ImplementFeature(job.ProjectId, job.Id, new(target.Repo, target.Base), proposal, profile, target.Model, model, ct,
             approvedBranch: revision?.LocalBranch ?? WizardBranch(job.Id, target), progress: (stage, token) => SaveWizardStage(db, job, stage, clock, token),
             failedCheck: failedCheck, checkProfile: target.CheckProfile, designContext: target.PenpotContext,
-            codeRules: target.CodeRules, decisions: decisions.Select(decision => $"{decision.Key} (revision {decision.Revision}): {decision.Statement}").ToArray(),
+            codeRules: target.CodeRules, decisions: [.. decisions.Select(decision => $"{decision.Key} (revision {decision.Revision}): {decision.Statement}"), .. SpecsGuidance(specs)],
             candidate: candidate, saveCandidate: SaveCandidate, usageFeatureId: job.FeatureId, managedProject: managed, revision: revision,
             reactModules: target.ReactModules, managedCodeStandard: target.ManagedCodeStandard);
         if (result.Result is not { Status: "Passed", Commit: { } head }) return new(result.Result);
         var diff = await runner.ReadFeatureDiff(job.ProjectId, target.Repo, target.Base, head, ct, managed);
         if (diff is null) return new(result.Result with { Status = "DiffUnavailable", Message = "The verified diff could not be loaded for approval." });
         job.Candidate = null;
-        return new(result.Result, diff);
+        if (specs?.Document.Rules.Any(rule => rule.Kind == "apiContains") == true)
+            await SaveWizardStage(db, job, "CheckingProjectSpecs", clock, ct);
+        var protection = specs is null ? null : new SpecsChecks(specs.Revision, head,
+            await runner.CheckSpecsCommit(job.ProjectId, target.Repo, head, managed, specs, ct), null);
+        return new(result.Result, diff, Specs: protection);
     }
 }

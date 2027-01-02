@@ -42,8 +42,8 @@ export function ChatAssistantMessage({ label, waiting = false, children }: { lab
 export function ChatWaiting({ intent, verifySources }: { intent: 'ai-chat' | 'feature-facts' | 'grafana-errors'; verifySources: boolean }) {
   return <ChatAssistantMessage label="Prism" waiting>
     <p className="chat-waiting" role="status">
-      <span>{intent === 'ai-chat' ? verifySources ? 'Checking sources and preparing the IBM reply…' : 'Waiting for the IBM reply…'
-        : intent === 'grafana-errors' ? 'Checking recent Grafana errors…' : verifySources ? 'Checking feature evidence and linked sources…' : 'Reading feature evidence in Prism…'}</span>
+      <span>{intent === 'grafana-errors' ? 'Checking recent Grafana errors…'
+        : verifySources ? 'Checking project sources…' : intent === 'ai-chat' ? 'Waiting for the IBM reply…' : 'Reading feature evidence in Prism…'}</span>
       <span className="chat-waiting-dots" aria-hidden="true"><i /><i /><i /></span>
     </p>
   </ChatAssistantMessage>

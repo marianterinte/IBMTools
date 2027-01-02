@@ -4,14 +4,13 @@ namespace DevPrism.Api.Mcp;
 using System.Net;
 using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using DevPrism.Api.Projects;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
 /// <summary>Checks a token by searching Grafana dashboards through the official local MCP server.</summary>
-internal static partial class GrafanaLocal
+internal static class GrafanaLocal
 {
     private static readonly Uri Endpoint = new("http://127.0.0.1:8000/mcp");
 
@@ -25,29 +24,32 @@ internal static partial class GrafanaLocal
         new() { ["limit"] = 1, ["page"] = 1 }, root => root.ValueKind == JsonValueKind.Object
             && root.TryGetProperty("dashboards", out var dashboards) && dashboards.ValueKind == JsonValueKind.Array ? "Connected" : "UnverifiedResponse", ct);
 
-    /// <summary>Reads one fixed query over the most recent 30 minutes and verifies its synthetic records.</summary>
-    internal static async Task<LogObservation> ReadDemoErrors(Guid project, string token, DateTimeOffset now, CancellationToken ct)
+    /// <summary>Reads a bounded time window for the fixed project selector and verifies its synthetic records.</summary>
+    internal static async Task<LogObservation> ReadDemoLogs(Guid project, string token, DateTimeOffset now, int minutes, int limit,
+        bool errorsOnly, CancellationToken ct)
     {
         var end = DateTimeOffset.FromUnixTimeSeconds(now.ToUnixTimeSeconds() + 1);
-        var start = end.AddMinutes(-30);
+        var start = end.AddMinutes(-minutes);
         var uid = MonitoringDemo.Uid(project);
-        var expression = MonitoringDemo.Selector(project);
-        var rows = new List<DemoError>();
+        var expression = MonitoringDemo.Selector(project, errorsOnly);
+        var rows = new List<DemoLog>();
         var status = await Call(token, "query_loki_logs", new()
         {
-            ["datasourceUid"] = uid, ["logql"] = expression, ["format"] = "loki", ["limit"] = 10,
+            ["datasourceUid"] = uid, ["logql"] = expression, ["format"] = "loki", ["limit"] = limit, ["direction"] = "backward",
             ["startRfc3339"] = start.ToString("O", CultureInfo.InvariantCulture), ["endRfc3339"] = end.ToString("O", CultureInfo.InvariantCulture),
-        }, root => ReadResult(root, project, start, end, rows), ct);
+        }, root => ReadResult(root, project, start, end, limit, errorsOnly, rows), ct);
         var panes = JsonSerializer.Serialize(new Dictionary<string, object> { ["logs"] = new
         {
-            datasource = uid, queries = new[] { new { refId = "A", datasource = new { uid, type = "loki" }, expr = expression, queryType = "range", maxLines = 10 } },
+            datasource = uid, queries = new[] { new { refId = "A", datasource = new { uid, type = "loki" }, expr = expression, queryType = "range", maxLines = limit } },
             range = new { from = start.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture), to = end.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture) },
         } });
         return new(status, expression, $"{MonitoringDemo.Grafana}/explore?schemaVersion=1&orgId=1&panes={Uri.EscapeDataString(panes)}",
-            start, end, status == "Read" ? rows.OrderByDescending(row => row.Timestamp).DistinctBy(row => row.Id).Take(10).ToArray() : []);
+            start, end, status == "Read" ? rows.OrderByDescending(row => row.Timestamp).DistinctBy(row => row.Id).ToArray() : [],
+            limit, status == "Read" && rows.Count == limit);
     }
 
-    private static string ReadResult(JsonElement root, Guid project, DateTimeOffset start, DateTimeOffset end, List<DemoError> rows)
+    private static string ReadResult(JsonElement root, Guid project, DateTimeOffset start, DateTimeOffset end, int limit,
+        bool errorsOnly, List<DemoLog> rows)
     {
         if (root.ValueKind != JsonValueKind.Object || McpJson.Text(root, "status") != "success"
             || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object || McpJson.Text(data, "resultType") != "streams"
@@ -55,23 +57,22 @@ internal static partial class GrafanaLocal
         foreach (var stream in streams.EnumerateArray())
         {
             if (stream.ValueKind != JsonValueKind.Object || !stream.TryGetProperty("stream", out var labels)
-                || McpJson.Text(labels, "project") != project.ToString("N") || McpJson.Text(labels, "app") != "dishrating" || McpJson.Text(labels, "level") != "error"
+                || McpJson.Text(labels, "project") != project.ToString("N") || McpJson.Text(labels, "app") != "dishrating"
+                || MonitoringDemoEvent.For(McpJson.Text(labels, "level")) is not { } definition || (errorsOnly && definition.Level != "error")
                 || !stream.TryGetProperty("values", out var values) || values.ValueKind != JsonValueKind.Array) return "UnverifiedResponse";
             foreach (var entry in values.EnumerateArray())
             {
                 if (entry.ValueKind != JsonValueKind.Array || entry.GetArrayLength() < 2 || entry[0].ValueKind != JsonValueKind.String || entry[1].ValueKind != JsonValueKind.String
                     || !long.TryParse(entry[0].GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var nanos)) return "UnverifiedResponse";
                 var timestamp = DateTimeOffset.FromUnixTimeMilliseconds(nanos / 1_000_000);
-                var marker = DemoLine().Match(entry[1].GetString()!);
-                if (timestamp < start || timestamp > end || !marker.Success || !Guid.TryParseExact(marker.Groups[1].Value, "N", out var id)) return "UnverifiedResponse";
-                rows.Add(new(id, timestamp));
+                var line = entry[1].GetString()!;
+                if (rows.Count == limit || timestamp < start || timestamp > end || !definition.TryReadId(line, out var id)) return "UnverifiedResponse";
+                rows.Add(new(id, timestamp, definition.Level, definition.Message, definition.Level == "error" ? definition.Kind : null,
+                    definition.HttpStatus, definition.Path, line, new() { ["project"] = project.ToString("N"), ["app"] = "dishrating", ["level"] = definition.Level }));
             }
         }
         return rows.Count == 0 ? "Empty" : "Read";
     }
-
-    [GeneratedRegex(@"\AInvalidOperationException: Intentional DishRating monitoring demo failure\. HTTP 500 /api/demo/monitoring-failure event=([a-f0-9]{32})\z", RegexOptions.NonBacktracking)]
-    private static partial Regex DemoLine();
 
     /// <summary>Calls an application-selected read tool without accepting a URL or a tool from the browser or model.</summary>
     private static async Task<string> Call(string token, string tool, Dictionary<string, object?> args, Func<JsonElement, string> parse, CancellationToken ct)
@@ -115,6 +116,8 @@ internal static partial class GrafanaLocal
         }
     }
 
-    internal sealed record DemoError(Guid Id, DateTimeOffset Timestamp);
-    internal sealed record LogObservation(string Status, string Query, string ExploreUrl, DateTimeOffset From, DateTimeOffset To, DemoError[] Errors);
+    internal sealed record DemoLog(Guid Id, DateTimeOffset Timestamp, string Level, string Message, string? ExceptionType, int HttpStatus, string Path,
+        string Line, Dictionary<string, string> Labels);
+    internal sealed record LogObservation(string Status, string Query, string ExploreUrl, DateTimeOffset From, DateTimeOffset To, DemoLog[] Errors,
+        int Limit, bool LimitReached);
 }

@@ -1,0 +1,17 @@
+.monitoring-demo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.monitoring-demo-actions button {
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 6px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.monitoring-demo-actions [data-level='error'] { color: #9f2231; background: #fff0f1; }
+.monitoring-demo-actions [data-level='warning'] { color: #745100; background: #fff5cc; }
+.monitoring-demo-actions [data-level='info'] { color: #164e96; background: #eaf3ff; }

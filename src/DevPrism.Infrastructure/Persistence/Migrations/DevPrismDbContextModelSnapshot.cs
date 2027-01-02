@@ -469,6 +469,99 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureSuggestionChoice", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Key")
+                        .HasMaxLength(180)
+                        .HasColumnType("character varying(180)");
+
+                    b.Property<bool>("Dismissed")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("FeatureId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("ProjectId", "Key");
+
+                    b.ToTable("feature_suggestion_choices", (string)null);
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureSuggestionContextRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("PreparedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Snapshot")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.HasKey("ProjectId", "UserId");
+
+                    b.ToTable("feature_suggestion_contexts", (string)null);
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureSuggestionRun", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ContextId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Problem")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Result")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("ProjectId", "Id");
+
+                    b.HasIndex("ProjectId")
+                        .IsUnique()
+                        .HasFilter("\"Stage\" IN ('Generating', 'Checking')");
+
+                    b.HasIndex("ProjectId", "StartedAt");
+
+                    b.ToTable("feature_suggestion_runs", (string)null);
+                });
+
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureTrackerSyncRecord", b =>
                 {
                     b.Property<Guid>("ProjectId")
@@ -740,6 +833,29 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("projects", (string)null);
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ProjectSpecRevision", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ApprovedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Document")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.HasKey("ProjectId", "Revision");
+
+                    b.ToTable("project_spec_revisions", (string)null);
                 });
 
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ProjectTrackerRecord", b =>
@@ -1065,6 +1181,33 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureSuggestionChoice", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureSuggestionContextRecord", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.ProjectMembership", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureSuggestionRun", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("DevPrism.Infrastructure.Persistence.FeatureTrackerSyncRecord", b =>
                 {
                     b.HasOne("DevPrism.Infrastructure.Persistence.FeatureRecord", null)
@@ -1113,6 +1256,15 @@ namespace DevPrism.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DevPrism.Infrastructure.Persistence.ProjectSpecRevision", b =>
+                {
+                    b.HasOne("DevPrism.Infrastructure.Persistence.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

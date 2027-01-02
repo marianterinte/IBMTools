@@ -46,7 +46,7 @@ internal static partial class ProjectChatEndpoints
                 FocusFeatureId: focus?.Id, RequestedFeatureId: input.FocusFeatureId), ct, count);
 
         if (facts.Length == 0 || !sources.Any(source => source.Status is "read" or "recorded"))
-            return await Fallback("Nu am găsit dovezi suficiente pentru un răspuns. Alege un feature sau verifică sursele proiectului.");
+            return await Fallback("Nu am găsit dovezi suficiente în proiect. La ce feature sau comportament te referi? Poți folosi numele, cheia sau o descriere scurtă.");
         if (profiles.Find(IbmProfiles.CodingAgents) is not { } profile)
             return await Fallback("Profilul IBM nu este disponibil. Dovezile pe care le-am putut citi sunt mai jos.");
         var profileState = profile.PrepareTest(out var credential);

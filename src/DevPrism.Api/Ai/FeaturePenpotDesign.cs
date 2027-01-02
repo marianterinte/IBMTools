@@ -87,8 +87,16 @@ internal static partial class ProjectChatEndpoints
             {
                 // Recheck the displayed destination before recording a write attempt.
                 if (input.SelectionId is not null) return Conflict("Choose the destination through the Penpot MCP plugin, then start a new review.");
-                if (input.FeatureId is Guid featureId && await EditableDesignBrief(projectId, featureId, input.ExpectedRevision, db, ct) is null)
-                    return Conflict("The brief changed or delivery has begun. Open the current feature before creating another frame.");
+                if (input.FeatureId is Guid featureId)
+                {
+                    var brief = input.AttachSuggestionDesign ? await OpenUnpublishedDesignBrief(projectId, featureId, db, ct)
+                        : await EditableDesignBrief(projectId, featureId, input.ExpectedRevision, db, ct);
+                    if (brief is null || input.AttachSuggestionDesign && (brief.UpdatedAt != input.ExpectedRevision
+                        || !SameApproval(brief.ApprovedPlan, approved) || ReadWizardSnapshot(brief) is not { BriefDesign: null, DesignPreview: null }
+                        || !await IsSuggestionBrief(projectId, featureId, db, ct)))
+                        return Conflict("The brief changed or delivery has begun. Open the current feature before creating another frame.");
+                }
+                else if (input.AttachSuggestionDesign) return Invalid("design", "Select the saved suggestion brief before creating its frame.");
                 if (!input.Direct)
                 {
                     var destination = await DiscoverProjectPenpot(projectId, db, penpot, ct);
@@ -147,7 +155,7 @@ internal static partial class ProjectChatEndpoints
     };
 
     internal sealed record PenpotCreateInput(Guid RequestId, bool Approved, FeatureSpecification? Brief, CanvasLayout? Layout, string? TargetUrl,
-        Guid? SelectionId = null, Guid? FeatureId = null, DateTimeOffset? ExpectedRevision = null, bool Direct = false);
+        Guid? SelectionId = null, Guid? FeatureId = null, DateTimeOffset? ExpectedRevision = null, bool Direct = false, bool AttachSuggestionDesign = false);
     internal sealed record PenpotCreated(Guid DesignOperationId, string Url, Guid FrameId);
     internal sealed record PenpotAttempt(Guid Actor, string TargetUrl, CanvasLayout Layout, Guid? FrameId = null, Guid? SavedFeatureId = null,
         bool Direct = false, Guid? RevisionFeatureId = null, DateTimeOffset? RevisionAt = null, CanvasLayout? ConfirmedLayout = null);

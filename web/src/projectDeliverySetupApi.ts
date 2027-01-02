@@ -22,6 +22,10 @@ export async function authorizeRepositoryFromConnections(projectId: string) {
   return openRepositoryAuthorization({ projectId, createRepository: true, returnToConnections: true })
 }
 
+export function authorizeSuggestionRepository(projectId: string) {
+  return openRepositoryAuthorization({ projectId, createRepository: true, returnToSuggestions: true })
+}
+
 async function openRepositoryAuthorization(input: object) {
   const { authorizationUrl } = await featureDeliveryRequest<{ authorizationUrl: string }>('/api/v1/mcp/github/connect',
     deliveryPost(input))

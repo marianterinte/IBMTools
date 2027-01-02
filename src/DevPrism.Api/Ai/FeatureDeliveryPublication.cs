@@ -30,8 +30,9 @@ internal static partial class ProjectChatEndpoints
                 var checks = evidence.Run.Message + "\n" + string.Join('\n', (evidence.Run.Output ?? "").Split('\n')
                     .Where(line => line.StartsWith("Prism: ", StringComparison.Ordinal)));
                 var project = await db.Projects.AsNoTracking().SingleAsync(item => item.Id == projectId, ct);
-                var review = await model.ReadFeatureReview(profile, expectedModel: null, diff,
-                    reviewCriteria, checks, ct, ProjectCode.Guidance(project), new(projectId, "Code review", featureId));
+            var specs = await CurrentSpecs(db, projectId, ct);
+            var review = await model.ReadFeatureReview(profile, expectedModel: null, diff,
+                reviewCriteria, checks, ct, [.. ProjectCode.Guidance(project), .. SpecsGuidance(specs)], new(projectId, "Code review", featureId));
                 if (review.Answer is not { } answer)
                     return Conflict($"IBM review was not available ({review.State}). You can still review the tested diff in Prism.");
                 row.Evidence = JsonSerializer.Serialize(evidence with { Review = new(head, answer.Message) });
@@ -58,7 +59,7 @@ internal static partial class ProjectChatEndpoints
             if (row is null) return Results.NotFound();
             if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return ClosedFeature();
             var view = WizardView(row);
-            if (view.Evidence is not { Run: { Status: "Passed", Commit: { } head }, Diff: { } diff }
+            if (view.Evidence is not { Run: { Status: "Passed", Commit: { } head }, Diff: { } diff } evidence
                 || view.Base != input.Base || head != input.Head) return Conflict("The approved diff no longer matches the tested artifact.");
             if (row.State == "Published" && !input.SyncBoard && !view.RevisionPendingPublication) return Results.Ok(view);
             if (row.State is not ("ReadyToPublish" or "PublishPartial" or "PublishUnknown" or "Published")) return Conflict("There is no publishable result for this feature.");
@@ -108,11 +109,17 @@ internal static partial class ProjectChatEndpoints
                 || expectedIssue is null && sync is { IssueAttempted: true } && !string.Equals(sync.Repository, target.Repo, StringComparison.OrdinalIgnoreCase))
                 return Conflict("The saved issue or attempt belongs to another repository. Review the delivery settings.");
             if (await runner.ReadFeatureDiff(projectId, target.Repo, target.Base, head, ct, managed) != diff) return Conflict("The original tested diff could not be verified.");
-            if (input.SyncBoard && target.Board.Length == 0 && board is not null && tracker is not null)
-                row.Snapshot = JsonSerializer.Serialize(target with { Board = board.Url, TrackerVersion = tracker.Version });
-            row.State = input.SyncBoard ? "BoardUpdating" : "Publishing";
-            row.UpdatedAt = clock.GetUtcNow();
-            await db.SaveChangesAsync(ct);
+            await using (var admission = await db.Database.BeginTransactionAsync(ct))
+            {
+                if (!await LockBriefProject(projectId, db, ct)) return Results.NotFound();
+                if (!input.SyncBoard && await SpecsDeliveryProblem(projectId, evidence, db, ct) is { } regression) return regression;
+                if (input.SyncBoard && target.Board.Length == 0 && board is not null && tracker is not null)
+                    row.Snapshot = JsonSerializer.Serialize(target with { Board = board.Url, TrackerVersion = tracker.Version });
+                row.State = input.SyncBoard ? "BoardUpdating" : "Publishing";
+                row.UpdatedAt = clock.GetUtcNow();
+                await db.SaveChangesAsync(ct);
+                await admission.CommitAsync(ct);
+            }
             started = true;
             // The persisted checkpoint survives browser disconnect. The existing broker verifies refs and reconciles prior writes.
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
@@ -219,7 +226,7 @@ internal static partial class ProjectChatEndpoints
                 if (!await FeatureWorkIsOpen(projectId, featureId, db, ct)) return ClosedFeature();
                 var current = WizardView(row);
                 if (current.RevisionPendingPublication || current.State is not ("Published" or "PublishPartial") || current.Publication?.PullRequest is not { } pull
-                    || current.Evidence is not { Run: { Status: "Passed", Commit: { } tested }, Diff: { } diff }
+                    || current.Evidence is not { Run: { Status: "Passed", Commit: { } tested }, Diff: { } diff } evidence
                     || pull.Number != input.Number || pull.Head != tested || pull.Head != input.Head
                     || pull.Base != current.Base || pull.Base != input.Base) return Conflict("Review the currently tested PR commit before merging.");
                 if (pull.Merged) return Results.Ok(current);
@@ -230,6 +237,9 @@ internal static partial class ProjectChatEndpoints
                 if (managed is not null && await runner.OpenManagedDelivery(managed, ct) is null) return MainReadProblem("RepositoryAuthorization");
                 if (await runner.ReadFeatureDiff(projectId, current.Repository, current.Base, tested, ct, managed) != diff)
                     return Conflict("The original tested diff could not be verified.");
+                await using var admission = await db.Database.BeginTransactionAsync(ct);
+                if (!await LockBriefProject(projectId, db, ct)) return Results.NotFound();
+                if (await SpecsDeliveryProblem(projectId, evidence, db, ct) is { } regression) return regression;
                 DotNetReactBootstrap.PullRequest? merged;
                 try { merged = await runner.MergeFeature(projectId, current.Repository, WizardBranch(row.Id, target), pull, ct, managed); }
                 catch (Exception error) when (!ct.IsCancellationRequested && error is (HttpRequestException or IOException or OperationCanceledException or JsonException))
@@ -238,6 +248,7 @@ internal static partial class ProjectChatEndpoints
                 row.Publication = JsonSerializer.Serialize(new WizardPublication(current.Publication! with { PullRequest = merged }, current.BoardStatus));
                 row.UpdatedAt = clock.GetUtcNow();
                 await db.SaveChangesAsync(ct);
+                await admission.CommitAsync(ct);
                 if (managed is null) preview.RestartFromMain(projectId, current.Repository, afterMerge: true);
                 return Results.Ok(WizardView(row));
             }

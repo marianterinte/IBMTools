@@ -1,4 +1,4 @@
-// The workstation preview injects this opt-in demo route; deployed DishRating builds do not include it.
+// The workstation preview injects these opt-in demo routes.
 app.MapPost("/api/demo/monitoring-failure", (HttpContext context) =>
 {
     if (context.Request.Headers["X-DishRating-Demo"] != "monitoring") return Results.NotFound();
@@ -14,3 +14,14 @@ app.MapPost("/api/demo/monitoring-failure", (HttpContext context) =>
         return Results.Json(new { eventId, message = error.Message }, statusCode: 500);
     }
 });
+
+app.MapPost("/api/demo/monitoring-warning", (HttpContext context) => RecordMonitoringDemo(context, "warning"));
+app.MapPost("/api/demo/monitoring-info", (HttpContext context) => RecordMonitoringDemo(context, "info"));
+
+IResult RecordMonitoringDemo(HttpContext context, string level)
+{
+    if (context.Request.Headers["X-DishRating-Demo"] != "monitoring") return Results.NotFound();
+    var eventId = Guid.NewGuid();
+    Console.WriteLine($"DISH_RATING_MONITORING_EVENT {level} {eventId:N}");
+    return Results.Ok(new { eventId, level });
+}

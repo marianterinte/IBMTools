@@ -8,9 +8,8 @@ import { kindLabel, registryParams, type FeatureKind, type RegistryFilter, type 
 import { featureListKey } from './featureRegistryApi'
 import { type Delivery } from './featureDeliveryApi'
 import { AskPrismSearch } from './AskPrismSearch'
-import { useMonitoringProfile } from './monitoringApi'
+import { monitoringLogsLink } from './monitoringFilters'
 import './ProjectChat.css'
-import { ToggleSwitch } from './ToggleSwitch'
 
 type Draft = { key: string; name: string; description: string; kind?: FeatureKind | null }
 type PlanningSource = { kind: 'work-item' | 'approved-decision'; id: string; featureId: string; label: string; revision: number }
@@ -33,6 +32,7 @@ type Reply = {
   contextLimited?: boolean
   sources?: { label: string; url: string | null; revision?: string | null }[] | null
   evidence?: EvidenceSource[] | null
+  monitoring?: { minutes: number; errorsOnly: boolean } | null
   focusFeatureId?: string | null
   truncated: boolean
   draft: Draft | null
@@ -44,16 +44,39 @@ type Session = { id: string; createdAt: string; updatedAt: string; turnCount: nu
 type PlanReceipt = { planId: string; version: string; featureId: string; featureName: string; createdAt: string }
 type History = { session: Session; turns: Turn[]; receipts: PlanReceipt[] }
 type EvidenceSource = { label: string; status: 'read' | 'partial' | 'unavailable' | 'empty' | 'recorded'; detail: string; url?: string | null; revision?: string | null }
-type SendMessage = { intent: 'ai-chat' | 'feature-facts' | 'grafana-errors'; text: string; requestId: string; allowIbm?: true; expectedModel?: string; verifySources: boolean; focusFeatureId?: string }
+type SendMessage = { intent: 'ai-chat' | 'feature-facts'; text: string; requestId: string; allowIbm?: true; expectedModel?: string; verifySources: boolean; focusFeatureId?: string }
 
 const evidenceStates: Record<EvidenceSource['status'], string> = {
   read: 'Citit', partial: 'Parțial', unavailable: 'Indisponibil', empty: 'Fără rezultate', recorded: 'Înregistrat',
 }
 
+const grafanaExplorePrefix = 'http://127.0.0.1:3000/explore?'
+
+function MonitoringReplyLinks({ projectId, reply }: { projectId: string; reply: Reply }) {
+  if (reply.origin !== 'MonitoringErrors' || !reply.evidence?.length) return null
+  const { minutes, errorsOnly } = reply.monitoring ?? { minutes: 30, errorsOnly: true }
+  const explore = reply.evidence.find(source => source.url?.startsWith(grafanaExplorePrefix))?.url
+  return <div className="chat-monitoring-links" role="group" aria-label="Opțiuni de monitorizare">
+    <p className="chat-monitoring-label">Continuă investigația</p>
+    <div className="chat-monitoring-destinations">
+      <Link className="chat-destination chat-destination-prism" to={monitoringLogsLink(projectId, minutes, errorsOnly ? 'error' : 'all')}>
+        <span className="chat-destination-icon"><Icon name="prism" /></span>
+        <span><strong>Deschide în Prism Monitoring</strong><small>Ultimele {minutes} min · {errorsOnly ? 'Doar erori' : 'Toate severitățile'}</small></span>
+        <Icon name="arrow" />
+      </Link>
+      {explore ? <a className="chat-destination chat-destination-grafana" href={explore} target="_blank" rel="noreferrer">
+        <span className="chat-destination-icon"><Icon name="monitoring" /></span>
+        <span><strong>Deschide în Grafana Explore</strong><small>Interogarea originală · Filă nouă</small></span>
+        <Icon name="arrow" />
+      </a> : null}
+    </div>
+  </div>
+}
+
 function EvidenceList({ sources }: { sources: EvidenceSource[] }) {
   return <ul aria-label="Surse verificate">{sources.map((source, index) => <li key={`${source.label}-${index}`}>
     {source.url?.startsWith('/projects/') ? <Link to={source.url}>{source.label}</Link>
-       : source.url?.startsWith('https://github.com/') || source.url?.startsWith('http://127.0.0.1:3000/explore?')
+       : source.url?.startsWith('https://github.com/') || source.url?.startsWith(grafanaExplorePrefix)
          ? <a href={source.url} target="_blank" rel="noreferrer">{source.label}</a> : source.label}
     {source.revision ? <code title={source.revision}>{source.revision.slice(0, 10)}</code> : null}
     <span> · {evidenceStates[source.status]} — {source.detail}</span>
@@ -136,15 +159,13 @@ function Conversation({ projectId, fullPage = false, focusFeatureId, monitoringP
   const focus = useQuery({ queryKey: ['project', projectId, 'chat-focus', focusFeatureId], enabled: !!focusFeatureId,
     queryFn: ({ signal }) => chatRequest<{ name: string; key: string }>(`/api/v1/projects/${projectId}/features/${focusFeatureId}`, { signal }) })
   const [sending, setSending] = useState(false)
-  const [consent, setConsent] = useState<{ sessionId: string; modelId: string }>()
-  const enabled = Boolean(list.data) && !!ibmModel && consent?.modelId === ibmModel && consent.sessionId === active?.id
-  // Do not restore consent automatically after changing sessions or losing the approved model.
-  if (consent && !enabled) setConsent(undefined)
+  const [firstDraft, setFirstDraft] = useState<{ sessionId: string; text: string }>()
   const checkingAi = settings.isFetching || settings.isPending
-  const aiLabel = checkingAi ? 'Checking AI status…' : !ibmModel ? 'AI unavailable' : enabled ? 'AI active' : 'AI off'
+  const aiLabel = checkingAi ? 'Checking AI status…' : !ibmModel ? 'AI unavailable' : 'IBM AI ready'
 
   /** Remembers only the selected ID; session content stays in PostgreSQL. */
   function choose(sessionId: string) {
+    setFirstDraft(undefined)
     setSelected(sessionId)
     try { localStorage.setItem(`devprism.chat.active.${projectId}`, sessionId) } catch { /* Storage permission is optional. */ }
   }
@@ -177,12 +198,11 @@ function Conversation({ projectId, fullPage = false, focusFeatureId, monitoringP
       : focus.isError ? 'The selected feature is unavailable.' : 'Loading selected feature…'} · <Link to={`/projects/${projectId}/chat`}>Project chat</Link></p> : null}
     <div className="chat-ai-status">
       <div role="status">
-        <Badge tone={checkingAi ? 'neutral' : !ibmModel ? 'warning' : enabled ? 'good' : 'neutral'}>{aiLabel}</Badge>
+        <Badge tone={checkingAi ? 'neutral' : !ibmModel ? 'warning' : 'good'}>{aiLabel}</Badge>
          <p className="secondary">{checkingAi ? 'Reading the saved profile locally.' : !ibmModel ? <>
           {settings.isError ? 'Could not read the saved IBM profile. Refresh to retry.' : ibmSetupHint(codingProfile)}{' '}
           <Link to="/settings/mcp?tab=ai" className="text-link" target="_blank" rel="noopener">AI settings (opens in a new tab)</Link>
-         </> : <>OpenCode · {ibmModel}. {enabled ? 'Explanations may be sent to IBM. Prism answers supported factual questions directly.' : active
-          ? 'Enable IBM AI near the message box to start chatting.' : 'Open a session to enable AI.'}</>}</p>
+         </> : <>OpenCode · {ibmModel} · Live sources when relevant</>}</p>
       </div>
       <button type="button" className="button button-secondary" aria-busy={checkingAi} disabled={checkingAi || sending || change.isPending}
         onClick={() => void settings.refetch()} title="Read the saved profile without contacting IBM">
@@ -200,10 +220,15 @@ function Conversation({ projectId, fullPage = false, focusFeatureId, monitoringP
     </div>
     {list.isPending ? <p role="status">Loading saved sessions…</p> : null}
     {list.error || change.error ? <p className="notice error" role="alert">{(change.error ?? list.error)?.message}</p> : null}
-    {list.isSuccess && !active ? <p>Start a new session to use project chat.</p> : null}
-     {active ? <SessionTranscript key={active.id} path={`${api}/${active.id}`} projectId={projectId} queryKey={[...key, active.id]} focusFeatureId={focusFeatureId}
-       listKey={key} onSending={setSending} ibmModel={ibmModel} enabled={enabled} checkingAi={checkingAi} changingSession={change.isPending} monitoringPrompt={monitoringPrompt}
-      onConsentChange={(value) => setConsent(value && ibmModel ? { sessionId: active.id, modelId: ibmModel } : undefined)} /> : null}
+    {list.isSuccess ? <SessionTranscript key={active?.id ?? 'new'} path={active ? `${api}/${active.id}` : undefined} projectId={projectId}
+      queryKey={[...key, active?.id ?? 'new']} focusFeatureId={focusFeatureId} listKey={key} onSending={setSending} ibmModel={ibmModel}
+      checkingAi={checkingAi} changingSession={change.isPending} monitoringPrompt={monitoringPrompt}
+      initialDraft={firstDraft?.sessionId === active?.id ? firstDraft?.text : undefined}
+      createSession={() => chatRequest<Session>(api, { method: 'POST' })} onNewSession={(session, draft) => {
+        choose(session.id)
+        setFirstDraft({ sessionId: session.id, text: draft })
+        cache.setQueryData<{ items: Session[] }>(key, old => ({ items: [session, ...(old?.items ?? []).filter(item => item.id !== session.id)] }))
+      }} /> : null}
   </section>
   const search = <AskPrismSearch projectId={projectId} />
   return fullPage ? <WorkspaceColumns context={search}>{conversation}</WorkspaceColumns>
@@ -223,34 +248,41 @@ function ibmSetupHint(profile?: ProfileStatus) {
 }
 
 /** Renders one scope and preserves an idempotency ID when retrying an unchanged message. */
-function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmModel, enabled, onConsentChange, checkingAi, changingSession, focusFeatureId, monitoringPrompt }: {
-  projectId: string; path: string; queryKey: readonly string[]; listKey: readonly string[]; onSending: (value: boolean) => void; ibmModel: string | null
-   enabled: boolean; onConsentChange: (value: boolean) => void; checkingAi: boolean; changingSession: boolean; focusFeatureId?: string; monitoringPrompt?: boolean
+function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmModel, checkingAi, changingSession, focusFeatureId, monitoringPrompt, initialDraft, createSession, onNewSession }: {
+  projectId: string; path?: string; queryKey: readonly string[]; listKey: readonly string[]; onSending: (value: boolean) => void; ibmModel: string | null
+  checkingAi: boolean; changingSession: boolean; focusFeatureId?: string; monitoringPrompt?: boolean; initialDraft?: string
+  createSession: () => Promise<Session>; onNewSession: (session: Session, draft: string) => void
 }) {
   const id = useId()
   const cache = useQueryClient()
-  const monitoring = useMonitoringProfile(projectId)
-  const [text, setText] = useState(monitoringPrompt ? 'Ce erori recente apar în Grafana pentru DishRating?' : '')
-  const [verifySources, setVerifySources] = useState(false)
-  const evidenceCheck = useMutation({
-    mutationFn: (question: string) => chatRequest<EvidenceSource[]>(`/api/v1/projects/${projectId}/chat/evidence/check`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: question, focusFeatureId }),
-    }),
-  })
+  const [text, setText] = useState(initialDraft ?? (monitoringPrompt ? 'Ce erori recente apar în Grafana pentru proiectul curent?' : ''))
+  const draft = useRef(text)
+  const newSession = useRef<Session>(null)
   const requestId = useRef<{ signature: string; id: string }>(null)
   const sending = useRef(false)
   const log = useRef<HTMLDivElement>(null)
   const messages = useRef<HTMLDivElement>(null)
   const followLatest = useRef(true)
   const [showLatest, setShowLatest] = useState(false)
-  const history = useQuery({ queryKey, queryFn: ({ signal }) => chatRequest<History>(path, { signal }), retry: false, gcTime: 0 })
-  const turns = history.data?.turns
+  const history = useQuery({ queryKey, enabled: !!path, queryFn: path ? ({ signal }) => chatRequest<History>(path, { signal }) : undefined, retry: false, gcTime: 0 })
+  const turns = path ? history.data?.turns : []
   const send = useMutation({
-    mutationFn: (message: SendMessage) => chatRequest<Turn>(`${path}/messages`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(message),
-    }),
+    mutationFn: async (message: SendMessage) => {
+      if (!path && !newSession.current) newSession.current = await createSession()
+      const target = path ?? `/api/v1/projects/${projectId}/chat/sessions/${newSession.current!.id}`
+      return chatRequest<Turn>(`${target}/messages`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(message),
+      })
+    },
     onSuccess: async (turn) => {
       requestId.current = null
+      if (newSession.current) {
+        const session = { ...newSession.current, turnCount: 1, updatedAt: turn.createdAt }
+        cache.setQueryData<History>([...listKey, session.id], { session, turns: [turn], receipts: [] })
+        onNewSession(session, draft.current)
+        void cache.invalidateQueries({ queryKey: listKey, exact: true })
+        return
+      }
       await cache.cancelQueries({ queryKey, exact: true })
       cache.setQueryData<History>(queryKey, previous => previous && !previous.turns.some(existing => existing.id === turn.id)
         ? { ...previous, turns: [...previous.turns, turn] } : previous)
@@ -274,9 +306,9 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     observer.observe(messages.current)
     return () => observer.disconnect()
   }, [])
-  const canCompose = Boolean(history.data) && !changingSession && (turns?.length ?? 0) < 50
-  const canSendRequest = canCompose && !send.isPending && !evidenceCheck.isPending
-  const canSubmit = canSendRequest && (!enabled || (!checkingAi && !!ibmModel))
+  const canCompose = (!path || Boolean(history.data)) && !changingSession && (turns?.length ?? 0) < 50
+  const canSendRequest = canCompose && !send.isPending
+  const canSubmit = canSendRequest && !checkingAi
   const canSend = canSubmit && !!text.trim()
 
   function jumpToLatest() {
@@ -296,24 +328,19 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
   }
 
   /** Sends an informational message; the server resolves any approved sources from this project. */
-  function submit(monitoringIntent = false) {
-    if (sending.current) return
-    if (monitoringIntent ? !canSendRequest || !monitoring.data?.configured : !canSubmit) return
-    const draft = text
-    const message = draft.trim() || (monitoringIntent ? 'Ce erori recente apar în Grafana pentru DishRating?' : '')
+  function submit() {
+    if (sending.current || !canSubmit) return
+    const message = text.trim()
     if (!message) return
-    const useModel = !monitoringIntent && enabled && !!ibmModel
-    const intent = monitoringIntent ? 'grafana-errors' : useModel ? 'ai-chat' : 'feature-facts'
-    const sourceCheck = !monitoringIntent && verifySources
-    const focus = monitoringIntent ? undefined : focusFeatureId
-    const signature = JSON.stringify({ message, intent, model: useModel ? ibmModel : null, sourceCheck, focus })
+    const intent = ibmModel ? 'ai-chat' : 'feature-facts'
+    const signature = JSON.stringify({ message, intent, model: ibmModel, focusFeatureId })
     if (requestId.current?.signature !== signature) requestId.current = { signature, id: crypto.randomUUID() }
     followLatest.current = true
     setShowLatest(false)
+    draft.current = ''
     setText('')
-    evidenceCheck.reset()
     sendMessage({ intent, text: message, requestId: requestId.current.id,
-       ...(useModel ? { allowIbm: true, expectedModel: ibmModel } : {}), verifySources: sourceCheck, focusFeatureId: focus })
+       ...(ibmModel ? { allowIbm: true, expectedModel: ibmModel } : {}), verifySources: true, focusFeatureId })
   }
 
   return <>
@@ -324,19 +351,19 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
       followLatest.current = nearLatest
       setShowLatest(!nearLatest)
     }}><div className="chat-messages" ref={messages}>
-      {history.isPending ? <p role="status">Loading conversation…</p> : null}
+      {path && history.isPending ? <p role="status">Loading conversation…</p> : null}
       {history.isError ? <p className="notice error" role="alert">{history.error.message}</p> : null}
-      {turns?.length === 0 && !pending ? <div className="chat-empty"><span className="icon-tile"><Icon name="prism" /></span><strong>Start a conversation</strong><p>Ask about a feature, an approved decision or what was tested.</p></div> : null}
+      {turns?.length === 0 && !outgoing ? <div className="chat-empty"><span className="icon-tile"><Icon name="prism" /></span><strong>Start a conversation</strong><p>Ask about a feature, an approved decision or recent app errors.</p></div> : null}
       {turns?.map((turn) => <article className="chat-turn" key={turn.id}>
         <ChatUserMessage text={turn.text} />
-        <ChatAssistantMessage label={turn.reply.origin === 'LocalBootstrap' ? 'Prism · starter' : turn.reply.origin === 'IbmPlanning' ? (turn.reply.planningKind === 'question' ? 'Prism · clarification' : 'Prism · work item')
-          : turn.reply.origin === 'LocalSearch' ? 'Prism · local search' : turn.reply.origin === 'IbmDraft' || turn.reply.origin === 'LocalDraft' ? 'Prism · draft' : 'Prism'}>
-        {turn.reply.guidance ? <ChatReplyText text={turn.reply.guidance}
+         <ChatAssistantMessage label={turn.reply.origin === 'LocalBootstrap' ? 'Prism · starter' : turn.reply.origin === 'IbmPlanning' ? (turn.reply.planningKind === 'question' ? 'Prism · clarification' : 'Prism · work item')
+           : turn.reply.origin === 'LocalSearch' ? 'Prism · local search' : turn.reply.origin === 'IbmDraft' || turn.reply.origin === 'LocalDraft' ? 'Prism · draft' : 'Prism'}>
+         <MonitoringReplyLinks projectId={projectId} reply={turn.reply} />
+         {turn.reply.guidance ? <ChatReplyText text={turn.reply.guidance}
           sourceUrls={turn.reply.evidence?.flatMap(source => source.url ? [source.url] : [])} /> : null}
          {turn.reply.evidence?.length ? <details className="chat-source-details" open={turn.reply.origin === 'FeatureFacts' || turn.reply.origin === 'MonitoringErrors' || undefined}><summary>Dovezi și limite · {turn.reply.evidence.length}</summary>
           <EvidenceList sources={turn.reply.evidence} />
         </details> : null}
-         {turn.reply.origin === 'WizardHandoff' ? <Link className="text-link" to={`/projects/${projectId}/features/new`} state={{ featureRequest: turn.text }}>Open New feature</Link> : null}
         {turn.reply.sources?.length ? <details className="chat-source-details"><summary>Sources used · {turn.reply.sources.length}</summary>
           <ul aria-label="Provider context shared with IBM">{turn.reply.sources.map(source => <li key={source.url ?? source.label}>
             {source.url ? <a href={source.url} target="_blank" rel="noreferrer">{source.label}</a> : source.label}
@@ -347,7 +374,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
         {turn.reply.origin === 'IbmPlanning' || !!turn.reply.context?.length ? <PlanningSources projectId={projectId} sources={turn.reply.context ?? []}
           limited={turn.reply.origin === 'IbmPlanning' && !!turn.reply.contextLimited} /> : null}
         {turn.reply.origin === 'IbmConversation' && turn.reply.contextLimited ? <p className="secondary">Some local matches or older exchanges were outside the context limit for this reply.</p> : null}
-         {turn.reply.plan?.design ? <FeatureBriefHistory projectId={projectId} path={path} plan={turn.reply.plan} request={turn.text} /> : null}
+         {turn.reply.plan?.design && path ? <FeatureBriefHistory projectId={projectId} path={path} plan={turn.reply.plan} request={turn.text} /> : null}
         {turn.reply.plan && !turn.reply.plan.design ? <LegacyProposal projectId={projectId} plan={turn.reply.plan}
           receipt={history.data?.receipts?.find(receipt => receipt.version === turn.reply.plan?.version)} /> : null}
         {turn.reply.model ? <p className="chat-model">{turn.reply.model.modelId}</p> : null}
@@ -363,7 +390,7 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
       {send.error && outgoing && !turns?.some(turn => turn.id === outgoing.requestId) ? <article className="chat-turn" key={outgoing.requestId}>
         <ChatUserMessage text={outgoing.text} />
         <ChatAssistantMessage label="Prism"><p role="alert">{send.error.message}</p>
-          <button className="button button-secondary" type="button" disabled={!canSendRequest || outgoing.intent === 'ai-chat' && (!enabled || ibmModel !== outgoing.expectedModel)}
+          <button className="button button-secondary" type="button" disabled={!canSendRequest || outgoing.intent === 'ai-chat' && ibmModel !== outgoing.expectedModel}
             onClick={() => sendMessage(outgoing)}>Retry this message</button>
         </ChatAssistantMessage>
       </article> : null}
@@ -372,39 +399,22 @@ function SessionTranscript({ projectId, path, queryKey, listKey, onSending, ibmM
     </div>
     {(turns?.length ?? 0) >= 50 ? <p className="notice">This session reached 50 exchanges. Start a new session to continue.</p> : null}
     <form className="form-divider chat-composer" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); submit() }} aria-label="Send project chat message">
-      {ibmModel ? <div className="form-field">
-         <ToggleSwitch checked={enabled} disabled={checkingAi || send.isPending || changingSession}
-            describedBy={`${id}-ai-note`} onChange={checked => { onConsentChange(checked); setVerifySources(false); requestId.current = null }}>Folosește IBM AI în această conversație</ToggleSwitch>
-      <details className="chat-privacy" id={`${id}-ai-note`}><summary>Ce se trimite la IBM?</summary><p>Pentru explicații: mesajul, descrieri, decizii și dovezi de livrare relevante, plus schimburile eligibile din istoric. Sursele live sunt opționale.</p></details>
-      </div> : null}
       <div className="form-field"><label htmlFor={`${id}-text`}>Message</label>
-          <textarea id={`${id}-text`} value={text} rows={2} maxLength={2200} required placeholder={pending ? 'Draft your next message…' : 'Ask about this project…'}
-           disabled={!canCompose} aria-describedby={!enabled ? `${id}-send-note` : undefined}
+        <div className="chat-send-row">
+          <textarea id={`${id}-text`} value={text} rows={2} maxLength={2200} required placeholder={pending ? 'Draft your next message…' : 'Ask about features, decisions or runtime logs…'}
+           disabled={!canCompose} aria-describedby={`${id}-send-note`}
            onKeyDown={(event) => {
              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
                event.preventDefault()
                 submit()
              }
            }}
-           onChange={(event) => { setText(event.target.value); evidenceCheck.reset() }} /></div>
-      <div className="form-field">
-         <ToggleSwitch checked={verifySources} disabled={!canSendRequest} describedBy={`${id}-verify-note`}
-           onChange={checked => { setVerifySources(checked); requestId.current = null }}>Verifică surse live</ToggleSwitch>
-         <p className="secondary" id={`${id}-verify-note`}>Întrebările factuale pot verifica PR-ul și cardul asociat. O analiză IBM cu această opțiune poate primi și fragmente din repo și board.</p>
-        <div className="button-row"><button type="button" className="button button-secondary"
-           disabled={!canSendRequest || !text.trim()} onClick={() => evidenceCheck.mutate(text.trim())}>
-          {evidenceCheck.isPending ? 'Verific sursele…' : 'Verifică sursele fără IBM'}</button></div>
-        {evidenceCheck.error ? <p role="alert" className="notice error">{evidenceCheck.error.message}</p> : null}
-        {evidenceCheck.data ? <details open className="chat-source-details"><summary>Surse găsite (nimic trimis la IBM)</summary>
-          <EvidenceList sources={evidenceCheck.data} /></details> : null}
+           onChange={event => { draft.current = event.target.value; setText(draft.current) }} />
+          <button type="submit" className="button chat-send-button" aria-label="Send" title="Send (Ctrl+Enter)" aria-busy={send.isPending} disabled={!canSend}><Icon name="send" /></button>
+        </div>
       </div>
-      {!enabled ? <p id={`${id}-send-note`} className="secondary">Prism afișează dovezile feature-ului fără a trimite mesajul la IBM.</p> : null}
-      <div className="button-row chat-composer-actions">
-          <button type="submit" className="button button-primary" aria-busy={send.isPending} disabled={!canSend}><Icon name="send" /> {send.isPending ? 'Sending…' : enabled ? 'Send' : 'Get feature facts'}</button>
-         {monitoring.data?.configured ? <button type="button" className="button button-secondary" disabled={!canSendRequest}
-          onClick={() => submit(true)}><Icon name="monitoring" /> Verifică erorile Grafana</button> : null}
-        <Link to={`/projects/${projectId}/features/new`} className="text-link">New feature</Link>
-      </div>
+      <p id={`${id}-send-note`} className="secondary">{ibmModel ? 'For explanations, IBM may receive your question, relevant project records and excerpts from the repository or board. Grafana log reads stay local.'
+        : 'Prism can check feature evidence and Grafana logs. IBM explanations require an available OpenCode profile.'}</p>
     </form>
   </>
 }

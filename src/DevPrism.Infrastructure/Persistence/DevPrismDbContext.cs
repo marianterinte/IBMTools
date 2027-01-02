@@ -37,6 +37,10 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
     public DbSet<ProjectChatTurnRecord> ChatTurns => Set<ProjectChatTurnRecord>();
     public DbSet<ChatPlanReceiptRecord> ChatPlanReceipts => Set<ChatPlanReceiptRecord>();
     public DbSet<FeatureDeliveryPlanRecord> FeatureDeliveryPlans => Set<FeatureDeliveryPlanRecord>();
+    public DbSet<FeatureSuggestionRun> FeatureSuggestionRuns => Set<FeatureSuggestionRun>();
+    public DbSet<FeatureSuggestionChoice> FeatureSuggestionChoices => Set<FeatureSuggestionChoice>();
+    public DbSet<FeatureSuggestionContextRecord> FeatureSuggestionContexts => Set<FeatureSuggestionContextRecord>();
+    public DbSet<ProjectSpecRevision> ProjectSpecRevisions => Set<ProjectSpecRevision>();
     public DbSet<DevelopmentUsageRecord> DevelopmentUsage => Set<DevelopmentUsageRecord>();
     public DbSet<DevelopmentRateRecord> DevelopmentRates => Set<DevelopmentRateRecord>();
 
@@ -124,6 +128,27 @@ public sealed class DevPrismDbContext(DbContextOptions<DevPrismDbContext> option
         ConfigureDecisions(modelBuilder);
         ConfigureChat(modelBuilder);
         ConfigureFeatureDelivery(modelBuilder);
+        var suggestion = modelBuilder.Entity<FeatureSuggestionRun>();
+        suggestion.ToTable("feature_suggestion_runs").HasKey(row => new { row.ProjectId, row.Id });
+        suggestion.Property(row => row.Stage).HasMaxLength(32);
+        suggestion.Property(row => row.Result).HasColumnType("jsonb");
+        suggestion.Property(row => row.Problem).HasMaxLength(64);
+        suggestion.HasIndex(row => new { row.ProjectId, row.StartedAt });
+        suggestion.HasIndex(row => row.ProjectId).IsUnique().HasFilter("\"Stage\" IN ('Generating', 'Checking')");
+        suggestion.HasOne<ProjectRecord>().WithMany().HasForeignKey(row => row.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        var choice = modelBuilder.Entity<FeatureSuggestionChoice>();
+        choice.ToTable("feature_suggestion_choices").HasKey(row => new { row.ProjectId, row.Key });
+        choice.Property(row => row.Key).HasMaxLength(180);
+        choice.Property(row => row.Revision).IsConcurrencyToken();
+        choice.HasOne<ProjectRecord>().WithMany().HasForeignKey(row => row.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        var context = modelBuilder.Entity<FeatureSuggestionContextRecord>();
+        context.ToTable("feature_suggestion_contexts").HasKey(row => new { row.ProjectId, row.UserId });
+        context.Property(row => row.Snapshot).HasColumnType("jsonb");
+        context.HasOne<ProjectMembership>().WithMany().HasForeignKey(row => new { row.ProjectId, row.UserId }).OnDelete(DeleteBehavior.Cascade);
+        var spec = modelBuilder.Entity<ProjectSpecRevision>();
+        spec.ToTable("project_spec_revisions").HasKey(row => new { row.ProjectId, row.Revision });
+        spec.Property(row => row.Document).HasColumnType("jsonb");
+        spec.HasOne<ProjectRecord>().WithMany().HasForeignKey(row => row.ProjectId).OnDelete(DeleteBehavior.Cascade);
         ConfigureWorkspaceAccounts(modelBuilder);
         ConfigureDevelopmentCosts(modelBuilder);
         var work = modelBuilder.Entity<TeamFeatureWorkRecord>();

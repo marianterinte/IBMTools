@@ -22,17 +22,19 @@ function request(page, path, method = 'GET', body) {
   }, { path, method, body })
 }
 
-/** Sends factual questions through the UI and checks the persisted turn as well as the visible transcript. */
+/** Sends an ordinary question through the default Ask Prism composer. */
 async function ask(page, text) {
   await page.getByLabel('Message', { exact: true }).fill(text)
-  const reply = page.waitForResponse(res => /\/chat\/sessions\/[^/]+\/messages$/.test(new URL(res.url()).pathname)
-    && res.request().method() === 'POST')
-  await page.getByRole('button', { name: 'Get feature facts', exact: true }).click()
-  const response = await reply
+  const [response] = await Promise.all([
+    page.waitForResponse(res => /\/chat\/sessions\/[^/]+\/messages$/.test(new URL(res.url()).pathname)
+      && res.request().method() === 'POST' && res.request().postDataJSON().text === text),
+    page.getByRole('button', { name: 'Send', exact: true }).click(),
+  ])
   assert.equal(response.status(), 200)
-  assert.equal(response.request().postDataJSON().intent, 'feature-facts')
-  assert.equal(response.request().postDataJSON().allowIbm, undefined)
+  assert.equal(response.request().postDataJSON().intent, 'ai-chat')
+  assert.equal(response.request().postDataJSON().verifySources, true)
   const turn = await response.json()
+  assert.equal(turn.reply.origin, 'FeatureFacts')
   await page.getByRole('log', { name: 'Conversation transcript' }).getByText(text, { exact: true }).last().waitFor()
   return turn.reply
 }
@@ -79,7 +81,6 @@ async function reviewWithChat(browser, manager, searchFeature, basis, headA, hea
     await reviewer.getByRole('button', { name: 'Sign in' }).click()
     await reviewer.getByRole('heading', { name: 'Projects', exact: true }).waitFor()
     await manager.goto(`${root}/chat`)
-    await manager.getByRole('button', { name: 'New session' }).click()
     const first = await ask(manager, 'Ce s-a testat pentru Catalog search?')
     const criterionEvidence = reply => reply.evidence.find(item => item.label === 'Criteriu echipă' && item.detail.startsWith(manual))
     const checkFocus = reply => assert.equal(reply.focusFeatureId, searchFeature)

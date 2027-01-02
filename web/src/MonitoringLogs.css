@@ -1,0 +1,116 @@
+.monitoring-logs .panel-heading {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.monitoring-log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.monitoring-log-filters label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.monitoring-log-filters label:has(input) {
+  flex: 1 1 14rem;
+}
+
+.monitoring-log-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+
+.monitoring-log-entry {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--severity-color, var(--line));
+  border-radius: 8px;
+  background: var(--surface-low);
+}
+
+.monitoring-log-entry[data-level='error'] { --severity-color: #ff929f; }
+.monitoring-log-entry[data-level='warning'] { --severity-color: #f7d56e; }
+.monitoring-log-entry[data-level='info'] { --severity-color: #8fc3ff; }
+[data-theme='light'] .monitoring-log-entry[data-level='error'] { --severity-color: #a51e35; }
+[data-theme='light'] .monitoring-log-entry[data-level='warning'] { --severity-color: #725100; }
+[data-theme='light'] .monitoring-log-entry[data-level='info'] { --severity-color: #174e9a; }
+
+.monitoring-log-level {
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 2px 8px;
+  color: var(--severity-color, inherit);
+  font-weight: 700;
+}
+
+.monitoring-log-entry summary {
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.monitoring-log-summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  max-width: 94%;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.monitoring-log-message {
+  flex-basis: 100%;
+}
+
+.monitoring-log-detail {
+  border-top: 1px solid var(--line);
+  padding: 12px;
+}
+
+.monitoring-log-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 10px 16px;
+  margin: 0 0 12px;
+}
+
+.monitoring-log-fields dt {
+  font-weight: 600;
+}
+
+.monitoring-log-fields dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.monitoring-log-labels,
+.monitoring-log-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  overflow-wrap: anywhere;
+}
+
+.monitoring-log-detail h3,
+.monitoring-log-links {
+  margin-top: 14px;
+}
+
+.monitoring-log-detail pre {
+  margin: 6px 0 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

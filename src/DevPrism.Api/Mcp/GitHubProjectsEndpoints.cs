@@ -107,13 +107,13 @@ internal static class GitHubProjectsEndpoints
             if (input.PublicationFeature is Guid feature && (input.ProjectId is not Guid projectId
                 || !await db.ProjectMemberships.AnyAsync(row => row.ProjectId == projectId && row.UserId == db.WorkspaceUserId && row.CanManageProject, ct)
                 || !await db.Features.AnyAsync(row => row.ProjectId == projectId && row.Id == feature, ct))) return Results.NotFound();
-            if ((input.ReturnToWizard || input.ReturnToSetup || input.ReturnToCode || input.ReturnToConnections) && (!input.CreateRepository || input.ProjectId is not Guid managedProject
+            if ((input.ReturnToWizard || input.ReturnToSetup || input.ReturnToCode || input.ReturnToConnections || input.ReturnToSuggestions) && (!input.CreateRepository || input.ProjectId is not Guid managedProject
                 || !await db.ProjectMemberships.AnyAsync(row => row.ProjectId == managedProject && row.UserId == db.WorkspaceUserId && row.CanManageProject, ct)))
                 return Results.NotFound();
-            if (input.ReturnToConnections)
+            if (input.ReturnToConnections || input.ReturnToSuggestions)
             {
                 if (input.WriteProjects || input.PublicationFeature is not null || input.ReturnToWizard || input.ReturnToSetup
-                    || input.ReturnToCode || input.ReturnToTeamReview || input.PreviewAction is not null)
+                    || input.ReturnToCode || input.ReturnToTeamReview || input.PreviewAction is not null || input.ReturnToConnections && input.ReturnToSuggestions)
                     return Results.ValidationProblem(new Dictionary<string, string[]> { ["returnToConnections"] = ["Choose a single repository authorization destination."] });
                 var destination = await db.Projects.AsNoTracking().SingleOrDefaultAsync(row => row.Id == input.ProjectId, ct);
                 if (destination is null || GitHubRepoRef.Parse(destination.GitHubRepository) is not { } repo
@@ -131,7 +131,7 @@ internal static class GitHubProjectsEndpoints
             }
             var (url, state) = auth.Start(input.ProjectId, input.WriteProjects, input.CreateRepository, publicationFeature: input.PublicationFeature,
                 returnToTeamReview: input.ReturnToTeamReview, returnToWizard: input.ReturnToWizard, returnToSetup: input.ReturnToSetup, returnToCode: input.ReturnToCode,
-                previewAction: input.PreviewAction, returnToConnections: input.ReturnToConnections);
+                previewAction: input.PreviewAction, returnToConnections: input.ReturnToConnections, returnToSuggestions: input.ReturnToSuggestions);
             context.Response.Cookies.Append(GitHubAuthorization.Cookie, state, CallbackCookie());
             return Results.Ok(new AuthorizationStart(url));
         }
@@ -162,6 +162,8 @@ internal static class GitHubProjectsEndpoints
                        ? Results.Redirect($"/projects/{codeProject:D}/code?repositoryAuth={status}")
                    : attempt.ReturnToConnections && attempt.ProjectId is Guid connectionsProject
                        ? Results.Redirect($"/projects/{connectionsProject:D}/connections?settings=1&provider=github&repositoryAuth={status}")
+                   : attempt.ReturnToSuggestions && attempt.ProjectId is Guid suggestionsProject
+                       ? Results.Redirect($"/projects/{suggestionsProject:D}/features?view=suggestions&repositoryAuth={status}")
                   : attempt.PreviewAction is { } previewAction && attempt.ProjectId is Guid previewProject
                       ? Results.Redirect($"/projects/{previewProject:D}/preview?repositoryAuth={status}&previewAction={previewAction}")
                  : attempt.ReturnToWizard && attempt.ProjectId is Guid wizardProject
@@ -180,7 +182,7 @@ internal static class GitHubProjectsEndpoints
             {
                 // The OAuth callback is outside the workspace API group.
                 var fromDelivery = attempt.ReturnToSetup && attempt.PublicationFeature is not null;
-                var verifyRepository = fromDelivery || attempt.ReturnToConnections || attempt.PreviewAction is not null;
+                var verifyRepository = fromDelivery || attempt.ReturnToConnections || attempt.ReturnToSuggestions || attempt.PreviewAction is not null;
                 if (!Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor)
                     || verifyRepository && !context.User.IsInRole(WorkspaceAccess.Manager)
                     || attempt.CleanupActor is Guid expectedActor && actor != expectedActor) return Finish("failed");
@@ -307,6 +309,6 @@ internal static class GitHubProjectsEndpoints
     private sealed record CredentialInput(string? ClientId, string? ClientSecret);
     private sealed record StartInput(Guid? ProjectId, bool WriteProjects = false, bool CreateRepository = false, Guid? PublicationFeature = null,
         bool ReturnToTeamReview = false, bool ReturnToWizard = false, bool ReturnToSetup = false, bool ReturnToCode = false,
-        string? PreviewAction = null, bool ReturnToConnections = false);
+        string? PreviewAction = null, bool ReturnToConnections = false, bool ReturnToSuggestions = false);
     private sealed record AuthorizationStart(string AuthorizationUrl);
 }

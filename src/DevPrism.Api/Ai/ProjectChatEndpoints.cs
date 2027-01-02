@@ -137,5 +137,5 @@ internal static partial class ProjectChatEndpoints
         PlanRevision? Plan = null, string? PlanningKind = null, PlanningSource[]? Context = null, bool ContextLimited = false,
         ChatSource[]? Sources = null, SourceOptions? SourceRequest = null, string? WizardUrl = null,
         bool VerifiedSources = false, EvidenceSource[]? Evidence = null, Guid? FocusFeatureId = null,
-        Guid? RequestedFeatureId = null);
+        Guid? RequestedFeatureId = null, MonitoringQuestion? Monitoring = null);
 }

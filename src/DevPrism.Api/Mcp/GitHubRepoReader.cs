@@ -41,6 +41,12 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
         Observe(repository, null, topic, null, ct, branch is not null && ValidBranch(branch) ? $"refs/heads/{branch}" : "HEAD",
             token: token, designContext: true);
 
+    internal Task<Observation> ReadSuggestionContext(string repository, string? branch, string? focus, string? token, CancellationToken ct) =>
+        Observe(repository, null, focus ?? "", null, ct, branch is null ? "HEAD" : $"refs/heads/{branch}", token: token, suggestions: true);
+
+    internal Task<Observation> CheckSuggestionHead(string repository, string? branch, string commit, string? token, CancellationToken ct) =>
+        Observe(repository, commit, null, null, ct, branch is null ? "HEAD" : $"refs/heads/{branch}", token: token, headOnly: true);
+
     /// <summary>Reads the exact main snapshot approved for implementation, and refuses a moved base.</summary>
     internal Task<Observation> ReadPinnedMainFiles(string repository, string expectedCommit, string[] paths, CancellationToken ct) =>
         Observe(repository, expectedCommit, null, paths, ct, MainRef);
@@ -146,7 +152,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
     /// <summary>Verifies the advertised ref, fetches bounded blobs, and rejects a branch change during the read.</summary>
     private async Task<Observation> Observe(string repository, string? expected, string? topic, string[]? paths, CancellationToken ct,
         string reference = "HEAD", bool investigate = false, bool browse = false, string? newFolder = null, string? token = null,
-        bool designContext = false)
+        bool designContext = false, bool suggestions = false, bool headOnly = false)
     {
         if (GitHubRepoRef.Parse(repository) is not { } target) return new("RepositoryRequired");
         var git = GitPath();
@@ -171,6 +177,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
             if (exact.Length != 1 || !ValidCommit(exact[0][0])) return new("UnverifiedResponse");
             var commit = exact[0][0];
             if (expected is not null && !expected.Equals(commit, StringComparison.OrdinalIgnoreCase)) return new("Changed");
+            if (headOnly) return new("Ready", commit);
 
             var init = await Run(git, directory, ["init", "--bare", "--quiet", "--template="], 4096, cancel);
             if (init.Exit != 0) return new("Unavailable");
@@ -212,6 +219,7 @@ internal sealed partial class GitHubRepoReader(IConfiguration config)
             }
             if (investigate) return await InspectSnapshot(git, directory, commit, topic!, files, cancel);
             if (designContext) return await InspectDesignSnapshot(git, directory, commit, topic!, files, cancel);
+            if (suggestions) return await InspectSuggestionSnapshot(git, directory, commit, topic!, files, cancel);
             Entry[] selected;
             if (paths is not null)
             {

@@ -36,6 +36,8 @@ internal static partial class ProjectChatEndpoints
             if (!pilot.Slot.Wait(0)) return Conflict("Another coding operation is already running.");
             try
             {
+                if (await CurrentSpecs(db, projectId, ct) is not null)
+                    return Conflict("This project has Project Specs. Use Features → Delivery to review and verify new implementation.");
                 var receipt = await db.ChatPlanReceipts.AsNoTracking().SingleOrDefaultAsync(row => row.ProjectId == projectId
                     && row.SessionId == sessionId && row.PlanVersion == version, ct);
                 if (receipt is null) return Conflict("Approve the work item before starting delivery.");
@@ -131,6 +133,8 @@ internal static partial class ProjectChatEndpoints
             if (!pilot.Slot.Wait(0)) return Conflict("Another coding operation is already running.");
             try
             {
+                if (await CurrentSpecs(db, projectId, ct) is not null)
+                    return Conflict("The legacy chat runner cannot verify Project Specs for merge. Review this PR with the project's required checks in GitHub.");
                 var approval = await LoadFeaturePull(projectId, sessionId, version, db, runner, ct);
                 if (approval is not { } current) return Results.NotFound();
                 if (current.Pull.Number != input.Number || current.Pull.Head != input.Head || current.Pull.Base != input.Base

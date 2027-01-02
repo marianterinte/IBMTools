@@ -87,49 +87,57 @@ internal static partial class ProjectChatEndpoints
             if (text is not { Length: > 0 and <= 2200 } || text.Contains('\0')) return Invalid("text", "Enter a message of at most 2200 characters.");
             if (input.Intent is PlanIntent or IbmDraftIntent or "draft-feature") return UseFeatureWizard(projectId);
             if (input.Sources is not null) return Invalid("sources", "Folosește modul de verificare; sursele se aleg doar din proiectul curent.");
-            if (input.Intent == "grafana-errors")
-            {
-                if (!MonitoringDemo.Enabled(configuration, projectId)) return Results.NotFound();
-                if (input.AllowIbm == true || input.VerifySources || input.FocusFeatureId.HasValue)
-                    return Invalid("intent", "Citirea erorilor Grafana este o verificare locală la nivel de proiect.");
-                IbmProfiles.ProbeCredential? localCredential = null;
-                profiles.Find(IbmProfiles.CodingAgents)?.PrepareTest(out localCredential);
-                if (Sensitive(text, localCredential?.ApiKey) || (grafana.Token is { } token && text.Contains(token, StringComparison.Ordinal)))
-                    return DraftProblem(TestState.SensitiveInput);
-                if (await Replay(projectId, sessionId, input, text, db, ct) is { } prior) return prior;
-                var monitoringCount = await VisibleSessions(db, projectId, context.CanManageProject()).Where(row => row.Id == sessionId)
-                    .Select(row => (int?)row.TurnCount).SingleOrDefaultAsync(ct);
-                if (monitoringCount is null) return Results.NotFound();
-                if (monitoringCount >= MaxTurns) return SessionFull();
-                var observation = await MonitoringEndpoints.Observe(projectId, grafana, clock, ct);
-                return await PersistTurn(projectId, sessionId, input, text, db, clock, MonitoringReply(observation), ct, monitoringCount.Value);
-            }
-            if (input.VerifySources && input.Intent is not (ConversationIntent or "feature-facts")) return Invalid("verifySources", "Verificarea este disponibilă numai în conversație.");
-            if (input.Intent is ConversationIntent or "feature-facts")
+            if (input.Intent == "grafana-errors" && (input.AllowIbm == true || input.VerifySources || input.FocusFeatureId.HasValue))
+                return Invalid("intent", "Citirea erorilor Grafana este o verificare locală la nivel de proiect.");
+            if (input.Intent is ConversationIntent or "feature-facts" or "grafana-errors")
             {
                 IbmProfiles.ProbeCredential? currentCredential = null;
                 profiles.Find(IbmProfiles.CodingAgents)?.PrepareTest(out currentCredential);
-                if (Sensitive(text, currentCredential?.ApiKey)) return DraftProblem(TestState.SensitiveInput);
+                if (Sensitive(text, currentCredential?.ApiKey) || (grafana.Token is { } token && text.Contains(token, StringComparison.Ordinal)))
+                    return DraftProblem(TestState.SensitiveInput);
                 if (await Replay(projectId, sessionId, input, text, db, ct) is { } replay) return replay;
-                if (CreatesWork(NormalizeChat(text)))
-                    return await PersistTurn(projectId, sessionId, input, text, db, clock,
-                        WizardHandoff(projectId) with { VerifiedSources = input.VerifySources, RequestedFeatureId = input.FocusFeatureId }, ct);
                 var count = await VisibleSessions(db, projectId, context.CanManageProject()).Where(row => row.Id == sessionId)
                     .Select(row => (int?)row.TurnCount).SingleOrDefaultAsync(ct);
                 if (count is null) return Results.NotFound();
                 if (count >= MaxTurns) return SessionFull();
+                var normalized = NormalizeChat(text);
+                var (monitoring, clarification) = input.Intent == "grafana-errors" ? (new MonitoringQuestion(30, true), null)
+                    : RouteMonitoringQuestion(normalized, null);
+                if (monitoring is null && clarification is null && IsMonitoringFollowUp(normalized)
+                    && await db.ChatTurns.AsNoTracking().Where(row => row.ProjectId == projectId && row.SessionId == sessionId)
+                    .OrderByDescending(row => row.Position).Select(row => row.ReplyJson).FirstOrDefaultAsync(ct) is { } previous)
+                    (monitoring, clarification) = RouteMonitoringQuestion(normalized, ReadSaved<Reply>(previous)?.Monitoring);
+                if (monitoring is not null || clarification is not null)
+                {
+                    var configured = MonitoringDemo.Enabled(configuration, projectId);
+                    if (input.Intent == "grafana-errors" && !configured) return Results.NotFound();
+                    Reply reply;
+                    if (clarification is not null)
+                        reply = new("Clarify", [], false, null, Guidance: clarification, Monitoring: monitoring);
+                    else if (!configured)
+                        reply = new("MonitoringErrors", [], false, null,
+                            Guidance: "Nu există o sursă Grafana de runtime configurată pentru proiectul curent. Nu pot confirma ce s-a întâmplat în aplicație.", Monitoring: monitoring);
+                    else
+                        reply = MonitoringReply(await MonitoringEndpoints.Observe(projectId, grafana, clock, ct, monitoring!.Minutes, monitoring.ErrorsOnly), monitoring);
+                    return await PersistTurn(projectId, sessionId, input, text, db, clock,
+                        reply with { VerifiedSources = input.VerifySources, RequestedFeatureId = input.FocusFeatureId }, ct, count);
+                }
+                if (CreatesWork(normalized))
+                    return await PersistTurn(projectId, sessionId, input, text, db, clock,
+                        WizardHandoff(projectId) with { VerifiedSources = input.VerifySources, RequestedFeatureId = input.FocusFeatureId }, ct, count);
                 var focus = await ResolveAskFeature(projectId, sessionId, input.FocusFeatureId, text, db, ct);
                 if (input.FocusFeatureId.HasValue && focus is null) return Results.NotFound();
-                if (ImpactQuestion().IsMatch(NormalizeChat(text)))
+                if (ImpactQuestion().IsMatch(normalized))
                 {
                     var impact = await AskDecisionImpact(projectId, focus, text, db, ct);
                     return await PersistTurn(projectId, sessionId, input, text, db, clock,
                         impact with { VerifiedSources = input.VerifySources, RequestedFeatureId = input.FocusFeatureId }, ct, count);
                 }
-                if (input.Intent == "feature-facts" || (focus is not null && FactTopic().IsMatch(NormalizeChat(text))))
+                if (focus is null && SearchFilter(text, normalized) is { } filter)
+                    return await PersistTurn(projectId, sessionId, input, text, db, clock,
+                        (await Search(projectId, filter, db, ct)) with { VerifiedSources = input.VerifySources }, ct, count);
+                if (input.Intent == "feature-facts" || (focus is not null && FactTopic().IsMatch(normalized)))
                 {
-                    if (focus is null && SearchFilter(text) is { } filter && !input.VerifySources)
-                        return await PersistTurn(projectId, sessionId, input, text, db, clock, await Search(projectId, filter, db, ct), ct, count);
                     var facts = focus is null ? [] : await ReadAskFeatureFacts(focus, input.VerifySources, runner, db, ct, github, logs);
                     var reply = new Reply("FeatureFacts", [], false, null, Guidance: focus is null
                         ? "Nu am identificat un singur feature. Folosește numele exact, cheia sau «Ask about this feature»."
@@ -137,11 +145,12 @@ internal static partial class ProjectChatEndpoints
                         VerifiedSources: input.VerifySources, Evidence: facts, FocusFeatureId: focus?.Id, RequestedFeatureId: input.FocusFeatureId);
                     return await PersistTurn(projectId, sessionId, input, text, db, clock, reply, ct, count);
                 }
-                if (input.AllowIbm != true) return Invalid("allowIbm", "Enable IBM AI for this conversation before sending context.");
+                if (input.AllowIbm != true) return Invalid("allowIbm", "Confirm IBM processing by sending from the conversation.");
                 if (input.ExpectedModel is not { Length: > 0 and <= 160 } model)
-                    return Invalid("expectedModel", "Enable AI for the displayed OpenCode model before sending this message.");
+                    return Invalid("expectedModel", "Send the OpenCode model displayed for this conversation.");
                 return await SaveAskTurn(projectId, sessionId, input, model, text, db, profiles, probe, clock, repos, runner, github, logs, ct, focus, count.Value);
             }
+            if (input.VerifySources) return Invalid("verifySources", "Verificarea este disponibilă numai în conversație.");
             return await PersistTurn(projectId, sessionId, input, text, db, clock, null, ct);
         });
 

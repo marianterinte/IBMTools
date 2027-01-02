@@ -33,6 +33,140 @@ async function openBoardOnlySession(page, projectId) {
   assert.equal((await request(page, '/api/v1/mcp/github/status')).data.connected, true)
 }
 
+async function verifySuggestions(page, projectId, baseline) {
+  const features = `/projects/${projectId}/features`
+  const path = `/api/v1/projects/${projectId}/feature-suggestions`
+  const initial = await request(page, path)
+  assert.equal(initial.status, 200, initial.data?.title)
+  assert.equal(initial.data.batch, null)
+  await page.goto(features)
+  await page.getByRole('link', { name: 'New feature', exact: true }).click()
+  await page.getByRole('link', { name: 'Suggested features', exact: true }).click()
+  assert.equal(await page.getByLabel('Focus area (optional)').count(), 0)
+  const prepared = postResponse(page, `${path}/context`)
+  await page.getByRole('button', { name: 'Initialize context', exact: true }).click()
+  const context = await (await prepared).json()
+  assert.ok(context.contextId, JSON.stringify(context))
+  assert.equal(context.envelope.coverage.commit, baseline)
+  assert.equal(context.envelope.coverage.branch, 'main')
+  assert.ok(context.envelope.facts.some(item => item.kind === 'repository-ui'))
+  assert.equal((await request(page, path)).data.batch, null)
+  const rejectedConsent = await request(page, `${path}/generate`, 'POST', { contextId: context.contextId, requestId: randomUUID(), allowIbm: false })
+  assert.equal(rejectedConsent.status, 400)
+  const generating = postResponse(page, `${path}/generate`)
+  await page.getByRole('button', { name: 'Generate suggested features', exact: true }).click()
+  const response = await generating
+  assert.equal(response.status(), 200, (await response.json()).title)
+  const generation = await response.json()
+  assert.equal((await request(page, `${path}/generate`, 'POST', {
+    ...response.request().postDataJSON(), requestId: generation.id,
+  })).data.stage, 'Complete')
+  const explore = page.getByRole('region', { name: 'To explore', exact: true })
+  const product = explore.getByRole('button', { name: 'Product details', exact: true })
+  await product.waitFor()
+  await page.reload()
+  await product.waitFor()
+  await page.getByRole('button', { name: 'Generate suggested features', exact: true }).waitFor()
+  assert.equal((await request(page, `${path}/context`)).data.context.contextId, context.contextId)
+  const refresh = postResponse(page, `${path}/context`)
+  await page.getByRole('button', { name: 'Refresh context', exact: true }).click()
+  const refreshed = await (await refresh).json()
+  assert.ok(refreshed.contextId && refreshed.contextId !== context.contextId)
+  assert.equal((await request(page, path)).data.batch.id, generation.id)
+  assert.equal(await page.getByRole('heading', { name: 'Duplicate product details', exact: true }).count(), 0)
+  assert.equal(await page.getByRole('heading', { name: 'Invented evidence', exact: true }).count(), 0)
+  const batch = (await request(page, path)).data.batch
+  assert.equal(batch.cards.length, 4)
+  assert.equal(batch.rejected, 1)
+  assert.equal(batch.filtered, 1)
+  await explore.getByRole('button', { name: 'Remove a product', exact: true }).waitFor()
+  const card = batch.cards[0]
+  const disposition = `${path}/${card.id}/disposition`
+  await product.click()
+  const review = page.getByRole('dialog', { name: 'Product details' })
+  await review.getByRole('heading', { name: 'Acceptance criteria' }).waitFor()
+  await review.getByRole('heading', { name: 'Why this suggestion?' }).waitFor()
+  await page.keyboard.press('Escape')
+  assert.equal(await product.evaluate(element => element === document.activeElement), true)
+  await product.click()
+  await review.getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await product.waitFor({ state: 'hidden' })
+  await page.getByLabel('Show dismissed (1)').check()
+  await page.getByRole('region', { name: 'Dismissed' }).getByRole('button', { name: 'Product details' }).click()
+  assert.equal((await request(page, disposition, 'PUT', { expectedRevision: 0, dismissed: false })).status, 409)
+  await review.getByRole('button', { name: 'Restore', exact: true }).click()
+  await product.click()
+  await review.getByRole('button', { name: 'Edit specification', exact: true }).click()
+  await review.getByLabel('Feature name').fill('Catalog product details')
+  const editedSpec = 'Show details without losing the current catalog list.'
+  await review.getByLabel('Specification', { exact: true }).fill(editedSpec)
+  await review.getByRole('button', { name: 'Add criterion', exact: true }).click()
+  await review.getByLabel('Criterion 3', { exact: true }).fill('Existing products stay visible.')
+  const adoption = `${path}/${card.id}/adopt`
+  const saving = postResponse(page, adoption)
+  await review.getByRole('button', { name: 'Save & implement feature', exact: true }).click()
+  const saved = await saving
+  const detail = await saved.json()
+  assert.equal(saved.status(), 201, detail.title)
+  assert.equal((await request(page, adoption, 'POST', saved.request().postDataJSON())).data.featureId, detail.featureId)
+  await page.waitForURL(`**${features}/new?brief=${detail.featureId}&design=suggestion`)
+  await page.reload()
+  await page.getByRole('heading', { name: 'Design · Specification' }).waitFor()
+  assert.equal(await page.getByLabel('Feature name', { exact: true }).inputValue(), 'Catalog product details')
+  assert.equal(await page.getByLabel('Specification', { exact: true }).inputValue(), editedSpec)
+  assert.match(await page.getByLabel('Acceptance criteria').inputValue(), /Existing products stay visible\./)
+  const delivery = await request(page, `/api/v1${features}/${detail.featureId}/delivery`)
+  assert.equal(delivery.data.state, 'BriefSaved')
+  assert.equal(delivery.data.hasDesign, false)
+  assert.equal(delivery.data.proposal.title, 'Catalog product details')
+  assert.equal(delivery.data.proposal.acceptanceCriteria[2], 'Existing products stay visible.')
+  assert.equal(delivery.data.publication, null)
+  const designUrl = `http://127.0.0.1:9001/#/workspace?file-id=${randomUUID()}&page-id=${randomUUID()}`
+  const attachBody = { requestId: randomUUID(), featureId: detail.featureId, expectedRevision: delivery.data.updatedAt, attachSuggestionDesign: true,
+    title: delivery.data.proposal.title, description: delivery.data.proposal.description, criteria: delivery.data.proposal.acceptanceCriteria,
+    designProvider: 'PenpotLocal', designUrl }
+  const attachPath = `/api/v1/projects/${projectId}/feature-briefs`
+  assert.equal((await request(page, attachPath, 'POST', { ...attachBody, description: 'Changed brief' })).status, 409)
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await page.getByLabel('Design option').selectOption('existing')
+  await page.getByLabel('Design link', { exact: true }).fill(designUrl)
+  const attaching = postResponse(page, attachPath)
+  await page.getByRole('button', { name: 'Save design', exact: true }).click()
+  const attached = await attaching
+  assert.equal(attached.status(), 200, (await attached.json()).title)
+  assert.equal((await attached.json()).featureId, detail.featureId)
+  assert.equal((await request(page, attachPath, 'POST', attached.request().postDataJSON())).data.featureId, detail.featureId)
+  const reviewPlan = page.getByRole('button', { name: 'Review plan', exact: true })
+  await reviewPlan.click({ timeout: 60_000 })
+  await page.getByRole('heading', { name: 'Review your plan', exact: true }).waitFor()
+  assert.equal(await page.getByLabel('Feature name', { exact: true }).inputValue(), 'Catalog product details')
+  assert.equal(await page.getByLabel('Criterion 3', { exact: true }).inputValue(), 'Existing products stay visible.')
+  await page.getByRole('button', { name: 'Start implementation', exact: true }).waitFor()
+  assert.equal((await request(page, `/api/v1${features}/${detail.featureId}/delivery`)).data.state, 'BriefSaved')
+  assert.equal((await request(page, `/api/v1${features}/${detail.featureId}/delivery`)).data.hasDesign, true)
+
+  const retained = await request(page, `${path}/context`, 'POST', { focus: 'provider failure', includeCode: false })
+  assert.ok(retained.data.contextId, retained.data.title)
+  assert.equal((await request(page, `${path}/generate`, 'POST', { contextId: retained.data.contextId, requestId: randomUUID(), allowIbm: true })).status, 429)
+  assert.equal((await request(page, path)).data.batch.id, batch.id)
+
+  const registryProject = process.env.PRISM_RULE_PROJECT
+  const registryPath = `/api/v1/projects/${registryProject}/feature-suggestions`
+  assert.equal((await request(page, `/api/v1/projects/${registryProject}/features`, 'POST', {
+    key: 'reservations-list', name: 'List reservations', description: 'Show existing reservations and their current status.', kind: 'feature',
+  })).status, 201)
+  const registry = await request(page, `${registryPath}/context`, 'POST', { focus: 'reservations', includeCode: false })
+  assert.ok(registry.data.contextId, registry.data.title)
+  assert.equal(registry.data.envelope.coverage.codeSources, 0)
+  assert.equal((await request(page, `${path}/generate`, 'POST', { contextId: registry.data.contextId, requestId: randomUUID(), allowIbm: true })).status, 409)
+  assert.equal((await request(page, `${registryPath}/generate`, 'POST', { contextId: registry.data.contextId, requestId: randomUUID(), allowIbm: true })).status, 200)
+  const secondDomain = (await request(page, registryPath)).data.batch
+  assert.equal(secondDomain.cards[0].draft.title, 'Cancel a reservation')
+  assert.ok(secondDomain.sources.every(source => source.link.startsWith(`/projects/${registryProject}/`)))
+  return detail.featureId
+}
+
 function git(directory, ...args) {
   return execFileSync(process.env.PRISM_MANAGED_GIT, ['-C', directory, ...args], { encoding: 'utf8' }).trim()
 }
@@ -209,7 +343,10 @@ test(penpotJourney ? 'New project → new feature → Penpot design → implemen
     } finally { await live.close() }
     t.diagnostic(`Prism setup, README preservation and health verified on ${baseline.slice(0, 12)}.`)
 
+    let suggestedFeature
     if (!penpotJourney) {
+      suggestedFeature = await verifySuggestions(page, project.id, baseline)
+      t.diagnostic('Four distinct suggestions survived validation. Save & implement preserved the edited brief across reload, attached design to the same feature and opened plan review before implementation.')
       const previewPath = `/projects/${project.id}/preview`
       const previewApi = `${api}/app-preview`
       await stopPreview(page, previewApi)
@@ -393,6 +530,39 @@ test(penpotJourney ? 'New project → new feature → Penpot design → implemen
 
     await page.getByRole('link', { name: 'Back to project', exact: true }).click()
     await page.waitForURL(`**${featurePath}?tab=delivery`)
+    const specsPath = `${api}/specs`
+    const specsReview = `${deliveryPath}/specs-review`
+    const publishReview = { approved: true, base: baseline, head }
+    const document = { goal: 'Keep the catalog and its API usable.', reason: 'Record the existing catalog behavior.', rules: [
+      { title: 'Keep the existing catalog response', behavior: 'Existing products stay visible after a change.', kind: 'apiContains', path: '/api/health', contains: 'existing-product-fixture' },
+      { title: 'Preserve the catalog layout', behavior: 'Existing content remains readable in its original layout.', kind: 'manual' },
+    ] }
+    const approve = (revision, doc) => request(page, specsPath, 'PUT', { expectedRevision: revision, document: doc })
+    assert.equal((await approve(0, document)).status, 200)
+    assert.equal((await approve(0, document)).status, 409)
+    const check = revision => request(page, specsReview, 'POST', { head, expectedRevision: revision, confirmedManual: false })
+    const blocked = await check(1)
+    assert.equal(blocked.status, 200, blocked.data?.title)
+    assert.equal(blocked.data.automaticPassed, false)
+    assert.equal(blocked.data.results[0].status, 'Failed')
+    const refusedPublish = await request(page, `${deliveryPath}/publish`, 'POST', publishReview)
+    assert.equal(refusedPublish.status, 409)
+    assert.match(refusedPublish.data.title, /Required Project Specs checks/)
+    assert.equal(git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'), 'refs/heads/main')
+    const corrected = { ...document, reason: 'Verify the actual baseline health response.', rules: [
+      { ...document.rules[0], title: 'Preserve health response', behavior: 'The API still answers healthy.', contains: '"status":"ok"' }, document.rules[1],
+    ] }
+    assert.equal((await approve(1, corrected)).status, 200)
+    assert.equal((await check(1)).status, 409)
+    const verifiedSpecs = await check(2)
+    assert.equal(verifiedSpecs.data.automaticPassed, true, JSON.stringify(verifiedSpecs.data))
+    assert.equal((await request(page, `${deliveryPath}/publish`, 'POST', publishReview)).status, 409)
+    await page.reload()
+    await page.getByLabel('I verified the listed behaviors on this commit.').check()
+    const confirmingSpecs = postResponse(page, specsReview)
+    await page.getByRole('button', { name: 'Record manual review', exact: true }).click()
+    assert.equal((await confirmingSpecs).status(), 200)
+    assert.deepEqual((await request(page, specsPath)).data.revisions.map(item => item.revision), [2, 1])
     await openReview.click()
     const submitting = postResponse(page, `${deliveryPath}/publish`)
     await push.click()
@@ -402,6 +572,13 @@ test(penpotJourney ? 'New project → new feature → Penpot design → implemen
     assert.equal(published.data.state, 'Published', published.data.publication?.message)
     t.diagnostic('Recovered repository access from the blocked review and Connectivity without replaying publication. The explicit retry published the original tested head.')
     const { number } = published.data.publication.pullRequest
+    assert.equal((await approve(2, { ...corrected, reason: 'Require a fresh review of the same head.' })).status, 200)
+    const refusedMerge = await request(page, `${deliveryPath}/merge`, 'POST', { ...publishReview, number })
+    assert.equal(refusedMerge.status, 409)
+    assert.match(refusedMerge.data.title, /Project Specs changed/)
+    assert.equal(git(remote, 'rev-parse', 'main'), baseline)
+    assert.equal((await check(3)).data.automaticPassed, true)
+    t.diagnostic('Project Specs blocked publication on a failed API rule or missing manual review, and blocked merge when the spec revision changed.')
     assert.equal((await request(page, `${review}/start`, 'POST', { head })).status, 409)
     assert.equal((await request(page, `${review}/start`, 'POST', { number: number + 1, head })).status, 409)
     assert.equal((await request(page, `${review}/start`, 'POST', { number, head })).status, 202)
@@ -434,6 +611,12 @@ test(penpotJourney ? 'New project → new feature → Penpot design → implemen
     assert.equal(followUp.status, 200, followUp.data?.title)
     assert.equal(followUp.data.base, head)
     assert.ok(followUp.data.files.includes('web/src/components/CatalogWelcome.jsx'))
+    assert.equal(followUp.data.specsRevision, 3)
+    const suggestedPlan = await request(page, `${api}/features/${suggestedFeature}/implementation-plan`, 'POST', { usePenpot: false })
+    assert.equal(suggestedPlan.status, 200, suggestedPlan.data?.title)
+    assert.equal(suggestedPlan.data.specsRevision, followUp.data.specsRevision)
+    assert.equal(suggestedPlan.data.base, head)
+    t.diagnostic('Manual and suggestion-derived plans pinned the same Project Specs revision on the same source commit.')
 
     const earlier = await createFromApi(page, 'managed-resume')
     const old = `/projects/${earlier.id}`

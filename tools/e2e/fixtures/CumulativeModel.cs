@@ -22,6 +22,13 @@ internal sealed class CumulativeModel : HttpMessageHandler
         var user = body.RootElement.GetProperty("messages").EnumerateArray().Last().GetProperty("content").GetString()!;
         const string path = "web/src/main.jsx";
         using var input = JsonDocument.Parse(user);
+        if (input.RootElement.TryGetProperty("providerFacts", out var providerFacts))
+        {
+            var feature = providerFacts.EnumerateArray().First(fact => fact.GetProperty("kind").GetString() == "registry-feature"
+                && fact.GetProperty("summary").GetString()!.Contains("Fixture menu hours", StringComparison.Ordinal));
+            return Reply(new { claims = new[] { new { text = "The feature displays the kitchen opening hours.",
+                evidence = new[] { feature.GetProperty("id").GetInt32() } } }, limits = new[] { "Simulated IBM response." } });
+        }
         if (input.RootElement.TryGetProperty("context", out var designContext))
         {
             var sourceRequest = input.RootElement.GetProperty("request");

@@ -18,6 +18,7 @@ import { DeliveryCriteriaCoverage } from './DeliveryCriteriaCoverage'
 import { DeliveryFailure } from './DeliveryFailure'
 import { backendChecks, deliveryStatusLabels, frontendChecks, implementationChecks, implementationStep, implementationSteps, mergeTarget, publicationSteps } from './featureDeliveryState'
 import { useFeatureDeliveryActions } from './useFeatureDeliveryActions'
+import { ProjectSpecsChecks, useProjectSpecs } from './ProjectSpecs'
 
 function repositoryAccessRejected(error: unknown) {
   return error instanceof FeatureRequestError && error.code === 'RepositoryAuthorization'
@@ -32,6 +33,8 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
   const [codeReview, setCodeReview] = useState<TestedChange & { mode: 'publish' | 'inspect' }>()
   const [integration, setIntegration] = useState<ReturnType<typeof mergeTarget>>(null)
   const [adjustment, setAdjustment] = useState<{ base: string; head: string; feedback: string }>()
+  const [checkingSpecs, setCheckingSpecs] = useState(false)
+  const specs = useProjectSpecs(projectId).data?.revisions[0]
   const tracker = useTrackerSettings(projectId)
   const selectedBoard = tracker.data?.active?.provider === 'GitHubProjects' ? tracker.data.active.sourceUrl : undefined
   const boardTarget = delivery.board || selectedBoard
@@ -78,6 +81,9 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
     : remotePull.mergeable === false ? 'GitHub reports that this PR cannot be merged. Check the current PR and resolve any conflicts.' : null
   const ready = ['ReadyToPublish', 'PublishPartial', 'PublishUnknown'].includes(delivery.state) && evidence?.diff && evidence.run.commit
   const checksPassed = evidence?.run.status === 'Passed'
+  const checkedSpecs = evidence?.specs
+  const specsPending = Boolean(specs && (checkedSpecs?.revision !== specs.revision || checkedSpecs.head !== evidence?.run.commit
+    || !checkedSpecs.automaticPassed || specs.document.rules.some(rule => rule.kind === 'manual') && !checkedSpecs.manual))
   const failedRun = delivery.state === 'Blocked' ? evidence?.run : undefined
   const canFix = failedRun?.status === 'ChecksFailed'
   const canRetry = delivery.state === 'Blocked' && ['RunnerUnavailable', 'BaseUnavailable', 'RunnerFailed', 'NoImplementation', 'ChecksFailed', 'DiffUnavailable', 'BranchFailed', 'StaleBase', 'Unavailable'].includes(evidence?.run.status ?? '')
@@ -131,11 +137,12 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
   </div> : null
   const deliveryStatus = merged ? 'Merged into main' : remotePull?.state === 'closed' ? 'PR closed without merge'
     : delivery.revisionPendingPublication && implementing ? 'Reimplementing feature'
+    : ready && specsPending ? 'Project Specs checks required'
     : revisedLocal && delivery.state === 'ReadyToPublish' ? 'Revision ready to review'
     : delivery.revisionPendingPublication && delivery.state === 'Blocked' ? 'Adjustment needs attention'
     : remotePull?.draft ? 'Draft PR' : pull && !remotePull ? 'PR status not verified'
     : remotePull?.state === 'open' ? 'PR open' : deliveryStatusLabels[delivery.state] ?? delivery.state
-  const deliveryTone = merged || (!pull && delivery.state === 'ReadyToPublish') || (remotePull?.state === 'open' && !remotePull.draft && delivery.state === 'Published') ? 'good'
+  const deliveryTone = merged || (!pull && delivery.state === 'ReadyToPublish' && !specsPending) || (remotePull?.state === 'open' && !remotePull.draft && delivery.state === 'Published') ? 'good'
     : active || delivery.state === 'Legacy' ? 'neutral' : 'warning'
   return <section className="panel" aria-label="Feature delivery">
     <div className="panel-heading"><div><h2>Delivery</h2><p>{delivery.repository} · main @ <code>{delivery.base.slice(0, 12)}</code></p></div>
@@ -150,7 +157,8 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
       <Link className="button button-secondary" to={`/projects/${projectId}/preview`}>App preview</Link>
     </div> : merged ? <MergedFeaturePreview projectId={projectId} canManage={canManage} /> : null}
     {implementing ? <FeatureActivity title={deliveryStatusLabels[delivery.state]} detail="Prism records each stage as it starts. You can leave this page and come back."
-      steps={implementationSteps} current={implementationStep[delivery.state] ?? 0} /> : null}
+      steps={delivery.state === 'CheckingProjectSpecs' ? [...implementationSteps, 'Project Specs'] : implementationSteps}
+      current={delivery.state === 'CheckingProjectSpecs' ? implementationSteps.length : implementationStep[delivery.state] ?? 0} /> : null}
     {checks && (checks.backend || checks.frontend) ? <div className="delivery-checks" role="group" aria-label="Check results">
       {checks.backend ? <Badge tone={checks.backend === 'Passed' ? 'good' : checks.backend === 'Failed' ? 'warning' : 'neutral'}>{backendChecks}: {checks.backend}</Badge> : null}
       {checks.frontend ? <Badge tone={checks.frontend === 'Passed' ? 'good' : checks.frontend === 'Failed' ? 'warning' : 'neutral'}>{frontendChecks}: {checks.frontend}</Badge> : null}
@@ -162,6 +170,9 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
       pending={resume.isPending} error={canFix ? resume.error : null} onRetry={() => resume.mutate(delivery.base)} />
       : evidence && !implementing ? <p>{evidence.run.message}</p> : null}
     {publication ? <p className={['PublishPartial', 'PublishUnknown'].includes(delivery.state) ? 'notice' : undefined}>{publication.message}</p> : null}
+    {specs && checksPassed && evidence?.run.commit && !merged ? <ProjectSpecsChecks key={`${specs.revision}:${evidence.run.commit}`}
+      projectId={projectId} featureId={featureId} current={specs} checks={checkedSpecs} head={evidence.run.commit}
+      canManage={canManage} busy={active || merge.isPending} onBusy={setCheckingSpecs} /> : null}
     {canManage && account?.account.canManageWorkstation && !merged && !integration && (previewLocal || pull || delivery.revisionPendingPublication) ? <FeatureBranchPreview projectId={projectId}
       featureId={featureId} number={revisedLocal ? undefined : pull?.number} branch={evidence?.run.branch} head={tested?.head}
       canStart={!active && (previewLocal || previewPull)} onAuthorize={delivery.managed ? () => authorize.mutate() : undefined} /> : null}
@@ -178,7 +189,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
       <span className="icon-tile"><Icon name="code" /></span><div><span className="eyebrow">Next step</span><h3>Review the tested changes</h3>
        <p>{revisedLocal ? `Try the revised commit locally, then review the diff before updating PR #${pull?.number}.` : 'Try the local preview, then review the diff and checks before opening the pull request.'}</p></div>
        <div className="wizard-inline-actions delivery-next-actions"><button type="button" className="button wizard-blue" aria-haspopup="dialog" disabled={active || review.isPending || merge.isPending}
-        onClick={() => { publish.reset(); setCodeReview({ ...tested, mode: 'publish' }) }}>
+         onClick={() => { publish.reset(); setCodeReview({ ...tested, mode: 'publish' }) }}>
          {revisedLocal ? 'Review changes and update PR' : 'Review changes and publish'} <Icon name="arrow" />
        </button></div>
     </div> : canManage && target && !merged ? <div className="delivery-next">
@@ -245,7 +256,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
       onDismiss={() => setCodeReview(undefined)}
        action={codeReview.mode === 'publish' && canManage ? {
          label: revisedLocal ? 'Push update to this PR' : 'Push changes and open PR', pendingLabel: 'Publishing…', pending: publish.isPending,
-         disabled: codeChanged || !canPublish || active || authorize.isPending,
+         disabled: codeChanged || !canPublish || active || authorize.isPending || checkingSpecs || specsPending,
         note: revisedLocal ? 'Pushes the tested revision to the existing PR branch. Merge requires a separate review.' : 'Pushes the tested branch, creates or reuses the issue, and opens the PR. Prism does not update the board or merge at this step.',
         onApprove: () => publish.mutate({ mode: 'publish', base: codeReview.base, head: codeReview.head }),
       } : undefined}
@@ -262,12 +273,13 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
       {codeChanged && !publish.isPending ? <p className="notice error" role="alert">The delivery changed. Close this review and open the current tested changes.</p> : null}
        {codeReview.mode === 'publish' && publish.error ? <p className="notice error" role="alert">{publish.error.message}</p> : null}
        {codeReview.mode === 'publish' && repositoryAccessRejected(publish.error) ? repositoryRecovery : null}
+       {codeReview.mode === 'publish' && specsPending ? <p className="notice">Return to Delivery to complete Project Specs checks before publishing.</p> : null}
     </FeatureCodeReview> : null}
     {integration && canManage ? <FeatureCodeReview key="integration" title={`Review PR #${integration.number} before merging`}
       description="Confirm the tested changes before merging directly into main. GitHub’s merge requirements still apply."
       tested={integration} branch={!integrationChanged ? evidence?.run.branch : undefined} checksPassed={!integrationChanged && checksPassed}
       onDismiss={() => setIntegration(null)}
-       action={{ label: 'Merge into main', pendingLabel: 'Merging…', pending: merge.isPending, disabled: integrationChanged || Boolean(mergeBlocked) || authorize.isPending,
+       action={{ label: 'Merge into main', pendingLabel: 'Merging…', pending: merge.isPending, disabled: integrationChanged || Boolean(mergeBlocked) || authorize.isPending || checkingSpecs || specsPending,
         note: 'This applies the reviewed commit to main.', onApprove: () => merge.mutate(integration) }}
        context={<>{!integrationChanged ? <DeliveryCriteriaCoverage delivery={delivery} head={remotePull?.head ?? integration.head} /> : null}
          {evidence?.review?.head === integration.head ? <details><summary>Prism review notes</summary><p className="record-text">{evidence.review.notes}</p></details> : null}</>}>
@@ -279,6 +291,7 @@ export function FeatureDeliveryView({ projectId, featureId, delivery, canManage 
         {merge.isPending ? <BusyStatus>GitHub is checking and merging the reviewed pull request…</BusyStatus> : null}
         {merge.error ? <p className="notice error" role="alert">{merge.error.message}</p> : null}
         {repositoryAccessRejected(merge.error) || pullNeedsAuthorization ? repositoryRecovery : null}
+        {specsPending ? <p className="notice">Return to Delivery to complete Project Specs checks before merging.</p> : null}
     </FeatureCodeReview> : null}
     {canManage && (delivery.state === 'NeedsNewPlan' || delivery.state === 'Blocked' || delivery.state === 'Interrupted') && !publication?.branchUrl && !pull
       ? <p><Link className="text-link" to={`/projects/${projectId}/features/new?brief=${featureId}`}>Review a fresh plan for this feature</Link></p> : null}

@@ -14,6 +14,7 @@ Identificatorii ADR apar și în comentariile codului. Tabelul păstrează pe sc
 | ADR-42, ADR-44 | Integrarea la crearea proiectului este opțională; autorizările și readback-ul sunt specifice destinației. Ștergerea locală este implicită; resursele externe provisionate cer review separat. [Workspace](workspace.md#registru-și-tracker) |
 | ADR-45 | Analiza semantică este implicit disponibilă în lipsa unei preferințe sau a unei blocări. Trimiterea lotului exact de extrase la IBM cere confirmare. [Conflicte semantice](conflicte-semantice.md) |
 | ADR-47 | Publicarea GitHub poate crea sau reutiliza un issue după confirmare. Managerul poate importa issue-uri fără scrieri remote. GitHub deține statusul boardului; Prism deține starea feature-ului și dovezile sale. [Workspace](workspace.md#registru-și-tracker) |
+| ADR-48 | Sugestiile folosesc un eșantion revizuit înainte de un singur apel IBM; adoptarea este locală. Project Specs păstrează revizii aprobate, iar Delivery cere dovezi pe commitul testat și pe revizia curentă înainte de publicare și merge. [Feature suggestions și Project Specs](feature-suggestions-si-project-specs.md) |
 
 ## Corespondență pentru antetele istorice din surse
 

@@ -20,7 +20,7 @@ type Draft = { kind: string; message: string; planId?: string; repository?: stri
   designContext?: { url: string; observedAt: string; layout?: PenpotLayout; revision?: number | null; assetCount?: number; design?: {
     width: number; height: number; layers: { name: string; type: string }[]; css: string; limited: boolean;
     appliedTokens: { layer: number; property: string; name: string; value: string }[]
-  } }; codeRulesRevision?: number | null; reactModules?: boolean; managedCodeStandard?: boolean }
+  } }; codeRulesRevision?: number | null; reactModules?: boolean; managedCodeStandard?: boolean; specsRevision?: number }
 type Setup = { repositoryStatus: string; repositoryBranch?: string; repositoryMessage?: string; commit?: string; boardStatus: string; hasBoardWriteGrant: boolean; columns: string[]; observedAt: string }
 const DesignStep = lazy(() => import('./FeatureDesigner').then(module => ({ default: module.FeatureWizardDesign })))
 type WizardFields = { request: string; answer: string; stage?: 'describe' | 'design' | 'review'; design?: WizardDesign; designSaveId?: string;
@@ -48,8 +48,11 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
   const cache = useQueryClient()
   const navigate = useNavigate()
   const location = useLocation()
-  const briefId = new URLSearchParams(location.search).get('brief')
+  const params = new URLSearchParams(location.search)
+  const briefId = params.get('brief')
+  const suggestionDesign = Boolean(briefId && canManage && params.get('design') === 'suggestion')
   const fromDesignWizard = Boolean(briefId && location.state?.fromDesignWizard === true)
+  const fromSuggestion = suggestionDesign || location.state?.fromSuggestion === true
   const boardCard = location.state?.boardCard as { key: string; name: string; proof: string } | undefined
   const storageKey = `devprism.wizard.${account?.account.id ?? 'signed-out'}.${projectId}.${briefId ?? 'new'}`
   const [fields, setFields] = useState(() => {
@@ -58,7 +61,7 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
     return initial !== undefined && saved.request !== initial.slice(0, 2200) ? readWizardFields(storageKey, initial) : saved
   })
   const { request, answer, stage, design, draft: savedDraft, proposal } = fields
-  const phase = briefId || savedDraft ? 'review' : stage ?? 'describe'
+  const phase = suggestionDesign ? 'design' : briefId || savedDraft ? 'review' : stage ?? 'describe'
   const reviewStep = phase === 'review'
   const available = useFeatureWizard(projectId, reviewStep && canManage && !boardCard)
   const { refetch: recheckDelivery } = available
@@ -87,7 +90,20 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
     window.location.assign(destination.href)
   } })
   const savedBrief = useQuery({ queryKey: ['project', projectId, 'brief-implementation-options', briefId], enabled: Boolean(briefId), retry: false,
-    queryFn: ({ signal }) => featureDeliveryRequest<{ hasPenpotFrame?: boolean }>(`/api/v1${home}/${encodeURIComponent(briefId!)}/delivery`, { signal }) })
+    queryFn: ({ signal }) => featureDeliveryRequest<{ state: string; updatedAt: string; proposal: FeatureProposal; hasDesign?: boolean;
+      hasDesignPreview?: boolean; hasPenpotFrame?: boolean; publication?: unknown }>(`/api/v1${home}/${encodeURIComponent(briefId!)}/delivery`, { signal }) })
+  const attachDesign = useMutation({
+    mutationFn: ({ selection, expectedRevision, requestId }: { selection: WizardDesign; expectedRevision: string; requestId: string }) => {
+      const { confirmedFrameUrl: _confirmedFrameUrl, ...designBrief } = selection
+      return featureDeliveryRequest<{ featureId: string }>(`/api/v1/projects/${projectId}/feature-briefs`,
+        deliveryPost({ ...designBrief, requestId, featureId: briefId, expectedRevision, attachSuggestionDesign: true }))
+    },
+    onSuccess: async () => {
+      try { sessionStorage.removeItem(`${storageKey}.penpot`) } catch { /* Optional browser storage. */ }
+      await cache.invalidateQueries({ queryKey: ['project', projectId] })
+      continueFromSuggestionDesign()
+    },
+  })
   const savedVisual = useQuery({ queryKey: ['project', projectId, 'brief-implementation-visual', briefId], enabled: Boolean(briefId && account?.account.canManageWorkstation), retry: false,
     queryFn: ({ signal }) => featureDeliveryRequest<{ implementationPenpotUrl?: string }>(`/api/v1${home}/${encodeURIComponent(briefId!)}/visual-design`, { signal }) })
   const penpotUrl = savedVisual.data?.implementationPenpotUrl
@@ -126,10 +142,10 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
            designSaved: design?.designOperationId ? 'penpot' : design?.designPreview ? 'preview' : design?.designSelectionId || design?.designUrl ? 'link' : 'brief' } })
     },
   })
-  const pending = draft.isPending || execute.isPending || saveDesign.isPending
+  const pending = draft.isPending || execute.isPending || saveDesign.isPending || attachDesign.isPending
   const reviewing = proposal && savedDraft?.planId ? { proposal, planId: savedDraft.planId, target: savedDraft } : null
   const question = savedDraft?.kind === 'question' ? savedDraft.message : undefined
-  const showDesignPath = !briefId || fromDesignWizard
+  const showDesignPath = !briefId || fromDesignWizard || suggestionDesign
   const step = showDesignPath ? (phase === 'describe' ? 0 : phase === 'design' ? 1 : 2) : reviewing ? 1 : 0
   const enabled = canManage && available.data?.enabled === true && !available.isError && !runnerBlocked
   const expired = Boolean(savedDraft?.expiresAt && Date.parse(savedDraft.expiresAt) <= now)
@@ -177,7 +193,19 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
   }
 
   function leaveDesign(selection?: WizardDesign) {
+    if (suggestionDesign) {
+      if (selection && (selection.designOperationId || selection.designPreview || selection.designSelectionId || selection.designUrl) && savedBrief.data) {
+        attachDesign.mutate({ selection, expectedRevision: savedBrief.data.updatedAt, requestId: crypto.randomUUID() })
+      } else continueFromSuggestionDesign()
+      return
+    }
     setFields(current => ({ ...current, stage: 'review', design: selection, designSaveId: undefined }))
+  }
+
+  function continueFromSuggestionDesign() {
+    setFields(current => ({ ...current, draft: undefined, proposal: undefined, attempt: undefined }))
+    void navigate(`${home}/new?brief=${encodeURIComponent(briefId!)}`, { replace: true,
+      state: { featureListSearch: '?view=suggestions', fromDesignWizard: true, fromSuggestion: true } })
   }
 
   function persistDesign(implement: boolean) {
@@ -215,11 +243,11 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
           <div><strong>{projectName}</strong><small>Feature delivery wizard</small></div>
         </div>
         <div className="topbar-heading">
-          <h1>{briefId && !fromDesignWizard ? 'Implement feature' : 'New feature'}</h1>
+          <h1>{fromSuggestion || briefId && !fromDesignWizard ? 'Implement feature' : 'New feature'}</h1>
           <p className="eyebrow">Features / Delivery</p>
         </div>
         <div className="wizard-bar-actions"><ThemeToggle />
-          {briefId ? <Link className="button button-secondary" to={`${home}/${encodeURIComponent(briefId)}?tab=design`}>Back to design</Link> : null}
+          {briefId && !suggestionDesign ? <Link className="button button-secondary" to={`${home}/${encodeURIComponent(briefId)}?tab=design`}>Back to design</Link> : null}
           {reviewStep || boardCard ? pending ? <button className="button button-secondary" type="button" disabled><Icon name="close" /> Exit wizard</button>
             : <Link className="button button-secondary" to={backLink}><Icon name="close" /> Exit wizard</Link> : null}
         </div>
@@ -228,7 +256,7 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
     <main className="wizard-main">
       <div className="wizard-width wizard-intro">
         {!boardCard ? <ol className={`wizard-path${showDesignPath ? ' wizard-path-design' : ''}`} aria-label="Delivery steps">
-          {[...(showDesignPath ? [['Describe', 'Define the outcome'], ['Design', 'Optional']] : [['Use brief', 'Prepare implementation']]), ['Review plan', 'Confirm scope'], ['Delivery', 'Review and publish']].map(([title, detail], index) =>
+          {[...(showDesignPath ? [fromSuggestion ? ['Specification', 'Brief saved'] : ['Describe', 'Define the outcome'], ['Design', 'Optional']] : [['Use brief', 'Prepare implementation']]), ['Review plan', 'Confirm scope'], ['Delivery', 'Review and publish']].map(([title, detail], index) =>
             <li key={title} aria-current={index === step ? 'step' : undefined} data-complete={index < step}>
               <span className="wizard-step-number" aria-hidden="true">{index < step ? <Icon name="check" /> : `0${index + 1}`}</span>
               <span><strong>{title}</strong><small>{detail}</small>{index < step ? <span className="visually-hidden"> (completed)</span> : null}</span>
@@ -262,7 +290,24 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
           </div>
         </section>
       </div> : null}
-       {!briefId && !boardCard && phase !== 'describe' ? <div className="wizard-width" hidden={phase !== 'design'}>
+        {suggestionDesign && briefId ? <div className="wizard-width">
+          {savedBrief.isPending ? <BusyStatus>Loading the saved specification…</BusyStatus>
+            : savedBrief.error ? <p className="notice error" role="alert">{savedBrief.error.message}</p>
+              : savedBrief.data?.state === 'BriefSaved' && !savedBrief.data.publication && !savedBrief.data.hasDesign && !savedBrief.data.hasDesignPreview ?
+                <Suspense fallback={<BusyStatus>Opening Design…</BusyStatus>}><DesignStep projectId={projectId} penpotSpaceUrl={penpotSpaceUrl} penpotCanvasUrl={penpotCanvasUrl}
+                  step={{ request: savedBrief.data.proposal.description, recoveryKey: `${storageKey}.penpot`, active: true, canManage,
+                    savedBrief: { featureId: briefId, updatedAt: savedBrief.data.updatedAt, specification: { title: savedBrief.data.proposal.title,
+                      description: savedBrief.data.proposal.description, criteria: savedBrief.data.proposal.acceptanceCriteria } },
+                    attaching: attachDesign.isPending, attachError: attachDesign.error,
+                    onBack: () => void navigate(`${home}?view=suggestions`), onSkip: () => leaveDesign(), onContinue: leaveDesign }} /></Suspense>
+                : savedBrief.data?.state === 'BriefSaved' && !savedBrief.data.publication ?
+                  <section className="wizard-card"><p>A design is already saved for this feature.</p>
+                    <button className="button wizard-blue" type="button" disabled={attachDesign.isPending}
+                      onClick={continueFromSuggestionDesign}>Continue to plan review <Icon name="arrow" /></button></section>
+                  : <section className="wizard-card"><p>This feature already has a delivery record.</p>
+                    <Link className="button wizard-blue" to={`${home}/${briefId}`}>Open saved feature <Icon name="arrow" /></Link></section>}
+        </div> : null}
+        {!briefId && !boardCard && phase !== 'describe' ? <div className="wizard-width" hidden={phase !== 'design'}>
          <Suspense fallback={<BusyStatus>Opening Design…</BusyStatus>}><DesignStep key={request} projectId={projectId} penpotSpaceUrl={penpotSpaceUrl} penpotCanvasUrl={penpotCanvasUrl}
            step={{ request, selection: design, recoveryKey: `${storageKey}.penpot`, active: phase === 'design', canManage, onBack: () => setFields(current => ({ ...current, stage: 'describe' })),
              onSkip: () => leaveDesign(), onContinue: leaveDesign }} /></Suspense>
@@ -302,6 +347,10 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
                 {expired ? <p className="notice" role="status">This plan expired. Go back and review a fresh plan; your request is still here.</p> : null}
                 {baseChanged ? <p className="notice" role="status">GitHub main changed. Go back to review a fresh plan on the new commit.</p> : null}
                </> : briefId ? <>
+                   {savedBrief.data?.proposal ? <section aria-label="Saved specification"><h3>{savedBrief.data.proposal.title}</h3>
+                     <p className="record-text">{savedBrief.data.proposal.description}</p>
+                     <ul>{savedBrief.data.proposal.acceptanceCriteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul>
+                   </section> : null}
                    {!available.isFetching && !draft.isPending ? <p role="status">{enabled
                      ? 'Setup is ready. Select Review plan to prepare the plan for this saved feature.'
                      : 'Your feature is saved. Resolve the delivery setup above to prepare a plan.'}</p> : null}
@@ -318,11 +367,11 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
                       : design.designPreview ? <PenpotLayoutPreview layout={design.designPreview} label="Selected design preview" />
                         : design.designUrl || design.designSelectionId ? <p className="secondary">Design reference selected.</p> : null}</>
                    : <p className="record-text">{request}</p>}
-               </> : <div className="wizard-field"><label htmlFor={`${id}-request`}>Describe the feature</label>
+                </> : <><div className="wizard-field"><label htmlFor={`${id}-request`}>Describe the feature</label>
                  <textarea id={`${id}-request`} required maxLength={2200} rows={6} placeholder="Describe the expected behavior and what should stay unchanged…" value={request} disabled={pending}
                     onChange={event => { setFields({ request: event.target.value, answer: '' }); draft.reset() }} />
                 <small className="wizard-count">{request.length.toLocaleString()} / 2,200 characters</small>
-              </div>}
+               </div><div><Link className="button wizard-blue" to={`${home}?view=suggestions`}><Icon name="sparkles" /> Suggested features <Icon name="arrow" /></Link></div></>}
               {question ? <div className="wizard-field notice"><label htmlFor={`${id}-answer`}>{question}</label><input id={`${id}-answer`} required maxLength={500} value={answer} disabled={pending}
                  onChange={event => setFields({ ...fields, answer: event.target.value, attempt: undefined })} /></div> : null}
               {!question && answer ? <div className="wizard-field"><label htmlFor={`${id}-answer`}>Previous clarification</label><input id={`${id}-answer`} maxLength={500} value={answer} disabled={pending}
@@ -352,6 +401,7 @@ export function FeatureWizard({ projectId, projectName, canManage = true, penpot
               </dl>
                <p className="secondary">Implementation runs locally. Issue, branch, PR and board updates require later approval.</p>
                 {reviewing.target.codeRulesRevision != null ? <p className="secondary">Project Code rules · revision {reviewing.target.codeRulesRevision}. <Link to={`/projects/${projectId}/code`}>View rules</Link></p> : null}
+                {reviewing.target.specsRevision != null ? <p className="secondary">Project Specs · revision {reviewing.target.specsRevision}. <Link to={`/projects/${projectId}/details#project-specs`}>View Project Specs</Link></p> : null}
                 {reviewing.target.managedCodeStandard ? <p className="secondary">Prism code standard: reuse project components; keep pages, UI components, CSS and backend responsibilities in separate source files. Prism checks the changed code before review.</p>
                   : reviewing.target.reactModules ? <p className="secondary">React pages and components can use separate source files. Dependencies and build settings stay fixed.</p> : null}
                 {(reviewing.target.files?.length || reviewing.target.sources?.length) ? <details className="form-divider"><summary>Context used for this plan</summary>

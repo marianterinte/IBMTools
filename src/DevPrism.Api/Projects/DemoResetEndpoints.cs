@@ -124,6 +124,9 @@ internal static partial class DemoResetEndpoints
         await db.Decisions.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
         await db.FeatureBoardLinks.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
         await db.FeatureDeliveryPlans.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
+        await db.FeatureSuggestionRuns.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
+        await db.FeatureSuggestionChoices.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
+        await db.FeatureSuggestionContexts.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
         await db.Features.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
         await db.ChatSessions.Where(row => row.ProjectId == projectId).ExecuteDeleteAsync(ct);
     }

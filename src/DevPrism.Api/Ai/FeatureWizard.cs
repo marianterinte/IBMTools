@@ -17,6 +17,8 @@ internal static partial class ProjectChatEndpoints
     {
         var project = api.MapGroup("/projects/{projectId:guid}");
         MapFeatureBriefs(project);
+        MapFeatureSuggestions(project);
+        MapProjectSpecs(project);
         MapFeatureVisuals(project);
         project.MapGet("/feature-plans/availability", WizardAvailability).Produces<WizardCapability>().Produces(404).ProducesProblem(503);
         project.MapPost("/feature-plans/runner/podman/start", StartWizardPodman).Produces(204)
@@ -176,7 +178,7 @@ internal static partial class ProjectChatEndpoints
         snapshot.DesignId, row.UpdatedAt.AddMinutes(30), snapshot.Sources, snapshot.Files, snapshot.CheckProfile,
         snapshot.PenpotContext is { } design ? new(design.Url, design.ObservedAt, design.Layout, design.Revision,
             design.Design is { } handoff ? handoff with { Assets = null } : null, design.Design?.Assets?.Length ?? 0) : null,
-        snapshot.CodeRulesRevision, snapshot.ReactModules, snapshot.ManagedCodeStandard);
+        snapshot.CodeRulesRevision, snapshot.ReactModules, snapshot.ManagedCodeStandard, snapshot.SpecsRevision);
 
     /// <summary>Produces a one-shot draft from project context without creating a feature, session or remote artifact.</summary>
     private static Task<IResult> DraftWizardPlan(Guid projectId, WizardInput input, DevPrismDbContext db, IConfiguration configuration,
@@ -216,7 +218,7 @@ internal static partial class ProjectChatEndpoints
                     var saved = ReadWizardSnapshot(prior);
                     return prior.State == "Draft" && saved.BriefFeatureId is null && saved.Request == text && saved.Clarification == answer
                         && saved.DesignId == input.DesignId && (saved.CheckProfile ?? DotNetReactBootstrap.StandardChecks) == checkProfile
-                        && saved.CodeRulesRevision == project.CodeRulesRevision
+                        && saved.CodeRulesRevision == project.CodeRulesRevision && await SpecsCurrent(projectId, saved.SpecsRevision, db, ct)
                         ? Results.Ok(SavedWizardDraft(prior, saved)) : Conflict("This draft request ID has already been used. Start a fresh plan.");
                 }
             }
@@ -234,9 +236,11 @@ internal static partial class ProjectChatEndpoints
                 .Select(file => new PlanningFact(reusePaths.Contains(file.Path) ? "reuse-candidate" : "github-source-excerpt", file.Path, null,
                     file.Text[..Math.Min(file.Text.Length, ManagedFeatureSources.IsModule(file.Path) ? 480 : 1600)]));
             var codeRules = ProjectCode.Guidance(project);
+            var specs = await CurrentSpecs(db, projectId, ct);
             var id = input.RequestId ?? Guid.NewGuid();
             var response = await probe.DraftFeaturePlan(profile, credential.ModelId, request, [.. context.Facts, .. facts,
-                .. codeRules.Select(rule => new PlanningFact("project-coding-preference", "Code settings (within runner scope)", project.CodeRulesRevision, rule))], ct,
+                .. codeRules.Select(rule => new PlanningFact("project-coding-preference", "Code settings (within runner scope)", project.CodeRulesRevision, rule)),
+                .. SpecsGuidance(specs).Select(rule => new PlanningFact("project-spec", "Approved product contract", specs?.Revision, rule))], ct,
                 new(projectId, "Feature planning", Correlation: id), managed: managed is not null);
             if (response is not { State: TestState.Succeeded, Answer: { } result }) return WizardPlanningProblem(response);
             if (result.Proposal is not { } proposal)
@@ -247,7 +251,7 @@ internal static partial class ProjectChatEndpoints
                 context.Sources, github.Token?.CanWriteProjects == true, proposal, input.DesignId, Branch: branch,
                 Files: editable.Select(file => file.Path).ToArray(),
                 Clarification: answer, CheckProfile: checkProfile, CodeRulesRevision: project.CodeRulesRevision, CodeRules: codeRules,
-                ManagedWorkspace: managed?.Workspace, ReactModules: managed is not null, ManagedCodeStandard: managed is not null);
+                ManagedWorkspace: managed?.Workspace, ReactModules: managed is not null, ManagedCodeStandard: managed is not null, SpecsRevision: specs?.Revision);
             var row = new FeatureDeliveryPlanRecord { Id = id, ProjectId = projectId, Snapshot = JsonSerializer.Serialize(snapshot), State = "Draft", UpdatedAt = clock.GetUtcNow() };
             db.FeatureDeliveryPlans.Add(row);
             await db.SaveChangesAsync(ct);

@@ -26,7 +26,7 @@ internal static class SemanticMemory
     internal sealed record Settings(bool Enabled, bool Allowed);
     internal sealed record SettingsChange(bool Enabled, bool Expected);
 
-    private static bool Allowed(IConfiguration config, Guid projectId) =>
+    internal static bool Allowed(IConfiguration config, Guid projectId) =>
         config.GetValue<bool?>("ProjectIntelligence:SemanticAnalysisAllowed") is not false
         && config.GetValue<bool?>($"ProjectIntelligence:SemanticProjects:{projectId:D}") is not false;
 

@@ -22,7 +22,8 @@ internal static partial class ProjectChatEndpoints
     internal sealed record WizardDraft(string Kind, string Message, Guid? PlanId = null, string? Repository = null, string? Base = null,
         string? Board = null, string? Branch = null, bool CanWriteBoard = false, PlanningProposal? Proposal = null,
         Guid? DesignId = null, DateTimeOffset? ExpiresAt = null, PlanningSource[]? Sources = null, string[]? Files = null, string? CheckProfile = null,
-        WizardDesignInput? DesignContext = null, long? CodeRulesRevision = null, bool ReactModules = false, bool ManagedCodeStandard = false);
+        WizardDesignInput? DesignContext = null, long? CodeRulesRevision = null, bool ReactModules = false, bool ManagedCodeStandard = false,
+        long? SpecsRevision = null);
     internal sealed record WizardDesignInput(string Url, DateTimeOffset ObservedAt, CanvasLayout? Layout, long? Revision = null,
         DevPrism.Api.Mcp.PenpotCanvas.DesignData? Design = null, int AssetCount = 0);
     internal sealed record WizardAccepted(Guid FeatureId);
@@ -33,19 +34,20 @@ internal static partial class ProjectChatEndpoints
         BriefDesignReference? BriefDesign = null, PenpotAttempt? PenpotAttempt = null, ReviewedPenpotContext? PenpotContext = null,
         long? CodeRulesRevision = null, string[]? CodeRules = null, long? ExistingRecordVersion = null, FeatureVisualAttempt? VisualAttempt = null,
         CanvasLayout? DesignPreview = null, Guid? ManagedWorkspace = null, Guid? ApprovedBy = null, WizardRevision? Revision = null,
-        bool ReactModules = false, Guid? VisualPreviewBaseOperation = null, bool ManagedCodeStandard = false);
+        bool ReactModules = false, Guid? VisualPreviewBaseOperation = null, bool ManagedCodeStandard = false, long? SpecsRevision = null);
     internal sealed record WizardRevision(Guid Id, string Head, string Feedback, DotNetReactBootstrap.PullRequest? Pull, Guid SourceEvidenceId)
     {
         internal string LocalBranch => "prism/revision-" + Id.ToString("N");
     }
-    internal sealed record WizardEvidence(DotNetReactBootstrap.Result Run, string? Diff = null, FeatureReview? Review = null);
+    internal sealed record WizardEvidence(DotNetReactBootstrap.Result Run, string? Diff = null, FeatureReview? Review = null, SpecsChecks? Specs = null);
     internal sealed record WizardPublication(DotNetReactBootstrap.DeliveryResult Result, string? BoardStatus, BriefApproval? BriefApproval = null,
         bool IssueAttempted = false);
     internal sealed record WizardDelivery(string State, string Repository, string Base, string Board, string Request, PlanningProposal Proposal,
         WizardEvidence? Evidence, DotNetReactBootstrap.DeliveryResult? Publication, string? BoardStatus, DateTimeOffset UpdatedAt, bool HasDesign,
         Guid? FeatureId = null, string? CheckProfile = null, bool ManualBrief = false, bool HasPenpotFrame = false,
         CriterionEvidence[]? CriteriaCoverage = null, bool Managed = false, bool CanRequestRevision = false,
-        bool RevisionPendingPublication = false, string? RevisionFromHead = null, string? Branch = null, bool CanReplaceRevision = false);
+        bool RevisionPendingPublication = false, string? RevisionFromHead = null, string? Branch = null, bool CanReplaceRevision = false,
+        bool HasDesignPreview = false);
     internal sealed record WizardDesign(string Status, string Url, DateTimeOffset? ObservedAt, string[]? Layers = null, byte[]? Png = null,
         long? RetryAfterSeconds = null, string Provider = SourceSelection.Figma, CanvasLayout? Layout = null, bool CanRecreate = false);
     internal sealed record WizardBoardObservation(string Status, string Url, DateTimeOffset ObservedAt, string? Column = null);
